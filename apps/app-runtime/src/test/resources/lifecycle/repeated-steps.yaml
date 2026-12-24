@@ -1,0 +1,72 @@
+document:
+  dsl: '1.0.3'
+  namespace: agentic
+  name: repeated-steps-test
+  version: '1.0.0'
+use:
+  functions:
+    sign:
+      do:
+        - write:
+            set: { mark: s }
+            export: { as: '${ $context + { path: ($context.path + "s") } }' }
+do:
+  - prepare:
+      set: { mark: p }
+      export: { as: '${ { path: (($context.path // "") + "p"), round: (($context.round // 0) + 1), refusals: 1 } }' }
+  - guarded:
+      try:
+        - ask:
+            do:
+              - open:
+                  set: { mark: o }
+                  export: { as: '${ $context + { path: ($context.path + "o") } }' }
+              - refuse:
+                  if: ${ $context.refusals > 0 }
+                  raise:
+                    error: { type: 'https://example.com/refused', status: 503, title: refused }
+              - answer:
+                  set: { mark: a }
+                  export: { as: '${ $context + { path: ($context.path + "a") } }' }
+      catch:
+        do:
+          - remind:
+              set: { mark: r }
+              export: { as: '${ $context + { path: ($context.path + "r"), refusals: ($context.refusals - 1) } }' }
+        retry:
+          delay: { milliseconds: 1 }
+          limit: { attempt: { count: 3 } }
+  - each:
+      for: { each: item, in: '${ [1, 2] }', at: index }
+      do:
+        - work:
+            set: { mark: w }
+            export: { as: '${ $context + { path: ($context.path + ($item | tostring)) } }' }
+  - confirm:
+      call: sign
+      with: { mark: c }
+  - both:
+      fork:
+        branches:
+          - left:
+              do:
+                - l1:
+                    set: { mark: l }
+                    export: { as: '${ $context + { path: ($context.path + "l") } }' }
+                - l2:
+                    set: { mark: l }
+          - right:
+              do:
+                - r1:
+                    set: { mark: r }
+                - r2:
+                    set: { mark: r }
+  - decide:
+      switch:
+        - again:
+            when: ${ $context.round < 2 }
+            then: prepare
+        - done:
+            then: finish
+  - finish:
+      set: { path: '${ $context.path }' }

@@ -65,7 +65,9 @@ repair committed receipts before restore can advance. A checkpoint fence alone
 cannot undo an earlier external side effect. Governed foreach/effect boundaries
 and distributed continuation/cleanup authority are mandatory. Prove actual
 process/partition windows, owner loss AFTER checkpoint, whole all/any vectors,
-loop/parallel restore including the pinned reader's position-only map, manual
+loop/parallel restore including the pinned reader's position-only map (fixed on
+2026-12-24, see [lifecycle, 9.13](../../lifecycle.md); a listen in such a workflow
+is not proven yet), manual
 OPERATION policy, starts, retention/tombstones and terminal audit/metrics/tracing.
 The committed-cancel-request/before-engine-call crash window remains separate
 from local mixed-order cancellation. Full T13 includes failed compensation.

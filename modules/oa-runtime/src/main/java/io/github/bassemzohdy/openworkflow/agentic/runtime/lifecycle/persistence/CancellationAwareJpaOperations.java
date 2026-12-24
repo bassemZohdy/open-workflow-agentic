@@ -1,7 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
-import io.quarkiverse.flow.persistence.jpa.JpaInstanceOperations;
 import io.serverlessworkflow.impl.*;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -16,7 +15,7 @@ import javax.sql.DataSource;
 
 /** Serializes actual SDK mutations with cancellation cleanup in the SAME JPA writer transaction. */
 @ApplicationScoped @Alternative @Priority(1)
-public class CancellationAwareJpaOperations extends JpaInstanceOperations {
+public class CancellationAwareJpaOperations extends StepRecordingOperations {
     private static final int LOCK_CLASS = 0x4f414350; // OACP, distinct two-int namespace from effects/inbox.
     @Inject DataSource checkpointDataSource;
     @Inject TransactionManager checkpointTransactions;

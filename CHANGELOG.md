@@ -1,5 +1,9 @@
 # Changelog
 
+- Restore workflows that repeat steps after a restart: loops, retries, called functions and jumps back to an earlier step, also with parallel branches. Before, one such workflow stopped the restore of all workflows after it. A workflow that cannot be restored is now logged and left out. Migration V77.13 records where each step belongs.
+
+- Record a retried step that completed. Before, the first successful retry stopped every workflow of the process until a restart.
+
 - Hold only the cancelled workflow when a cancellation meets the checkpoint of its event or decision. Before, that stopped every workflow of the process until a restart.
 
 - Slow down instead of stopping the process when many workflows consume an event at the same time, and let a workflow continue on its engine's threads instead of the acknowledgement threads.

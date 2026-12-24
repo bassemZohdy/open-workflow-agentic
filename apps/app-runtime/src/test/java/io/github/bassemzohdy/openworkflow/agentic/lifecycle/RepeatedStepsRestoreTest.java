@@ -1,0 +1,206 @@
+package io.github.bassemzohdy.openworkflow.agentic.lifecycle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CheckpointingWriter;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
+import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
+import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
+import io.quarkus.test.junit.QuarkusTest;
+import io.serverlessworkflow.api.WorkflowReader;
+import io.serverlessworkflow.impl.WorkflowApplication;
+import io.serverlessworkflow.impl.WorkflowDefinition;
+import io.serverlessworkflow.impl.WorkflowInstance;
+import io.serverlessworkflow.impl.persistence.PersistenceInstanceWriter;
+import io.serverlessworkflow.impl.persistence.WorkflowPersistenceListener;
+import jakarta.inject.Inject;
+import java.lang.reflect.Proxy;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Restores a workflow from the application's own PostgreSQL records after a crash at every checkpoint. The workflow has
+ * two rounds, each with a failed and a retried step, a loop, a called function and parallel branches. StepHistoryTest has
+ * the single cases.
+ */
+@QuarkusTest
+class RepeatedStepsRestoreTest {
+    private static final String PATH = "poroa12sl";
+    /** So many checkpoints lead into the second round. */
+    private static final int IN_THE_SECOND_ROUND = 30;
+
+    @Inject JpaInstanceWriter writer;
+    @Inject JpaInstanceReader reader;
+    @Inject DataSource data;
+
+    /** One process: a workflow application whose writer stops answering after a number of checkpoints. */
+    private final class Process implements AutoCloseable {
+        final CompletableFuture<Void> crashed = new CompletableFuture<>();
+        final AtomicInteger checkpoints = new AtomicInteger();
+        final PersistenceCommitGate gate = new PersistenceCommitGate(Duration.ofSeconds(20), Clock.systemUTC());
+        final WorkflowApplication application;
+        final WorkflowDefinition definition;
+
+        Process(String id, int crashAfter) throws Exception {
+            var crashing = (PersistenceInstanceWriter) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {PersistenceInstanceWriter.class}, (proxy, method, arguments) -> {
+                        switch (method.getName()) {
+                            case "completed": // The records stay, so that the test can compare them.
+                                return CompletableFuture.completedFuture(null);
+                            case "close":
+                                return null;
+                            case "taskRetried", "taskCompleted":
+                                if (checkpoints.incrementAndGet() > crashAfter) {
+                                    crashed.complete(null);
+                                    return new CompletableFuture<>();
+                                }
+                                return method.invoke(writer, arguments);
+                            default:
+                                return method.invoke(writer, arguments);
+                        }
+                    });
+            application = WorkflowApplication.builder().withId(id).disableLifeCycleCEPublishing()
+                    .disableStatusChangePublishing().withListener(new WorkflowPersistenceListener(
+                            new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { }))).build();
+            definition = application.workflowDefinition(
+                    WorkflowReader.readWorkflowFromClasspath("lifecycle/repeated-steps.yaml"));
+        }
+
+        /** Runs until the crash, or until the end. */
+        String run(WorkflowInstance instance) throws Exception {
+            var result = instance.start();
+            CompletableFuture.anyOf(result, crashed).get(20, TimeUnit.SECONDS);
+            assertTrue(gate.status().healthy(), () -> gate.status().toString());
+            return crashed.isDone() ? null : (String) result.join().asMap().orElseThrow().get("path");
+        }
+
+        @Override
+        public void close() {
+            application.close();
+            gate.close();
+        }
+    }
+
+    private static String newApplication() {
+        return "repeated-" + UUID.randomUUID();
+    }
+
+    /** Starts a workflow and crashes. Returns its id. The clock of the computer that restores it is an hour behind. */
+    private String crashed(String application, int checkpoints) throws Exception {
+        try (var process = new Process(application, checkpoints)) {
+            var instance = process.definition.instance(Map.of());
+            assertEquals(null, process.run(instance));
+            update("update taskinfoentity set instant = instant + interval '1 hour' where workflowinstanceid = ?",
+                    instance.id());
+            return instance.id();
+        }
+    }
+
+    private List<String> completed(String workflow) throws SQLException {
+        List<String> steps = new ArrayList<>();
+        try (var c = data.getConnection(); var q = c.prepareStatement(
+                "select jsonpointer from taskinfoentity where workflowinstanceid = ? and task_type = 1 order by jsonpointer")) {
+            q.setString(1, workflow);
+            try (var r = q.executeQuery()) {
+                while (r.next()) {
+                    steps.add(r.getString(1));
+                }
+            }
+        }
+        return steps;
+    }
+
+    private int update(String sql, String... values) throws SQLException {
+        try (var c = data.getConnection(); var q = c.prepareStatement(sql)) {
+            for (int i = 0; i < values.length; i++) {
+                q.setString(i + 1, values[i]);
+            }
+            return q.executeUpdate();
+        }
+    }
+
+    @Test
+    void aCrashAtAnyCheckpointRepeatsNoCompletedStepAndLosesNone() throws Exception {
+        int checkpoints;
+        List<String> expected;
+        try (var undisturbed = new Process(newApplication(), Integer.MAX_VALUE)) {
+            var instance = undisturbed.definition.instance(Map.of());
+            assertEquals(PATH + PATH, undisturbed.run(instance));
+            checkpoints = undisturbed.checkpoints.get();
+            expected = completed(instance.id());
+        }
+        assertTrue(checkpoints > IN_THE_SECOND_ROUND, "checkpoints: " + checkpoints);
+        for (int first = 0; first < checkpoints; first++) {
+            String application = newApplication();
+            String workflow = crashed(application, first);
+            String path = null;
+            for (int next : new int[] {2, Integer.MAX_VALUE}) { // A second crash soon after the first one.
+                try (var process = new Process(application, next)) {
+                    path = process.run(reader.find(process.definition, workflow).orElseThrow());
+                }
+                if (path != null) {
+                    break;
+                }
+            }
+            assertEquals(PATH + PATH, path, "crashed after " + first + " checkpoints");
+            assertEquals(expected, completed(workflow), "crashed after " + first + " checkpoints");
+        }
+    }
+
+    @Test
+    void aWorkflowThatCannotBeRestoredDoesNotStopTheOthers() throws Exception {
+        String application = newApplication();
+        String before = crashed(application, 3);
+        String damaged = crashed(application, 5);
+        String unknown = crashed(application, 1);
+        String after = crashed(application, IN_THE_SECOND_ROUND);
+        assertTrue(update("update taskinfoentity set model = '\\x7f' where workflowinstanceid = ?", damaged) > 0);
+        for (String table : List.of("taskinfoentity set jsonpointer = 'do/0/other' where workflowinstanceid",
+                "task.step_place set position = 'do/0/other' where workflow_id")) {
+            assertEquals(1, update("update " + table + " = ?", unknown));
+        }
+
+        try (var process = new Process(application, Integer.MAX_VALUE)) {
+            List<WorkflowInstance> restored;
+            try (var all = reader.scanAll(process.definition, application)) {
+                restored = all.toList();
+            }
+            assertEquals(List.of(before, after), restored.stream().map(WorkflowInstance::id).toList());
+            for (WorkflowInstance instance : restored) {
+                assertEquals(PATH + PATH, process.run(instance));
+            }
+            for (String refused : List.of(damaged, unknown)) {
+                assertThrows(UnrestorableStepsException.class, () -> reader.find(process.definition, refused));
+            }
+        }
+    }
+
+    /** The earlier version recorded steps without the lists around them. */
+    @Test
+    void recordsOfAnEarlierVersionAreUsedIfNoStepWasRepeated() throws Exception {
+        String application = newApplication();
+        String once = crashed(application, 2); // The first attempt of the first round.
+        String repeated = crashed(application, IN_THE_SECOND_ROUND);
+        for (String workflow : List.of(once, repeated)) {
+            assertTrue(update("delete from task.step_place where workflow_id = ?", workflow) > 0);
+        }
+        try (var process = new Process(application, Integer.MAX_VALUE)) {
+            assertEquals(PATH + PATH, process.run(reader.find(process.definition, once).orElseThrow()));
+            var refused = assertThrows(UnrestorableStepsException.class, () -> reader.find(process.definition, repeated));
+            assertTrue(refused.getMessage().contains("earlier version"), refused.getMessage());
+        }
+    }
+}

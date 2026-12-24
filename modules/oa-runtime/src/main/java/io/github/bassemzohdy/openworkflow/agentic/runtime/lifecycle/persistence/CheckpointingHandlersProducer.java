@@ -14,7 +14,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * Selects a guarded handler at the existing injection point. The original Quarkus customizer still applies its
- * workflow exclusions and all-strategy correlation factory; the original JPA reader is retained by default. An
+ * workflow exclusions and all-strategy correlation factory; {@link RestoringInstanceReader} restores by default. An
  * explicitly enabled itest-only composition exercises the candidate reader in process-restart tests.
  */
 @ApplicationScoped

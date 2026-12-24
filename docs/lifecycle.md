@@ -224,7 +224,7 @@ Code: `Reconciler`, `EngineStatusSync`, `FlowEngineObserver`, `RegistryScan`, `R
 | Topic | Observable | Used for | Evidence |
 |---|---|---|---|
 | Definitions warmed up and restored | Yes. Flow fires the CDI event `WorkflowApplicationReadyEvent` after warm-up. Its restore observes that event at the default observer priority. | The reconciler starts only after this event, observed at a later priority, so the restore has finished. A missing event is reported after `agentic.reconciler.warmup-timeout`. | Bytecode of `WorkflowApplicationInitializer` and `FlowPersistenceRestore` (1.2.0). Process test scenario A. |
-| Restored instance | Yes, as active and PENDING, not started (WP-003, fact 1). `WorkflowDefinition.activeInstance(id)` returns it. | `startRestored` calls `start()` on it. | WP-003 Q02, Q11; process test scenario A. |
+| Restored instance | Yes, as active and PENDING, not started (WP-003, fact 1). `WorkflowDefinition.activeInstance(id)` returns it. | `startRestored` calls `start()` on it. The runtime builds the instance itself (9.13). | WP-003 Q02, Q11; process test scenario A. |
 | Status transitions RUNNING, WAITING, COMPLETED, FAULTED, CANCELLED | Yes. Every CDI bean of type `WorkflowExecutionListener` is bound into the application when it is built (bytecode of `WorkflowApplicationCreator`). `onWorkflowStatusChanged`, `onWorkflowCompleted`, `onWorkflowFailed`, `onWorkflowCancelled`. | `FlowEngineObserver` feeds `EngineStatusSync`. | `FlowStatusSyncTest`: WAITING, COMPLETED and FAILED reach the registry with the reconciler off. |
 | Persisted waiting status | No. Only SUSPENDED is written (WP-003, fact 2). | The observer is the only source of WAITING. | WP-003. |
 | Completed or cancelled instances after the fact | No. The row is deleted (WP-003, fact 3). | A row whose engine instance is gone, with no report, stays as it is and is audited (`instance.absent`, `cancel.unconfirmed`). | WP-003; `ReconcilerRepairTest.aCancelTheEngineNoLongerHoldsWaitsForItsReport`. |
@@ -253,7 +253,7 @@ execution atomic, fence in-flight effects, or supply the missing event-start adm
 | `STARTING`, engine holds nothing for the engine id | By default count the attempt and eventually fail; in multi-replica mode leave the recorded start unconfirmed without consuming attempts. Never prepare a second engine id. | `ReconcilerRepairTest.aStartingRowTheEngineNeverHeardOfIsFailedAfterTheLimit`, `remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt` |
 | `RUNNING` or `WAITING`, engine instance PENDING (restored) | Increment `resume_epoch` (history row written), then `startRestored`. The task runs again with the new epoch. | `ReconcilerRepairTest.aPendingRestoredInstanceIsStartedAndItsEpochGoesUp`; process scenario A |
 | `RUNNING` or `WAITING`, engine holds the instance in another state | Record the engine's status (poll; catches a missed report) | `ReconcilerRepairTest.theEngineStatusIsWrittenToTheRowThroughTheObserverPath` |
-| `RUNNING` or `WAITING`, engine holds nothing | Audit `instance.absent` once an hour; status unchanged | Not covered by a test |
+| `RUNNING` or `WAITING`, engine holds nothing, for example because the instance could not be restored (9.13) | Audit `instance.absent` once an hour; status unchanged | Not covered by a test |
 | Engine instance with no registry row | Audit `engine.unregistered`; not cancelled (9.9) | `ReconcilerRepairTest.anEngineInstanceNoRowRegistersIsReportedAndNeverCancelled` |
 | `CANCEL_REQUESTED` unchanged for `cancel-reissue-after`, engine holds it | Send cancel again. Move to CANCELLED only when the engine reports it. | `ReconcilerRepairTest.aStuckCancelIsSentAgainAndCompletesOnlyWhenTheEngineReports` |
 | `CANCEL_REQUESTED`, engine holds nothing | Audit `cancel.unconfirmed`; wait for the report | `ReconcilerRepairTest.aCancelTheEngineNoLongerHoldsWaitsForItsReport` |
@@ -518,6 +518,32 @@ These are for the owner. The ADRs were not edited.
 - `%test.quarkus.http.test-port=0` replaces the fixed test port (8081), so parallel Maven runs do not collide.
 - The observer covers the engine transitions the brief put in 105c (WAITING, RUNNING, COMPLETED, FAILED, CANCELLED). The 105b branch was merged into this one (`wp-105b-outbox-projection`). Its changes did not touch `FlowWorkflowEngine` or `InstanceService`, so those merged without conflict. The outbox row is written in `JdbcInstanceStore.replace`, which the observer and the reconciler use, so every transition they make writes its outbox row in the same transaction. The one write that bypasses `replace`, the resume epoch, writes its own outbox row in the same transaction (`ReconcilerRepairTest.everyRepairThatChangesARowWritesItsOutboxRowInTheSameTransaction`). Audit rows (`task.repair_event`) are not changes of state and have no outbox row.
 - `retry` and `recover` are Java entry points only, as the brief asked.
+
+### 9.13 Workflows that repeat steps
+
+A workflow passes a position more than once if a step leads back to an earlier one, in a `for` loop, in a retried `try` and when it calls a function (the call and the function have the same position). The pinned persistence module had two faults with such workflows:
+
+- It tells the records of steps apart by position alone. A workflow with a repeated step could not be restored after a restart, and it also stopped the restore of all workflows after it.
+- It writes the start and the completion of a retried step under the same key. The first retry that succeeded could not be recorded, so the commit gate stopped the whole process (12.1).
+
+The runtime now records with each step where it belongs, and restores workflows itself. Code: `StepRecordingOperations`, `StepHistory`, `RestoredWorkflowInstance` and `RestoringInstanceReader` in `oa-runtime`. Schema: V77.13 (`task.step_place`), written and deleted in the same transactions as Flow's own records.
+
+After a restart:
+
+- No completed step runs again. The step that was running runs again and keeps its number, which is part of the identity of its waits and calls.
+- A loop goes on in its pass, and a retried `try` in its attempt.
+- Parallel branches first return to their places one after another. Only then does the next step run. So a condition around a running step sees the context of its own time.
+- A suspended workflow stays suspended. The metadata of the workflow is kept.
+
+Limits:
+
+- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one.
+- A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
+- If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
+
+A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
+
+Tests: `StepHistoryTest` crashes in memory after every checkpoint of definitions with loops, retries, functions and parallel branches, and compares the steps and the result with an undisturbed run. `RepeatedStepsRestoreTest` does this against PostgreSQL, with a second crash soon after the first.
 
 ## 10. Outbox and projection (WP-105b)
 
@@ -801,8 +827,9 @@ remain open. See [the WP-107 contract and verification](handoffs/gpt/WP-107.md).
 ### 12.1 Required checkpoint commit gate
 
 The actual JPA persistence writer is wrapped at the existing handler injection
-point. Original restore reads, workflow persistence exclusions and all-strategy
-correlation wiring remain in the existing Quarkus Flow customizer. A success
+point. Workflow persistence exclusions and all-strategy correlation wiring
+remain in the existing Quarkus Flow customizer; restore reads are described in
+9.13. A success
 observer receives immutable engine/definition/task-position/iteration identity
 only after the actual writer future succeeds. It is an internal acknowledgement
 seam; inbox consumption is not connected yet.
@@ -838,8 +865,9 @@ Afterwards the workflow continues on its engine's own threads, so its next steps
 cannot delay the acknowledgement of others.
 
 This is partial WP-107 infrastructure. Engine inbox delivery, persisted signal
-acknowledgement, occurrence identity across restart/parallel loops and T13
-still require implementation and process-level proof.
+acknowledgement and T13 still require implementation and process-level proof.
+Repeated steps keep their identity across a restart, except after a failed or
+timed-out one (9.13).
 
 
 CheckpointLifecycleTest also exercises the real pinned SDK event/listen/lifecycle
@@ -847,7 +875,8 @@ path: its negative control advances after a failed writer future; the guarded
 case holds the delivered wait before the next task, with no consumption observer
 and unhealthy readiness. This is a regression of the barrier only. In particular,
 TASK_STARTED is a no-op in the JPA writer and cannot establish consumption. Actual
-inbox ACK/replay and loop/parallel restoration still require end-to-end proof.
+inbox ACK/replay still requires end-to-end proof, also for a listen in a loop or a
+parallel branch.
 
 
 Outbox observation health/age and unavailable-sample semantics, candidate
