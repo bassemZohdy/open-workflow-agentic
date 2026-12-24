@@ -36,5 +36,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0027](0027-identify-retained-audit-projections-and-draft-content.md) | Identify retained audit projections and draft content | Proposed contract foundation |
 
 | [0028](0028-bind-resource-entry-and-retained-graph-outcomes.md) | Bind resource entry and retained graph outcomes | Proposed contract foundation; backend and adoption gated |
+| [0029](0029-decide-human-tasks-in-one-durable-service.md) | Decide human tasks in one durable service and keep the wake-up blocked | Proposed; implemented for people's actions, wake-up delivery not activated |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

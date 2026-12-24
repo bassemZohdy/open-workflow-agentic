@@ -202,6 +202,18 @@ public final class Pep {
         return decide(request);
     }
 
+    /** Resource of every read of human tasks (WP-106). */
+    public static final String HUMAN_TASKS_READ = "human-tasks.read";
+
+    /**
+     * A verified caller reads human tasks: a list ({@code task} is null), one task or its history. This decides whether
+     * they may read any; which ones they see is the service's rule. Safe recovery never covers it.
+     */
+    public Decision humanTaskRead(Subject caller, Set<String> callerScopes, Ulid task) {
+        return decide(caller, ActionKind.DATA_ACCESS, HUMAN_TASKS_READ, task,
+                new PolicyContext(callerScopes, null, null, null, null, null));
+    }
+
     /** Boundary 4: a versioned artifact is published or activated. The digest is part of the resource. */
     public Decision publication(Subject publisher, Set<String> publisherScopes, ArtifactRef artifact) {
         Objects.requireNonNull(artifact, "artifact");

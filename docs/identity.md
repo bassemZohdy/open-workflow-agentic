@@ -233,6 +233,11 @@ available to steps (`InstanceAuthorities.recheck`) and is wired at resume. Verif
   the skew. Revocation of the user's session at the identity provider is not seen by the platform.
 - **The last five minutes of a grant.** The identity provider cannot know the grant's expiry, so the exchanger discards any
   issued token that would outlive the grant. In the last 300 seconds of a grant, exchanges therefore fail (section 4).
+- **An agent that looks like a person.** A token without the subject-kind claim counts as a person (section 10). Human tasks do not
+  rely on the claim alone: inside one instance, the agents of its first and current grant, everyone who received a part of one of
+  them, and a non-person that started it are recognised by id and cannot approve or get its tasks
+  ([human-tasks.md](human-tasks.md), section 3). An agent of another instance is not recognised there. Give every service account
+  the claim.
 - **Stored state.** Only identifiers are stored (section 7). The database refuses values that look like a token.
 - **Audit.** Every exchange is audited before the token is returned; if the audit fails, the token is discarded. Refusals are
   audited on a best-effort basis. Events carry names, ids and reasons, never a token or a secret.

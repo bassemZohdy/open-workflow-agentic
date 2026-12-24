@@ -1,5 +1,11 @@
 # WP-106: explicit targeted human wake dispatch
 
+> **Update 2026-12-24.** The isolated decision journal, coordinator, wait fence and `human_proposal` schema named below were
+> replaced by the human task service and migration V77.12 ([WP-106 handoff](../claude/WP-106.md)). `HumanWakeStage`,
+> `HumanWakeRecovery` and `HumanWakeDispatcher` now work on the applied `human` schema, and the tests take their decisions from
+> the production service and access policy. The dispatcher, the listener wrapper and the recovery reader are still not wired into the
+> application. The rest of this text describes the state before that change.
+
 `HumanWakeDispatcher` composes the existing isolated human-decision journal, staged reference event, owned inbox reservation and SDK checkpoint marker for one captured SDK registration. It verifies the exact application, workflow, task position and iteration, rejects correlation predicates, evaluates the actual SDK predicate, stages only a matching retained decision, reserves under the current task claim, installs the marker, and checks the registration and live claim again before invoking that one callback. It does not broadcast the event. A bounded in-process gate prevents concurrent calls for the same task through one dispatcher instance; durable reservations and the checkpoint fence remain necessary across instances and processes.
 
 `DISPATCHED` means only that the callback returned; the actual SDK task checkpoint and receipt proof, acknowledgement and post-checkpoint authority gate must still succeed before continuation. A failed or uncertain reservation is not automatically retried under the same owner epoch. The caller must use the same approved datasource for the stage, owner and guarded JPA writer and supply the actual live registration. This is an explicit prototype against `human_proposal`, with no CDI, endpoint or scheduler wiring. It does not authenticate an actor, approve a decision, establish current workflow owner authority or supply an approved production policy, listener registry or production human-task schema.

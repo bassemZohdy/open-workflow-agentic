@@ -770,8 +770,9 @@ for tenant, subject kind/id, source, event type, target definition and correlati
 occurrence. Without producer bindings ingress is denied. The source
 `urn:openworkflow:human-decision` is reserved for internal human-decision events:
 external producer bindings using it are rejected at startup, and receipt through
-this endpoint is denied. The human-decision producer and dispatcher are not yet
-activated. Development headers are accepted only through the existing explicit
+this endpoint is denied. People record decisions through the human task API
+([human-tasks.md](human-tasks.md)). The dispatcher that would wake a workflow with
+them is not yet activated. Development headers are accepted only through the existing explicit
 development/test caller seam. A verified bearer is rechecked after policy and audit,
 after the receipt's database locks are acquired and immediately before transaction
 completion, and again before returning its result. Expiry at the transaction check

@@ -1,5 +1,11 @@
 # Changelog
 
+- Add human tasks: people claim, assign, delegate, reassign, escalate, withdraw, approve and reject them under `/human-tasks`. Every change needs a verified person, their scope and the access policy, commits together with its history row and audit event, and can be repeated safely. Whoever started the work or did it for them cannot approve it (T02). Migration V77.12 adds the schema `human`. Workflows neither open tasks by themselves nor continue after a decision yet.
+
+- Replace the isolated human-decision prototypes and their test-only schema with that service; the wake-up components now use the applied schema.
+
+- Refuse NUL characters in human decisions, which PostgreSQL cannot store.
+
 - Keep new local Flow listeners reachable when the last old listener is removed concurrently.
 
 - Verify injected Flow URI handling and raw-input schemas through actual loopback HTTP, retaining the raw unknown-format fallback and checked-import refusal as separate facts.

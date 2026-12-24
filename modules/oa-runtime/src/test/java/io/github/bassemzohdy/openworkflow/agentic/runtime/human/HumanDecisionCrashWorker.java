@@ -2,30 +2,35 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.human;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanDecision;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
-import java.time.*;
-import org.postgresql.ds.PGSimpleDataSource;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditTrail;
+import java.sql.Connection;
+import java.time.Clock;
+import javax.sql.DataSource;
 
-/** Test-only process: commit one decision and stop abruptly before reporting a result. */
+/** Test process that stops abruptly between the commit of ALICE's decision and its reply. */
 public final class HumanDecisionCrashWorker {
+
+    static final int EXIT = 77;
+    static final String COMMENT = "decided before the crash";
+
+    private HumanDecisionCrashWorker() {
+    }
+
+    /** Arguments: the test database, the task and the decision id. */
     public static void main(String[] args) throws Exception {
-        if (args.length != 4 || !args[0].matches("owa_human_[0-9a-f]{32}")) throw new IllegalArgumentException();
-        var ds = new PGSimpleDataSource();
-        ds.setUrl(System.getenv().getOrDefault("DB_URL", "jdbc:postgresql://localhost:5432/agentic"));
-        ds.setDatabaseName(args[0]);
-        ds.setUser(System.getenv().getOrDefault("DB_USER", "postgres"));
-        ds.setPassword(System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
-        var decision = new HumanDecision(Ulid.parse(args[3]), "tenant", Ulid.parse(args[1]), 0,
-                new Subject(SubjectKind.USER, "alice"), HumanDecision.Outcome.APPROVE, "private");
-        var journal = new HumanDecisionJournal(Clock.fixed(Instant.parse("2026-10-19T10:00:00Z"), ZoneOffset.UTC));
-        try (var c = ds.getConnection()) {
-            c.setAutoCommit(false);
-            if (journal.record(c, decision, Ulid.parse(args[2]), "wait") != HumanDecisionJournal.Result.RECORDED) {
-                throw new IllegalStateException("expected a new decision");
+        DataSource database = HumanTaskDatabase.connectTo(args[0]);
+        DataSource crashing = HumanTaskDatabase.afterCommit(database, () -> {
+            try (Connection connection = database.getConnection(); var select = connection.prepareStatement(
+                    "select 1 from human.decision where decision_id = ?")) {
+                select.setString(1, args[2]);
+                if (select.executeQuery().next()) {
+                    Runtime.getRuntime().halt(EXIT);
+                }
             }
-            c.commit();
-            Runtime.getRuntime().halt(77);
-        }
+        });
+        HumanTaskDatabase.service(crashing, HumanTaskDatabase.shippedPolicy(), new AuditTrail(database), Clock.systemUTC())
+                .decide(HumanTaskDatabase.caller(HumanTaskDatabase.ALICE, HumanTaskDatabase.DECIDE), Ulid.parse(args[1]),
+                        Ulid.parse(args[2]), 0, HumanDecision.Outcome.APPROVE, COMMENT);
+        throw new IllegalStateException("the decision was reported although the process should have stopped");
     }
 }

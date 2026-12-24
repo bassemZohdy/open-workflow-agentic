@@ -1,5 +1,9 @@
 # WP-106 human-action policy and durable-decision handoff
 
+> **Update 2026-12-24.** The durable service, its API, policy and schema (V77.12) exist now; see the
+> [WP-106 handoff](../claude/WP-106.md) for which failure cases below are proven and what is still open. The rest of this text is the
+> original request.
+
 Requester/integration owner=GPT. Evidence reviewed at main
 513b87820fb94acd31a110e3a8d3db1400fa6188. Verdict: interface intake complete;
 implementation/activation HOLD for the explicit contracts below. This is a

@@ -44,6 +44,8 @@ class HumanDecisionTest {
         assertThrows(IllegalArgumentException.class, () -> new HumanDecision(ID, "tenant", TASK, 0, ALICE,
                 HumanDecision.Outcome.APPROVE, "\uD800"));
         assertThrows(IllegalArgumentException.class, () -> new HumanDecision(ID, "tenant", TASK, 0, ALICE,
+                HumanDecision.Outcome.APPROVE, "a\0b"));
+        assertThrows(IllegalArgumentException.class, () -> new HumanDecision(ID, "tenant", TASK, 0, ALICE,
                 HumanDecision.Outcome.APPROVE, "x".repeat(HumanDecision.MAX_CONTENT_LENGTH + 1)));
         var empty = new HumanDecision(ID, "tenant", TASK, 0, ALICE, HumanDecision.Outcome.REJECT, "");
         var absent = new HumanDecision(ID, "tenant", TASK, 0, ALICE, HumanDecision.Outcome.REJECT, null);

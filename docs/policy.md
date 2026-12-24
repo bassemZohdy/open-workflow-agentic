@@ -12,7 +12,8 @@ Every boundary where the runtime lets something happen asks the PEP first. The P
 |---|---|---|---|
 | Tool call | `Pep.toolCall(agent, contract, tool, budgetMicros)` | `tool:<name>` | `TOOL_CALL` |
 | Model call | `Pep.modelCall(agent, contract, modelId, budgetMicros)` | `model:<id>` | `MODEL_CALL` |
-| Human-task action | `Pep.humanTaskAction(actor, scopes, task, verb)` | `human-task:<taskId>:<verb>` | `HUMAN_TASK_ACTION` |
+| Human-task action (WP-106) | `Pep.humanTaskAction(actor, actorTenant, scopes, facts, action)` | `human-task:<taskId>:decide`, `:route` or `:cancel` | `HUMAN_TASK_ACTION` (scopes `human-task:decide`, `human-task:route`, `human-task:cancel`) |
+| Reading human tasks (WP-106) | `Pep.humanTaskRead(subject, scopes, taskId)` | `human-tasks.read` | `DATA_ACCESS` (any of the three human-task scopes; ERROR is 503) |
 | Publication or activation | `Pep.publication(publisher, scopes, artifactRef)` | `artifact:<kind>/<name>@<version>#<sha256>` | `PUBLICATION` |
 | Operator recovery | `Pep.operation(op, operator, scopes, taskId)` | `operation:cancel`, `operation:pause`, `operation:drain` | `OPERATION` |
 | Operator operation on a registry instance (WP-105d) | `Pep.instanceOperation(op, operator, scopes, instanceId)` | `operation:inspect`, `operation:retry`, `operation:recover` | `OPERATION` |
@@ -173,6 +174,15 @@ The WP-006 spike measured Cedar at 387 to 525 µs p50 and 4.5 to 6 ms p99 in thr
 | `PepLatencyTest` | Latency at the three measured paths (printed, not asserted) |
 | `PolicyArchitectureTest` | The policy package does not depend on any framework, with a violating fixture |
 | `CheckDependencyPolicy` tests (`tools/`) | Licence normalisation, including `Apache 2` inheritance |
+
+### Human task policy (WP-106)
+
+Human tasks have their own enforcement point (`@HumanTaskPolicy`) and policy folder, `policy/human-tasks` in `oa-runtime`. Another
+classpath folder can be named with `agentic.human.policy-folder`. Before the engine is asked, the PEP refuses and records everyone who
+is not a person, is from another tenant, lacks the exact scope, decides a task they do not hold, or must stay away from the
+task as its initiator, and every closed or overdue task. The bundled rules then require one of the three scopes. A deployment's own
+rules can narrow the result, never widen it. Which tasks a reader sees is decided by the service, not by the policy
+([human tasks](human-tasks.md)).
 
 ### Event ingress policy (WP-107)
 

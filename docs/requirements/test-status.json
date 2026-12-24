@@ -3,6 +3,10 @@
     "status": "automated",
     "where": "apps/app-runtime:AgenticAppTest#structuredAgentOutputRejectsMalformedActionsAndUnauthorizedEscalation"
   },
+  "T02": {
+    "status": "automated",
+    "where": "apps/app-runtime:HumanTaskApiTest#whoeverStartedTheWorkOrDidItCannotApproveIt; apps/app-runtime:HumanTaskApiTest#everyStepOfATaskIsAuthorizedRecordedAndAudited"
+  },
   "T03": {
     "status": "automated",
     "where": "apps/app-runtime:EffectCrashRecoveryIT#processDeathAfterTargetCommitDoesNotDuplicateEffectOrCompensation"

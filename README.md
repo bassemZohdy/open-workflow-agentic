@@ -63,7 +63,7 @@ Unit tests live with the library they test. Quarkus boot tests and packaged-proc
 The [latest project status check](docs/project-status.md) records current verification and remaining delivery gates.
 
 - [Architecture](docs/architecture.md) and [repository structure](docs/repository-structure.md).
-- [Lifecycle and recovery](docs/lifecycle.md), [identity and delegation](docs/identity.md), [policy](docs/policy.md), [audit](docs/audit.md), and [contracts](docs/contracts.md).
+- [Lifecycle and recovery](docs/lifecycle.md), [human tasks](docs/human-tasks.md), [identity and delegation](docs/identity.md), [policy](docs/policy.md), [audit](docs/audit.md), and [contracts](docs/contracts.md).
 - [Requirements](docs/requirements/README.md), [acceptance tests](docs/test-cases.md), and [traceability](docs/traceability.md).
 - [Implementation plan](docs/plan/README.md) and [work packages](docs/plan/work-packages.md).
 - [Architecture decisions](docs/adr/README.md) and [spike outcomes](docs/spikes/).

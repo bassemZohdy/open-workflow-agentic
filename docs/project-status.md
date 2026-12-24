@@ -1,6 +1,45 @@
-# Project status — 2026-11-19
+# Project status — 2026-12-24
 
-The project remains in active implementation. The initial inventory used baseline
+The project remains in active implementation. This check started from
+`56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
+
+| Tracking source | Current result |
+| --- | --- |
+| Work packages | 53 total: 11 completed, 17 partial, 25 not started |
+| Acceptance scenarios | 4 of 39 automated: T01, T02, T03 and T07 |
+| Applications | `app-runtime` runnable; `app-control` remains a skeleton |
+| Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
+
+## Human tasks (WP-106)
+
+People can now decide human tasks over HTTP, and the initiator and the agents that did the work cannot. The service, its
+schema (migration V77.12), its access policy and its API replace the isolated prototypes. See
+[human tasks](human-tasks.md) and the [handoff](handoffs/claude/WP-106.md).
+
+**Not active yet:** a running workflow does not open its task by itself, and a recorded decision does not wake it. The tests do both
+steps themselves. This is why WP-106 stays partial although T02 is automated.
+
+## Verification on 2026-12-24
+
+| Check | Result |
+| --- | --- |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,402 tests, no failures, errors or skips |
+| By part | Contracts 239, runtime 1,023, test support 204, application 917, packaged process 19 |
+| The same build without this change, for comparison | Pass: 2,345 tests |
+| T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
+| Acceptance status consistency | 14 annotated methods pass; T01, T02, T03 and T07 are recorded as automated |
+| Generated requirement and progress documents | Pass |
+| Dependency boundaries and licence policy | Pass |
+| Python tooling suite | 91 tests pass |
+| Development compose validation | Pass |
+
+The full build ran as four parts at the same time on one machine. The application parts had their own copy of the tree,
+network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. These are
+the author's checks. CI has not run for this change yet, and no independent review is claimed.
+
+## Check of 2026-11-19
+
+The sections below are that check, as it was recorded. The initial inventory used baseline
 `403fce08ab84b2eb637231b2c6c3393d33e9014d`, which matched local and remote main at the start of this check.
 The recovery/status increment subsequently merged as `d476aa8d379ce3766b2d5c64ff1dea4e62ee7ea1`
 after a full CI pass. The injected Flow validation proof then merged on 2026-11-20 (Dubai)
@@ -8,7 +47,7 @@ as `1a8716d320284d9849adf777ee24911968323b26` after its full CI pass.
 The following increment corrects a deterministic local-listener registration race; its author checks
 and remaining verification limits are recorded separately.
 
-| Tracking source | Current result |
+| Tracking source | Result on 2026-11-19 |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
 | Acceptance scenarios | 3 of 39 automated; no status promoted in this change |

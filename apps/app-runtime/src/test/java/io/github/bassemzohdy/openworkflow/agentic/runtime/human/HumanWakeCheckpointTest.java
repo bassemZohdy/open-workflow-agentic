@@ -14,7 +14,6 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.event.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.VerifiedToken;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.*;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.*;
 import io.quarkiverse.flow.persistence.jpa.*;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.common.QuarkusTestResource;
@@ -53,7 +52,10 @@ class HumanWakeCheckpointTest {
     @Inject JdbcInboxTaskLease leases;
     @Inject JdbcOwnedInbox owned;
     @Inject AuditTrail audit;
+    @Inject HumanTaskLifecycle humanTasks;
+    @Inject HumanTaskService humanDecisions;
     static final Subject ALICE = new Subject(SubjectKind.USER, "alice");
+    static final Subject BOB = new Subject(SubjectKind.USER, "bob");
     private static final String FILTER = "{\"with\":{\"source\":\"" + HumanDecisionWake.SOURCE
             + "\",\"type\":\"" + HumanDecisionWake.TYPE + "\"}}";
     private static final String SNAPSHOT = "{\"format\":\"oa.inbox.listen-snapshot.v1\",\"task\":{\"listen\":{\"to\":{\"one\":" + FILTER + "}}}}";
@@ -135,7 +137,7 @@ class HumanWakeCheckpointTest {
                         }
                     }).build()) {
                 var instance = app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath("human/decision-checkpoint.yaml")).instance(Map.of());
-                var start = new StartRequest("tenant", ALICE, new DefinitionRef("agentic/human-checkpoint-test", "1.0.0"), Map.of(), UUID.randomUUID().toString());
+                var start = new StartRequest("tenant", BOB, new DefinitionRef("agentic/human-checkpoint-test", "1.0.0"), Map.of(), UUID.randomUUID().toString());
                 var row = registry.insertIfAbsent(InstanceRecord.starting(UlidGenerator.shared().next(), start, now()), "test.start").record();
                 row = move(move(row, InstanceStatus.RUNNING, instance.id()), InstanceStatus.WAITING, instance.id());
                 var completion = instance.start();
@@ -146,18 +148,11 @@ class HumanWakeCheckpointTest {
                 var wait = new InboxWait(row.tenant(), row.id(), app.id(), instance.id(), "agentic", "human-checkpoint-test", "1.0.0",
                         task.position().jsonPointer(), task.iteration(), HumanDecisionWake.route(taskId), HumanDecisionWake.TYPE, HASH, Duration.ofMinutes(2));
                 dispatch.register(wait);
-                try (var c = dataSource.getConnection(); var q = c.prepareStatement("insert into human_proposal.task "
-                        + "(tenant,task_id,instance_id,wait_key,version,status,initiator_kind,initiator_id,assignee_id,separation,risk_tier,policy_id,policy_version) "
-                        + "values (?,?,?,?,0,'IN_PROGRESS','USER','bob','alice','INITIATOR_MUST_NOT_ACT','HIGH','test-policy','1')")) {
-                    q.setString(1, row.tenant()); q.setString(2, taskId.value()); q.setString(3, row.id().value()); q.setString(4, wait.key()); q.executeUpdate();
-                }
+                humanTasks.open(wait);
                 var decision = new HumanDecision(UlidGenerator.shared().next(), row.tenant(), taskId, 0, ALICE, HumanDecision.Outcome.APPROVE, "private");
                 var token = new VerifiedToken("issuer", ALICE, Set.of("api"), Set.of("human-task:decide"), row.tenant(), now(), now().plusSeconds(120), "id", List.of());
                 var clock = Clock.systemUTC();
-                var admission = new HumanDecisionAdmission(new Pep(ignored -> new Decision("test", DecisionOutcome.ALLOW, "allowed",
-                        new PolicyRef("test-policy", "1"), clock.instant()), event -> {}, Duration.ofSeconds(3), clock), clock);
-                new HumanDecisionCoordinator(dataSource, admission, new RegisteredHumanWaitFence(wait), clock)
-                        .recordNew(CallerAuthority.ofUserToken(token, clock), decision);
+                humanDecisions.decide(CallerAuthority.ofUserToken(token, clock), taskId, decision.id(), 0, decision.outcome(), decision.content());
                 var claim = leases.acquire(wait.task(), "human-test-owner", Duration.ofSeconds(crashBeforeCallback?20:30)).orElseThrow().claim();
                 try {
                     var group = new InboxListenGroup(wait.task(), InboxListenGroup.Strategy.ONE, List.of(HASH), InboxListenGroup.Stop.NONE,
