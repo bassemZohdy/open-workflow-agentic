@@ -28,13 +28,14 @@ import org.junit.jupiter.api.Test;
  */
 @QuarkusTest
 @TestProfile(HumanRestartProcessPhase.Profile.class)
-@QuarkusTestResource(value = FakeIdpResource.class, restrictToAnnotatedClass = true)
+@QuarkusTestResource(value = HumanRestartProcessPhase.Idp.class, restrictToAnnotatedClass = true)
 class HumanRestartProcessPhase extends HumanWorkflowSupport {
 
     static final String DATABASE = "HUMAN_RESTART_DATABASE";
     static final String MANIFEST = "HUMAN_RESTART_MANIFEST";
     /** The same for both, because a workflow keeps the address of its effects. */
     static final String PORT = "HUMAN_RESTART_PORT";
+    static final String IDP_PORT = "HUMAN_RESTART_IDP_PORT";
     private static final String TENANT = "human-restart";
     private static final int CROWD = 24;
 
@@ -51,6 +52,14 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
             settings.putAll(step("first", TENANT, TWO_APPROVALS, "do/0/both/branch/0/first/do/0/ask", "alice"));
             settings.putAll(step("second", TENANT, TWO_APPROVALS, "do/0/both/branch/1/second/do/0/ask", "carol"));
             return settings;
+        }
+    }
+
+    /** The application of an earlier test class can still run in the process of the test, with its identity provider. */
+    public static class Idp extends FakeIdpResource {
+        @Override
+        protected int port() {
+            return Integer.parseInt(System.getenv(IDP_PORT));
         }
     }
 

@@ -33,9 +33,12 @@ class HumanTaskRestartTest {
         return source;
     }
 
-    private static int freePort() throws Exception {
-        try (var socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
+    private static Map<String, String> environment(String database, Path manifest) throws Exception {
+        try (var http = new ServerSocket(0); var idp = new ServerSocket(0)) {
+            return Map.of(HumanRestartProcessPhase.DATABASE, source(database).getURL(),
+                    HumanRestartProcessPhase.MANIFEST, manifest.toAbsolutePath().toString(),
+                    HumanRestartProcessPhase.PORT, Integer.toString(http.getLocalPort()),
+                    HumanRestartProcessPhase.IDP_PORT, Integer.toString(idp.getLocalPort()));
         }
     }
 
@@ -46,9 +49,7 @@ class HumanTaskRestartTest {
         try (var admin = connect("postgres"); var statement = admin.createStatement()) {
             statement.execute("create database " + database);
             try {
-                Map<String, String> environment = Map.of(HumanRestartProcessPhase.DATABASE, source(database).getURL(),
-                        HumanRestartProcessPhase.MANIFEST, manifest.toAbsolutePath().toString(),
-                        HumanRestartProcessPhase.PORT, Integer.toString(freePort()));
+                Map<String, String> environment = environment(database, manifest);
                 String before = HumanQuarkusProcessRunner.run("HumanRestartProcessPhase#askAndCrash", environment, 137);
                 Properties known = new Properties();
                 try (var in = Files.newInputStream(manifest)) {
