@@ -1,0 +1,20 @@
+document:
+  dsl: '1.0.3'
+  namespace: agentic
+  name: shared-values-test
+  version: '1.0.0'
+do:
+  - both:
+      fork:
+        branches:
+          - left:
+              do:
+                - first:
+                    set: { text: '${ $workflow.input.text }' }
+          - right:
+              do:
+                - second:
+                    set: { text: '${ $workflow.input.text }' }
+  - keep:
+      set: { text: '${ $workflow.input.text + "It is kept." }' }
+      export: { as: '${ $output }' }

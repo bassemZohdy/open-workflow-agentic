@@ -864,6 +864,14 @@ the checkpoints do it themselves: a burst is slower, but nothing is refused.
 Afterwards the workflow continues on its engine's own threads, so its next steps
 cannot delay the acknowledgement of others.
 
+A value of more than 150 bytes that several steps of a workflow have is stored
+once (`hashmappinginfoentity`), and the records of the steps refer to it. The
+pinned module could insert it twice, and the duplicate key failed the
+checkpoint. That happened whenever a step exported its own output as the context,
+and sometimes when two parallel steps with the same value ended at the same time.
+`WriteOnceHashFactory` inserts a value only if the workflow does not have it yet.
+It looks in the writer's transaction, which holds the lock of the workflow.
+
 This is partial WP-107 infrastructure. Engine inbox delivery, persisted signal
 acknowledgement and T13 still require implementation and process-level proof.
 Repeated steps keep their identity across a restart, except after a failed or
