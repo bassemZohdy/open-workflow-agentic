@@ -88,7 +88,8 @@ class HumanTaskTelemetryTest {
             RetainedHumanTask task = new HumanTaskLifecycle(database.dataSource(), HumanTaskDatabase.Settings.of(
                     Step.approved().assignedTo(ALICE)), telemetry).open(database.waiting(BOB));
             HumanTaskService service = new HumanTaskService(database.dataSource(), new Pep(HumanTaskDatabase.shippedPolicy(),
-                    new AuditTrail(database.dataSource()), Duration.ofSeconds(5), Clock.systemUTC()), telemetry);
+                    new AuditTrail(database.dataSource()), Duration.ofSeconds(5), Clock.systemUTC()), telemetry,
+                    Clock.systemUTC());
             Ulid decision = id();
             for (int i = 0; i < 2; i++) {
                 service.decide(caller(ALICE, DECIDE), task.id(), decision, 0, HumanDecision.Outcome.APPROVE, "private");

@@ -3,8 +3,8 @@
 > **Update 2026-12-24.** The isolated decision journal, coordinator, wait fence and `human_proposal` schema named below were
 > replaced by the human task service and migration V77.12 ([WP-106 handoff](../claude/WP-106.md)). `HumanWakeStage`,
 > `HumanWakeRecovery` and `HumanWakeDispatcher` now work on the applied `human` schema, and the tests take their decisions from
-> the production service and access policy. The dispatcher, the listener wrapper and the recovery reader are still not wired into the
-> application. The rest of this text describes the state before that change.
+> the production service and access policy. The application uses the dispatcher, the listener wrapper and the recovery reader itself now, to
+> deliver decisions to running workflows. The rest of this text describes the state before these changes.
 
 `HumanWakeDispatcher` composes the existing isolated human-decision journal, staged reference event, owned inbox reservation and SDK checkpoint marker for one captured SDK registration. It verifies the exact application, workflow, task position and iteration, rejects correlation predicates, evaluates the actual SDK predicate, stages only a matching retained decision, reserves under the current task claim, installs the marker, and checks the registration and live claim again before invoking that one callback. It does not broadcast the event. A bounded in-process gate prevents concurrent calls for the same task through one dispatcher instance; durable reservations and the checkpoint fence remain necessary across instances and processes.
 

@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowDefinitionId;
@@ -99,6 +100,9 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean startRestored(DefinitionRef definition, String engineInstanceId) {
         Optional<WorkflowInstance> instance = definition(definition).flatMap(pinned -> pinned.activeInstance(engineInstanceId));
+        if (instance.orElse(null) instanceof RestoredWorkflowInstance restored) {
+            restored.prepare();
+        }
         return instance.isPresent() && startPending(instance.get());
     }
 

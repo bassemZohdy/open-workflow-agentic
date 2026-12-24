@@ -1,5 +1,9 @@
 # Changelog
 
+- Let running workflows ask people. A `listen` for the event `io.openworkflow.human.decision.v1` at an approved step now opens its human task by itself. An approval continues the workflow once. A rejection stops the workflow, or is an answer like an approval if the step says `on-rejection=CONTINUE`. This also holds after a crash, in parallel branches, and when a step asks again. Migration V77.14 lets the database check what continues a workflow. New settings: `agentic.human.steps.<name>.on-rejection` and `agentic.human.wake-interval`.
+
+- Refuse to start with a definition that filters human decisions by anything but their type and source.
+
 - Store a value once when a step exports its own output as the context, and when parallel steps with the same value end at the same time. Before, both could fail a checkpoint, which stopped every workflow of the process until a restart. A workflow with such an export did so every time it ran.
 
 - Restore workflows that repeat steps after a restart: loops, retries, called functions and jumps back to an earlier step, also with parallel branches. Before, one such workflow stopped the restore of all workflows after it. A workflow that cannot be restored is now logged and left out. Migration V77.13 records where each step belongs.

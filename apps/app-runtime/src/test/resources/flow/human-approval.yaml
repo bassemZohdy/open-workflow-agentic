@@ -1,0 +1,23 @@
+# Asks a person and carries the answer out. The effect goes to the dev probe endpoint of the application.
+document:
+  dsl: '1.0.0'
+  namespace: human-test
+  name: approval
+  version: '1.0.0'
+do:
+  - approval:
+      listen:
+        to:
+          one:
+            with:
+              type: io.openworkflow.human.decision.v1
+      timeout:
+        after: PT10M
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ .[0].outcome }

@@ -1,6 +1,6 @@
 # Human tasks (WP-106)
 
-**Status:** Partly active, see the table below · **Code:** `oa-runtime`, package `io.github.bassemzohdy.openworkflow.agentic.runtime.human` · **Requirements:** [M05](requirements/README.md), with parts of M11 and M15 · **Decision:** [ADR 0029](adr/0029-decide-human-tasks-in-one-durable-service.md) · **Schema:** migration V77.12
+**Status:** Active, with the limits in section 12 · **Code:** `oa-runtime`, package `io.github.bassemzohdy.openworkflow.agentic.runtime.human` · **Requirements:** [M05](requirements/README.md), with parts of M11 and M15 · **Decision:** [ADR 0029](adr/0029-decide-human-tasks-in-one-durable-service.md) · **Schema:** migrations V77.12 and V77.14
 
 A human task is a question that a workflow asks a person and then waits for. This document describes who may answer it, what is stored, and what happens when something fails.
 
@@ -9,11 +9,11 @@ A human task is a question that a workflow asks a person and then waits for. Thi
 | Assign, delegate, reassign, escalate, withdraw, approve and reject over HTTP | Active in `app-runtime` |
 | Access policy, separation of duties, history and audit of every change | Active |
 | Closing tasks that are overdue or that no workflow waits for | Active |
-| Opening the task of a waiting workflow | Implemented and tested, but **nothing in the application calls it yet** |
-| Waking the workflow after a decision | **Not active.** The decision is stored together with a wake-up that stays blocked |
+| Opening the task when a workflow comes to an approved step | Active |
+| Continuing the workflow after an approval, stopping it after a rejection, also after a restart | Active |
 | Escalation by timer | Not implemented (WP-109) |
 
-So today no workflow creates a human task by itself, and a recorded decision does not continue a workflow.
+Nobody is asked until a deployment approves a step (section 5). The shipped example `research-and-approve` still waits for another event, so it does not ask through this service.
 
 ## 1. The model
 
@@ -97,9 +97,43 @@ A change answers 200 with a receipt: `taskId`, `requestId`, `version`, `result`,
 
 Errors are RFC 9457 problem documents.
 
-## 5. Approved steps
+## 5. Asking a person in a workflow
 
-The deployment lists the workflow waits that need a person. Without a step, no task opens. A step that is incomplete or not valid stops the application from starting.
+Two things are needed: a step in the workflow definition that waits, and its approval in the configuration.
+
+### The step in the definition
+
+```yaml
+do:
+  - approval:
+      listen:
+        to:
+          one:
+            with:
+              type: io.openworkflow.human.decision.v1
+      timeout:
+        after: PT8H
+  - carryOut:
+      call: http
+      # ...
+```
+
+The output of the step is a list with one entry: `outcome` (`APPROVE` or `REJECT`), `decisionId`, `taskId` and `waitDigest`. The next step reads the outcome as `${ .[0].outcome }`. The comment and the person's name are not in it; they stay in the task's records.
+
+A step like this can be in a loop, in a parallel branch, in a reusable function and in a `try`. When a loop or a retry comes to it again, that is a new question with a new task. These rules keep it reliable:
+
+| Rule | If not |
+|---|---|
+| It listens to **one** event, without `foreach`, and names only the type and, if you like, the source `urn:openworkflow:human-decision` | The application does not start, or the step fails when it begins |
+| No `try` around it limits the time of its attempts (`limit.duration` or `limit.attempt.duration`). Use the `timeout` of the step | The step fails when it begins |
+| Its time limit is well above `agentic.persistence.commit-timeout` (30 seconds by default), because a decision needs that much time before the limit to reach the workflow | Nobody is asked, and the log has a warning |
+| It is not in a sub-workflow (`run: workflow`) | Nobody is asked, and the log has a warning |
+
+No published event can answer the question, whatever its type and source. Only a recorded decision does.
+
+### Its approval in the configuration
+
+The deployment lists the steps that may ask a person, and whom. A workflow that waits at any other step asks nobody: the log has a warning, and the workflow waits until its own time limit. A listed step that is incomplete or not valid stops the application from starting.
 
 | Property under `agentic.human.steps.<name>` | Default | Meaning |
 |---|---|---|
@@ -110,12 +144,14 @@ The deployment lists the workflow waits that need a person. Without a step, no t
 | `separation` | `INITIATOR_MUST_NOT_ACT` | Or `NONE` |
 | `assignee` | none | User id of the person who gets the task; without one it opens unassigned |
 | `escalation-path` | none | User ids in order, at most 16 |
-| `due-in` | `PT24H` | 1 second to 30 days; the wait's own deadline applies when it is earlier |
+| `due-in` | `PT24H` | 1 second to 30 days. The task is due earlier if the workflow stops waiting earlier (section 7) |
+| `on-rejection` | `STOP` | What a rejection does. `STOP` cancels the workflow. `CONTINUE` lets it go on with the outcome `REJECT`, which its definition must then tell from an approval |
 
 | Other property | Default | Meaning |
 |---|---|---|
 | `agentic.human.policy-folder` | `policy/human-tasks` | Classpath folder of the access policy. Without a usable policy every request is refused with 503 |
 | `agentic.human.sweep-cron` | `0 * * * * ?` | When ended tasks are closed |
+| `agentic.human.wake-interval` | `PT2S` | How often decisions are looked up that another replica recorded, 100 milliseconds to 1 minute. One recorded by the same process is delivered at once |
 
 ## 6. How a change is made
 
@@ -139,19 +175,43 @@ The deployment lists the workflow waits that need a person. Without a step, no t
 
 ## 7. Opening and closing
 
-`HumanTaskLifecycle.open(wait)` opens the task of a registered wait. It has no endpoint. The wait's route must be `human:<task id>` and its event type `io.openworkflow.human.decision.v1`. The initiator and the agent come from the instance's own records, everything else from the approved step.
+As soon as a workflow comes to an approved step, the platform registers its wait and opens the task, both in one transaction. The initiator and the agent come from the instance's own records, everything else from the approved step.
 
 If the configured person may not hold the task, it opens unassigned and the log has a warning. **User ids are not checked against a directory**, because the platform has none. A task for a mistyped id waits until someone reassigns it.
 
+**When a task is due.** The earliest of these counts:
+
+- `due-in` of the approved step;
+- the time limit of the step, or of a step around it, less `agentic.persistence.commit-timeout`;
+- `agentic.reconciler.wait-deadline` (24 hours by default), after which the platform ends every wait. A longer `due-in` has no effect without a longer value there.
+
+In the last two cases the task is due a little earlier still, by a tenth of the time but at most a minute, so that a decision in the last moment can reach the workflow.
+
 A scheduled sweep, one run at a time across all replicas, sets overdue tasks to `EXPIRED` and tasks that no workflow waits for to `CANCELLED`. A late sweep does no harm: such a task cannot be decided anyway.
 
-**Cancelling a task and letting it expire do not wake the workflow.** It keeps waiting until the timeout of its own `listen` task.
+**Withdrawing a task and letting it expire do not wake the workflow.** It keeps waiting until the time limit of its own step. Give the step a `timeout`, and handle the timeout error in a `try` if the workflow should ask again or go another way.
 
-## 8. The decision and its wake-up
+## 8. The decision reaches the workflow
 
-A committed decision is not permission to wake a workflow. Its row in `human.pending` starts as `BLOCKED`. `HumanWakeStage` can release it only while the wait is live and for the current owner of the workflow task, and the wake-up event carries ids only, not the decision's text. `HumanWakeDispatcher`, `HumanWakeRegistrations` and `HumanWakeRecovery` deliver it to the one waiting listener, also after a restart.
+A recorded decision is delivered to the one step that asked, at once by the process that recorded it. In a deployment with several replicas, the one that runs the workflow finds it within `agentic.human.wake-interval`.
 
-These parts are tested together with the real engine, including process crashes, but no component of the application uses them yet ([handoff](handoffs/gpt/WP-106-targeted-human-dispatch.md)).
+| Decision | Effect |
+|---|---|
+| Approved | The step completes and the workflow goes on, once |
+| Rejected, `on-rejection` is `STOP` | The workflow is cancelled in the name of the person who rejected, with the reason `human.task.rejected` in its history. A `try` in the definition cannot prevent it |
+| Rejected, `on-rejection` is `CONTINUE` | As an approval, with the outcome `REJECT` |
+
+**A decision is delivered once, or not yet.** Its row in `human.pending` starts as `BLOCKED`. To release it, the process must hold the lease of the waiting step, and the wait must be live. The database checks both again, together with the event, which carries ids and the outcome only. The workflow's checkpoint shows that the decision has arrived. An attempt that fails is repeated after 30 seconds, when its lease has ended, with a warning in the log.
+
+**An approval does not replace the authority of the workflow.** If the delegation grant that the workflow runs under has ended, the decision waits until a person renews it ([identity.md](identity.md), section 5). A rejection stops the workflow without a grant.
+
+**After a restart** the workflow waits again and everything goes on where it was:
+
+- An open question keeps its task, its holder and its due time. The engine starts the time limit of the step again, so the workflow can go on waiting for up to that long after its task has expired.
+- A decision that had not arrived is delivered. If the old process died while it was delivering it, that takes about half a minute, until the lease of that attempt has ended.
+- A question whose time passed meanwhile is asked again, with a new task.
+
+**A decision that comes too late.** Nobody can decide a task after its due time. A decision can still miss its workflow, for example when the process was down until the step's time was over. Then an approval has no effect, and after the restart the person is asked again. A rejection stops the workflow if it is still running, also with `CONTINUE`.
 
 ## 9. Storage and permissions
 
@@ -160,8 +220,8 @@ These parts are tested together with the real engine, including process crashes,
 | `human.task` | One row per task. Only version, status, assignee and escalation level ever change |
 | `human.transition` | The history: one row per version, never changed |
 | `human.decision` | At most one per task, never changed |
-| `human.pending` | The wake-up of each decision |
-| `human.wake_stage` | The receipt, wait and task owner a released wake-up was bound to |
+| `human.pending` | Whether each decision has been released to its workflow |
+| `human.wake_stage` | The event, wait and lease that a released decision was bound to |
 
 The database checks the rules again at commit. It refuses a version without its history row and audit event, a decision without its completed task, an initiator or agent that differs from the instance's records, a skipped version, and any change of history. A write that bypasses the service therefore cannot move a task unnoticed.
 
@@ -180,8 +240,8 @@ One chain serves all tenants, so human task changes commit one after the other a
 | Metric (counter) | `agentic.human.actions` | `action`, `outcome` |
 | Span | `oa.human-task.action` | `oa.human-task.schema`, `oa.human-task.action`, `oa.human-task.outcome` |
 
-- `action` is `decide`, `claim`, `assign`, `reassign`, `delegate`, `escalate`, `cancel`, `get`, `list`, `history`, `open` or `close`.
-- `outcome` is `recorded`, `replayed`, `read` or `unchanged` for work that succeeded, and `invalid`, `denied`, `not_found`, `conflict`, `unavailable`, `unauthorized` or `error` for work that did not.
+- `action` is `decide`, `claim`, `assign`, `reassign`, `delegate`, `escalate`, `cancel`, `get`, `list`, `history`, `open` or `close`. `wake` is the delivery of a decision to its workflow, `stop` is what a rejection does to it.
+- `outcome` is `recorded`, `replayed`, `read` or `unchanged` for work that succeeded, and `invalid`, `denied`, `not_found`, `conflict`, `unavailable`, `unauthorized` or `error` for work that did not. `open` with `denied` means that a workflow waits at a step that nobody approved. `wake` with `unchanged` means that the workflow could not go on yet.
 
 Neither carries a person, task, tenant or text.
 
@@ -189,21 +249,31 @@ Neither carries a person, task, tenant or text.
 
 | Test | Proves |
 |---|---|
-| `HumanTaskApiTest` (app-runtime) | Acceptance T02 over real HTTP with verified tokens, the bundled policy and PostgreSQL: the initiator and the agent cannot approve by any route, a colleague can; every step is authorized, recorded and audited; reads, paging and error answers |
+| `HumanTaskApiTest` (app-runtime) | Acceptance T02 over real HTTP with verified tokens, the bundled policy and PostgreSQL: the initiator and the agent cannot approve by any route, a colleague can; every step is authorized, recorded and audited; reads, paging and error answers; a decision that another replica recorded |
 | `HumanTaskDecisionTest` | Refused callers change nothing; policy denial, failure, timeout and audit failure; facts, authority or due time that change during the policy call; concurrent decisions; exact repeats; lost commit reply; process exit after the commit |
 | `HumanTaskRoutingTest` | Every routing action, who may get a task, escalation, withdrawal |
 | `HumanTaskReadTest` | Who sees which tasks |
+| `HumanTaskWorkflowTest` (app-runtime) | Real workflows over HTTP: approval, rejection, asking again after a timeout, parallel questions, withdrawn tasks, steps that nobody approved, and cancellations that race with decisions |
+| `HumanTaskRestartTest` (app-runtime) | A crash of the real application while questions are open and decisions are on their way; the next start continues all of them |
+| `HumanWakeRegistrationsTest` | Which steps can wait for a person and until when, with the real engine |
 | `HumanTaskLifecycleTest` | Opening, reopening after a restart, due times, the sweep |
 | `HumanTaskSchemaTest` | The database refuses forged, skipped, incomplete and late writes, and errors do not carry the refused row |
-| `HumanWakeStageTest`, `HumanWakeCheckpointTest` (app-runtime) | Releasing and delivering a wake-up with the real engine, including process crashes |
+| `HumanWakeStageTest`, `HumanWakeCheckpointTest` (app-runtime) | Releasing and delivering a single decision, with failures and process crashes at chosen points |
 | `HumanTaskRolesTest` | The permission template, on a restricted role |
 | `HumanTaskStepsTest`, `HumanTaskTelemetryTest`, `HumanTaskChangeTest`, `HumanDecisionTest` | Settings, signals and contracts |
 
-T02 covers who may approve. It does not cover the wake-up: in these tests the wait is registered and the task opened by the test, because the application does not do that yet.
+## 12. Limits and open points
 
-## 12. Open points
+**Limits**
 
-**Not built:** registering the wait and opening its task from a running workflow; delivering the wake-up, also after a restart; a database role for that dispatcher; escalation timers (WP-109); a retention rule; a user directory; an approver inbox (WP-603).
+- A step in a sub-workflow cannot ask a person: the platform's registry does not know the sub-workflow's instance.
+- While another parallel branch is running, only the step's own time limit ends its wait. `agentic.reconciler.wait-deadline` counts for a workflow as a whole, when all of it waits. So give a question in a parallel branch a `timeout`.
+- One thread per process opens tasks and delivers decisions, one after the other.
+- If the process stops in the moment in which a rejected workflow is being stopped, the instance can stay `CANCEL_REQUESTED`, as after
+  any other cancel ([lifecycle.md](lifecycle.md), section 9; WP-109). It does not go on. `task.repair_event` shows it as
+  `cancel.unconfirmed`, or as `cancel` with the outcome `refused`.
+
+**Not built:** escalation timers (WP-109); a retention rule; a user directory; an approver inbox (WP-603).
 
 **For the product owner.** The code uses the first choice in each row until these are confirmed:
 
@@ -214,3 +284,4 @@ T02 covers who may approve. It does not cover the wake-up: in these tests the wa
 | Which scope takes a task (`CLAIM`)? | `human-task:route`, so someone with only `human-task:decide` has to be given their tasks |
 | Who reads what? | As in section 2 |
 | Who approves the risk policy that a step names? | Nobody checks it: its id and version are recorded as configured |
+| Does a rejection stop the workflow? | Yes, unless the approved step says `CONTINUE` |

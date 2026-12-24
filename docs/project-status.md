@@ -12,20 +12,31 @@ The project remains in active implementation. This check started from
 
 ## Human tasks (WP-106)
 
-People can now decide human tasks over HTTP, and the initiator and the agents that did the work cannot. The service, its
-schema (migration V77.12), its access policy and its API replace the isolated prototypes. See
-[human tasks](human-tasks.md) and the [handoff](handoffs/claude/WP-106.md).
+A running workflow can now ask a person. The runtime opens the human task by itself, people decide it over HTTP, and the workflow
+goes on once with the answer or stops after a rejection. This also holds after a crash. The initiator and the agents that did the work
+cannot decide. See [human tasks](human-tasks.md) and the [handoff](handoffs/claude/WP-106.md).
 
-**Not active yet:** a running workflow does not open its task by itself, and a recorded decision does not wake it. The tests do both
-steps themselves. This is why WP-106 stays partial although T02 is automated.
+All deliverables of WP-106 are implemented and T02 is automated. The package stays partial until the product owner confirms the rules
+(decision D-10 in the [plan](plan/README.md)): who may take, read and withdraw a task, the scope names, and that a rejection stops the
+workflow by default.
+
+**Not active in the shipped configuration:** no human step is approved, so nobody is asked until a deployment names one. The example
+`research-and-approve` still waits for its own approval event.
+
+## Faults that stopped the whole process
+
+While connecting the workflows, author tests found five faults in the checkpoint path. Each could stop every workflow of a process, and
+some did so again after a restart: a cancellation during a checkpoint, many events at the same time, a repeated step, a completed retry,
+and a value that two records share. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
+[handoff](handoffs/claude/WP-106.md).
 
 ## Verification on 2026-12-24
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,402 tests, no failures, errors or skips |
-| By part | Contracts 239, runtime 1,023, test support 204, application 917, packaged process 19 |
-| The same build without this change, for comparison | Pass: 2,345 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,508 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,107, test support 204, application 938, packaged process 19 |
+| The same build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
 | Acceptance status consistency | 14 annotated methods pass; T01, T02, T03 and T07 are recorded as automated |
 | Generated requirement and progress documents | Pass |
@@ -34,8 +45,9 @@ steps themselves. This is why WP-106 stays partial although T02 is automated.
 | Development compose validation | Pass |
 
 The full build ran as four parts at the same time on one machine. The application parts had their own copy of the tree,
-network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. These are
-the author's checks. CI has not run for this change yet, and no independent review is claimed.
+network and database. The machine ran out of memory during one part, which ended its test process; the nine classes that it had
+not completed ran afterwards on a copy of the same tree. The two real-Keycloak classes report no tests in this run, because
+their profile is opt-in. These are the author's checks. CI has not run for this change yet, and no independent review is claimed.
 
 ## Check of 2026-11-19
 

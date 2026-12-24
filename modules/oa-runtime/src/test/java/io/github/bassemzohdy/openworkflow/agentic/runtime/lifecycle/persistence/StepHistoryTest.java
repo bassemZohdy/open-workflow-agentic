@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.cloudevents.CloudEvent;
 import io.cloudevents.core.builder.CloudEventBuilder;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
@@ -55,6 +56,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -534,7 +536,26 @@ class StepHistoryTest {
                                 set: { mark: x }
                                 export: { as: "${ { path: $output.mark } }" }
               - finish: { set: { path: "${ $context.path }" } }
-            """, "x");
+            """, "x"),
+        /** Only the tests about waits run it and the next one, because it needs an event. */
+        QUESTION("""
+              - ask:
+                  try:
+                    - question:
+                        listen: { to: { one: { with: { type: test } } } }
+                  catch:
+                    retry: { delay: { milliseconds: 1 }, limit: { attempt: { count: 5 } } }
+              - finish: { set: { path: q } }
+            """, "q"),
+        QUESTION_OF_A_FUNCTION("""
+            use:
+              functions:
+                question:
+                  listen: { to: { one: { with: { type: test } } } }
+            do:
+              - ask: { call: question }
+              - finish: { set: { path: q } }
+            """, "q");
 
         final String document;
         final Workflow workflow;
@@ -644,13 +665,13 @@ class StepHistoryTest {
 
     /** An engine as in a process of its own. It has a new workflow, or the one that the process before it left behind. */
     private static final class Process implements AutoCloseable {
-        private final CompletableFuture<Void> listens = new CompletableFuture<>();
+        private final CompletableFuture<Integer> listens = new CompletableFuture<>(); // The number of the first one.
         private final InMemoryEvents events = new InMemoryEvents() {
             @Override
             public TypeEventRegistration register(TypeEventRegistrationBuilder type, Consumer<CloudEvent> consumer,
                     WorkflowContext workflow, TaskContext task) {
                 var registration = super.register(type, consumer, workflow, task);
-                listens.complete(null);
+                listens.complete(task.iteration());
                 return registration;
             }
         };
@@ -663,11 +684,17 @@ class StepHistoryTest {
             this(definition, null, List.of(), crashAfter, "");
         }
 
+        Process(Definition definition, WorkflowStatus status, List<Step> recorded, int crashAfter, String broken) {
+            this(definition, status, recorded, Map.of(), crashAfter, broken);
+        }
+
         /**
          * @param status the recorded status of the workflow; none for a new one
+         * @param waits  how many runs of each step are over because of their waits
          * @param broken the step that is broken as long as this process runs
          */
-        Process(Definition definition, WorkflowStatus status, List<Step> recorded, int crashAfter, String broken) {
+        Process(Definition definition, WorkflowStatus status, List<Step> recorded, Map<String, Integer> waits,
+                int crashAfter, String broken) {
             recorder = new Recorder(recorded, crashAfter);
             application = WorkflowApplication.builder().withId("history").disableLifeCycleCEPublishing()
                     .disableStatusChangePublishing().withEventConsumer(events).withEventPublisher(events)
@@ -675,7 +702,11 @@ class StepHistoryTest {
             var pinned = application.workflowDefinition(definition.workflow);
             var input = application.modelFactory().fromAny(Map.of("path", "", "broken", broken));
             workflow = status == null ? pinned.instance(input) : RestoredWorkflowInstance.of(pinned,
-                    new PersistenceWorkflowInfo("crashed", Instant.now(), input, status, new StepHistory(recorded), Map.of()));
+                    new PersistenceWorkflowInfo("crashed", Instant.now(), input, status,
+                            new StepHistory(recorded, () -> waits), Map.of()));
+            if (workflow instanceof RestoredWorkflowInstance restored) {
+                restored.prepare();
+            }
         }
 
         void send() {
@@ -728,7 +759,7 @@ class StepHistoryTest {
 
     @ParameterizedTest
     @EnumSource(value = Definition.class, mode = EnumSource.Mode.EXCLUDE,
-            names = {"LEFT_OUT", "RETRIED_IN_A_BRANCH", "FOR_EACH_EVENT"})
+            names = {"LEFT_OUT", "RETRIED_IN_A_BRANCH", "FOR_EACH_EVENT", "QUESTION", "QUESTION_OF_A_FUNCTION"})
     void aCrashAfterAnyCheckpointChangesNothing(Definition definition) throws Exception {
         Recorder undisturbed = run(definition);
         List<String> expected = completed(definition, undisturbed);
@@ -764,16 +795,21 @@ class StepHistoryTest {
         // were written after the change, so they hold it.
         var definition = Definition.CONTEXT_OF_ONE_BRANCH;
         Recorder undisturbed = run(definition);
-        var changed = ((CompletedTaskInfo) undisturbed.find("do/0/both/branch/0/left/do/0/l1", 1).info().get()).context();
+        var changed = undisturbed.find("do/0/both/branch/0/left/do/0/l1", 1);
         List<Step> right = undisturbed.recorded().stream()
-                .filter(step -> step.position().contains("/right") && step.number() == 1).map(step -> {
-                    var info = (CompletedTaskInfo) step.info().get();
-                    return new Step(step.position(), 1, step.around(), step.exports(), true, step.order(),
-                            () -> new CompletedTaskInfo(info.instant(), info.model(), changed, info.isEndNode(),
-                                    info.nextPosition(), 1));
-                }).toList();
+                .filter(step -> step.position().contains("/right") && step.number() == 1)
+                .map(step -> withContextOf(changed, step)).toList();
         assertEquals(3, right.size());
         assertEquals(completed(definition, undisturbed), completed(definition, run(definition, right, List.of())));
+    }
+
+    /** The step as it is recorded when the other one, in a parallel branch, has just changed the context. */
+    private static Step withContextOf(Step other, Step step) {
+        var info = (CompletedTaskInfo) step.info().get();
+        var context = ((CompletedTaskInfo) other.info().get()).context();
+        return new Step(step.position(), step.number(), step.around(), step.exports(), true, step.order(),
+                () -> new CompletedTaskInfo(info.instant(), info.model(), context, info.isEndNode(), info.nextPosition(),
+                        step.number()));
     }
 
     @Test
@@ -833,6 +869,46 @@ class StepHistoryTest {
         }
     }
 
+    /** The number of a run identifies its wait, and a run whose wait timed out has no record. */
+    @ParameterizedTest
+    @CsvSource({"QUESTION,do/0/ask/try/0/question,0,1", "QUESTION,do/0/ask/try/0/question,3,4",
+            "QUESTION_OF_A_FUNCTION,do/0/ask,1,2", "QUESTION_OF_A_FUNCTION,do/0/ask,4,5"}) // The call has the number before.
+    void aStepThatWaitsIsCountedByItsWaits(Definition definition, String step, int over, int number) throws Exception {
+        try (var process = new Process(definition, RUNNING, List.of(), Map.of(step, over), -1, "")) {
+            var result = process.workflow.start();
+            assertEquals(number, process.listens.get(10, SECONDS));
+            process.send();
+            assertEquals(definition.expected, path(result));
+            assertTrue(completed(definition, process.recorder).contains(
+                    definition == Definition.QUESTION ? step : step + "#" + number));
+        }
+    }
+
+    @Test
+    void aRetryWhoseWaitIsOverWaitsAnewAndOnlyOnce() throws Exception {
+        String question = "do/0/ask/try/0/question";
+        List<Step> steps = List.of(new Step(question, 2, List.of(new Scope("do/0/ask/try", 1, "try", 1)), false, false, 1,
+                () -> new RetriedTaskInfo(1, Map.of())));
+        for (int over : new int[] {1, 2, 2}) { // The second wait can still be answered, then no more, but the third one.
+            try (var process = new Process(Definition.QUESTION, RUNNING, steps, Map.of(question, over), -1, "")) {
+                process.workflow.start();
+                assertEquals(over + 1, process.listens.get(10, SECONDS));
+                steps = process.recorder.recorded();
+                assertEquals(over, steps.size());
+            }
+        }
+        try (var process = new Process(Definition.QUESTION, RUNNING, steps, Map.of(question, 2), 1, "")) {
+            process.workflow.start();
+            assertEquals(3, process.listens.get(10, SECONDS));
+            process.send();
+            process.recorder.crashed.get(10, SECONDS);
+            steps = process.recorder.recorded();
+        }
+        assertEquals(List.of("2 started", "3 completed"), steps.stream().map(step -> step.number()
+                + (step.completed() ? " completed" : " started")).toList());
+        run(Definition.QUESTION, steps, List.of()); // It ends without an event.
+    }
+
     @Test
     void theWorkflowKeepsItsMetadata() throws Exception {
         List<Step> steps;
@@ -856,6 +932,32 @@ class StepHistoryTest {
     private static List<Step> stoppedInBothBranches() throws Exception {
         return run(Definition.CONDITIONS_SIDE_BY_SIDE).recorded().stream()
                 .filter(step -> step.number() == 1 && step.position().matches(".*/(start|one|r1)")).toList();
+    }
+
+    @Test
+    void parallelBranchesComeToTheirPlacesOneAfterAnother() throws Exception {
+        try (var process = new Process(Definition.CONDITIONS_SIDE_BY_SIDE, RUNNING, stoppedInBothBranches(), -1, "")) {
+            var first = new CompletableFuture<Void>();
+            var held = new CompletableFuture<Void>();
+            process.recorder.whenStarted = step -> step.matches(".*/(left|right)/do") && first.complete(null) ? held
+                    : CompletableFuture.completedFuture(null);
+            var result = process.workflow.start();
+            first.get(10, SECONDS);
+            assertThrows(TimeoutException.class, () -> result.get(100, MILLISECONDS));
+            assertEquals(1, process.recorder.started.stream().filter(step -> step.matches(".*/(left|right)/do")).count());
+            held.complete(null);
+            assertEquals(Definition.CONDITIONS_SIDE_BY_SIDE.expected, path(result));
+        }
+    }
+
+    @Test
+    void aBranchDoesNotSeeOnItsWayWhatAnotherOneChanged() throws Exception {
+        List<Step> steps = stoppedInBothBranches();
+        var changed = steps.stream().filter(step -> step.position().endsWith("/one")).findAny().orElseThrow();
+        steps = steps.stream().map(step -> step.position().endsWith("/r1") ? withContextOf(changed, step) : step).toList();
+        for (int i = 0; i < 20; i++) { // Each branch is sometimes the first one to come to its place.
+            run(Definition.CONDITIONS_SIDE_BY_SIDE, steps, List.of());
+        }
     }
 
     @Test
@@ -895,7 +997,7 @@ class StepHistoryTest {
     @Test
     void anInstanceThatAsksByPositionAloneFailsInsteadOfRunningStepsAgain() {
         var history = new StepHistory(List.of(new Step("do/0/ask", 1, List.of(), false, true, 1,
-                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))));
+                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), Map::of);
         assertFalse(history.isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> history.remove("do/0/ask"));
     }

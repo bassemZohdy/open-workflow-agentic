@@ -26,7 +26,7 @@ class HumanTaskStepsTest {
                              String policy, String assignee) {
         return new Step(tenant, "agentic/human-test", "1", position, title, instructions, risk,
                 SeparationObligation.INITIATOR_MUST_NOT_ACT, policy, "7", Optional.ofNullable(assignee), Optional.empty(),
-                Duration.ofHours(1));
+                Duration.ofHours(1), HumanTaskSettings.Rejection.STOP);
     }
 
     private static String refusal(Step step) {
@@ -59,6 +59,7 @@ class HumanTaskStepsTest {
                 GOOD.dueIn(null),
                 GOOD.dueIn(Duration.ofMillis(999)),
                 GOOD.dueIn(Duration.ofDays(30).plusSeconds(1)),
+                GOOD.onRejection(null),
                 GOOD.escalatingTo("alice", " "),
                 GOOD.escalatingTo("alice", "bob", "alice"),
                 GOOD.escalatingTo(IntStream.range(0, 17).mapToObj(i -> "person-" + i).toArray(String[]::new)))) {
@@ -72,9 +73,20 @@ class HumanTaskStepsTest {
         Map<String, HumanTaskSettings.Step> steps = new LinkedHashMap<>();
         steps.put("first", GOOD);
         steps.put("second", GOOD.separated(SeparationObligation.NONE));
-        String message = assertThrows(IllegalArgumentException.class, () -> HumanTaskSteps.of(new Settings(steps)))
-                .getMessage();
+        String message = assertThrows(IllegalArgumentException.class, () -> HumanTaskSteps.of(
+                new Settings(steps, Duration.ofSeconds(2)))).getMessage();
         assertTrue(message.endsWith("another step applies to the same workflow wait"), message);
+    }
+
+    @Test
+    void theWakeIntervalIsBounded() {
+        for (Duration good : List.of(Duration.ofMillis(100), Duration.ofMinutes(1))) {
+            assertDoesNotThrow(() -> HumanTaskSteps.of(new Settings(Map.of(), good)));
+        }
+        for (Duration bad : List.of(Duration.ofSeconds(-1), Duration.ZERO, Duration.ofMillis(99), Duration.ofSeconds(61))) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> HumanTaskSteps.of(new Settings(Map.of(), bad)))
+                    .getMessage().startsWith("agentic.human.wake-interval"));
+        }
     }
 
     @Test

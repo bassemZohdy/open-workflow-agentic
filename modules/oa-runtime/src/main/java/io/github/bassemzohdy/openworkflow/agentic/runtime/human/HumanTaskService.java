@@ -110,23 +110,35 @@ public class HumanTaskService {
     private final Pep pep;
     private final HumanTaskTelemetry telemetry;
     private final Clock clock;
+    private final Runnable decided;
     private final HumanTaskStore store = new HumanTaskStore();
 
     @Inject
-    public HumanTaskService(DataSource dataSource, @HumanTaskPolicy Pep pep, HumanTaskTelemetry telemetry) {
-        this(dataSource, pep, telemetry, Clock.systemUTC());
+    public HumanTaskService(DataSource dataSource, @HumanTaskPolicy Pep pep, HumanTaskTelemetry telemetry,
+                            HumanTaskWaits waits) {
+        this(dataSource, pep, telemetry, Clock.systemUTC(), waits::look);
     }
 
+    /** Without the waits: a decision is recorded, and nothing wakes the workflow. */
     public HumanTaskService(DataSource dataSource, Pep pep, HumanTaskTelemetry telemetry, Clock clock) {
+        this(dataSource, pep, telemetry, clock, () -> { });
+    }
+
+    private HumanTaskService(DataSource dataSource, Pep pep, HumanTaskTelemetry telemetry, Clock clock,
+                             Runnable decided) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.pep = Objects.requireNonNull(pep, "pep");
         this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.decided = Objects.requireNonNull(decided, "decided");
     }
 
     // ---- changes ---------------------------------------------------------------------------------------------------
 
-    /** Records the caller's decision on a task they hold. The workflow is not woken by this. */
+    /**
+     * Records the caller's decision on a task they hold. The workflow learns of it afterwards ({@link HumanTaskWaits}), so
+     * the receipt says nothing about the workflow.
+     */
     public Receipt decide(CallerAuthority authority, Ulid task, Ulid id, long expectedVersion,
                           HumanDecision.Outcome outcome, String content) {
         return act(authority, task, HumanAction.DECIDE, "decide", person -> Request.of(new HumanDecision(id,
@@ -172,6 +184,9 @@ public class HumanTaskService {
             }
             Receipt receipt = HumanTaskStore.write(dataSource, connection -> record(connection, authority, action,
                     request, judged, policy));
+            if (action == HumanAction.DECIDE) {
+                decided.run();
+            }
             // As for every private answer. The change stays recorded, and repeating the request returns this receipt.
             authority.requireCurrent(scope);
             return receipt;

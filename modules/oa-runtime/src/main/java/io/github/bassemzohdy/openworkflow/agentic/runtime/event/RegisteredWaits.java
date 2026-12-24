@@ -7,12 +7,13 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
 import org.jboss.logging.Logger;
 
 /**
- * Locks a registered wait for a transaction that must not outlive it, for example a human decision. The locks are taken
+ * Registers and locks the wait of a transaction that must not outlive it, for example a human decision. The locks are taken
  * in the inbox order: the instance row, then the wait's delivery row. They are held until the caller's transaction ends,
  * so a concurrent cancellation or dispatch waits. This says that the wait can still be answered. It is not a dispatch
  * lease, a checkpoint proof or permission to wake the workflow.
@@ -26,6 +27,22 @@ public final class RegisteredWaits {
     private static final Logger LOG = Logger.getLogger(RegisteredWaits.class);
 
     private RegisteredWaits() {
+    }
+
+    /**
+     * Registers the wait in the caller's transaction. One that is registered keeps its first deadline.
+     *
+     * @throws IllegalStateException the instance has ended or its own wait is over, or the wait does not belong to it
+     */
+    public static void register(Connection connection, InboxWait wait) throws SQLException {
+        if (connection.getAutoCommit()) {
+            throw new IllegalArgumentException("an existing transaction is required");
+        }
+        try {
+            JdbcInboxDispatch.register(connection, wait);
+        } catch (NoSuchElementException absent) {
+            throw new IllegalStateException("the instance of the wait does not exist", absent);
+        }
     }
 
     /**

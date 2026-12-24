@@ -26,6 +26,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcInboxCheckpo
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcInboxTaskLease;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcOwnedInbox;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.Step;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -86,7 +87,10 @@ class HumanWakeStageTest {
     }
 
     private Decided decided() throws SQLException {
-        InboxWait wait = database.waiting(BOB);
+        return decided(database.waiting(BOB));
+    }
+
+    private Decided decided(InboxWait wait) throws SQLException {
         RetainedHumanTask task = database.lifecycle(Step.approved().assignedTo(ALICE)).open(wait);
         HumanDecision decision = new HumanDecision(id(), TENANT, task.id(), 0, ALICE, HumanDecision.Outcome.APPROVE,
                 "private");
@@ -174,6 +178,15 @@ class HumanWakeStageTest {
         assertStagedOnce(decided);
     }
 
+    /** One branch of a fork goes on while the other one still waits for a person. */
+    @Test
+    void aWaitOfARunningInstanceIsStagedToo() throws Exception {
+        Decided decided = decided();
+        database.move(decided.asked().instanceId(), InstanceStatus.RUNNING);
+        assertEquals(HumanWakeStage.Result.STAGED, stage(decided, claim(decided)));
+        assertStagedOnce(decided);
+    }
+
     @Test
     void whatACrashedOwnerStagedIsContinuedByTheNext() throws Exception {
         Decided decided = decided();
@@ -207,6 +220,24 @@ class HumanWakeStageTest {
         stage(decided, claim(decided));
         database.cancel(decided.asked());
         assertEquals(HumanWakeRecovery.State.TERMINAL, state(decided));
+    }
+
+    /** Nobody marks a wait whose time passes while no process runs. It is over all the same, whatever was done before. */
+    @Test
+    void aDecisionWhoseWaitRanOutIsOver() throws Exception {
+        Decided untouched = decided(database.waiting(BOB, Duration.ofSeconds(5)));
+        Decided staged = decided(database.waiting(BOB, Duration.ofSeconds(5)));
+        stage(staged, claim(staged));
+        assertEquals(HumanWakeRecovery.State.BLOCKED, state(untouched));
+        assertEquals(HumanWakeRecovery.State.STAGED, state(staged));
+        String ended = "select state || ' ' || (deadline <= clock_timestamp()) from inbox.delivery where instance_id = ?";
+        while (!"REGISTERED true".equals(database.text(ended, staged.asked().instanceId().value()))) {
+            Thread.sleep(50);
+        }
+        assertEquals(HumanWakeRecovery.State.TERMINAL, state(untouched));
+        assertEquals(HumanWakeRecovery.State.TERMINAL, state(staged));
+        assertThrows(IllegalStateException.class, () -> stage(untouched, claim(untouched)));
+        assertNotStaged(untouched);
     }
 
     @Test

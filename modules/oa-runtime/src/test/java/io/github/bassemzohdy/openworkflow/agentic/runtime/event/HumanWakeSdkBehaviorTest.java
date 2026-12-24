@@ -74,8 +74,9 @@ class HumanWakeSdkBehaviorTest {
             var output = results.iterator().next().asMap().orElseThrow();
             assertEquals(DECISION.id().value(), output.get("decisionId").toString());
             assertEquals(wait.digest(), output.get("waitDigest").toString());
+            assertEquals("APPROVE", output.get("outcome").toString(), "the workflow has to tell an approval from a rejection");
             assertFalse(output.toString().contains("private answer"));
-            assertFalse(output.toString().contains("APPROVE"));
+            assertFalse(output.toString().contains("alice"));
         }
     }
     @Test void directSdkBroadcastCanReachAnotherOccurrenceWithoutTheAdditionalFence() throws Exception {
@@ -126,8 +127,12 @@ class HumanWakeSdkBehaviorTest {
             assertFalse(broker.deliverTargeted(DECISION, wait, message), "a captured callback is used at most once in this process");
         }
     }
+    private static java.util.Optional<HumanWakeRegistrations.Handle> find(HumanWakeRegistrations captures,InboxWait wait) {
+        return captures.listening().stream()
+                .filter(step->step.workflow().instanceData().id().equals(wait.engineInstanceId())).findFirst();
+    }
     @Test void capturedSdkRegistrationsAreTargetedRevocableAndNotInTheDelegateBroadcast() throws Exception {
-        var delegate=new InMemoryEvents();var captures=new HumanWakeRegistrations(delegate,2);
+        var delegate=new InMemoryEvents();var captures=new HumanWakeRegistrations(delegate,2,Duration.ofSeconds(5));
         try(var app=WorkflowApplication.builder().withEventConsumer(captures).disableLifeCycleCEPublishing()
                 .disableStatusChangePublishing().build()) {
             var definition=app.workflowDefinition(WorkflowReader.readWorkflowFromString(DOCUMENT,WorkflowFormat.YAML));
@@ -141,22 +146,22 @@ class HumanWakeSdkBehaviorTest {
             var secondHandle=new java.util.concurrent.atomic.AtomicReference<HumanWakeRegistrations.Handle>();
             assertTimeoutPreemptively(Duration.ofSeconds(5),()->{
                 while(firstHandle.get()==null||secondHandle.get()==null){
-                    captures.find(firstWait).ifPresent(firstHandle::set);captures.find(secondWait).ifPresent(secondHandle::set);
+                    find(captures,firstWait).ifPresent(firstHandle::set);find(captures,secondWait).ifPresent(secondHandle::set);
                     if(firstHandle.get()==null||secondHandle.get()==null)Thread.sleep(5);
                 }
             });
             var event=StoredCloudEventDecoder.decode(HumanDecisionWake.message(DECISION,firstWait));
             delegate.publish(event).get(5,TimeUnit.SECONDS);
             assertFalse(firstDone.isDone());assertFalse(secondDone.isDone(),"human type was not registered with the broadcast delegate");
-            try(var bounded=new HumanWakeRegistrations(new InMemoryEvents(),1)) {
+            try(var bounded=new HumanWakeRegistrations(new InMemoryEvents(),1,Duration.ofSeconds(5))) {
                 var firstRegistration=firstHandle.get().registration();var secondRegistration=secondHandle.get().registration();
                 var builder=new TypeEventRegistrationBuilder(firstRegistration.type(),firstRegistration.predicate(),firstRegistration.correlationPredicates());
                 bounded.register(builder,firstRegistration.consumer(),firstRegistration.workflow(),firstRegistration.task());
                 assertThrows(IllegalStateException.class,()->bounded.register(builder,secondRegistration.consumer(),secondRegistration.workflow(),secondRegistration.task()));
-                assertTrue(bounded.find(firstWait).orElseThrow().isCurrent());assertTrue(bounded.find(secondWait).isEmpty());
+                assertTrue(find(bounded,firstWait).orElseThrow().isCurrent());assertTrue(find(bounded,secondWait).isEmpty());
             }
             firstHandle.get().registration().consumer().accept(event);firstDone.get(5,TimeUnit.SECONDS);
-            assertFalse(firstHandle.get().isCurrent());assertTrue(captures.find(firstWait).isEmpty());
+            assertFalse(firstHandle.get().isCurrent());assertTrue(find(captures,firstWait).isEmpty());
             assertTrue(secondHandle.get().isCurrent());
             var old=secondHandle.get().registration();assertTrue(secondHandle.get().begin());
             assertFalse(secondHandle.get().begin(),"one captured registration cannot start two callbacks");
@@ -165,9 +170,9 @@ class HumanWakeSdkBehaviorTest {
             assertThrows(IllegalStateException.class,()->captures.register(builder,old.consumer(),old.workflow(),old.task()),
                     "an unregistered in-flight callback prevents a replacement until it returns");
             secondHandle.get().end();
-            var replacement=captures.register(builder,
-                    old.consumer(),old.workflow(),old.task());
-            var fresh=captures.find(secondWait).orElseThrow();captures.unregister(old);
+            var replacement=assertInstanceOf(TypeEventRegistration.class,captures.register(builder,
+                    old.consumer(),old.workflow(),old.task()));
+            var fresh=find(captures,secondWait).orElseThrow();captures.unregister(old);
             assertTrue(fresh.isCurrent(),"late unregistration cannot remove its replacement");
             replacement.consumer().accept(StoredCloudEventDecoder.decode(HumanDecisionWake.message(DECISION,secondWait)));
             secondDone.get(5,TimeUnit.SECONDS);assertFalse(fresh.isCurrent());captures.unregister(replacement);

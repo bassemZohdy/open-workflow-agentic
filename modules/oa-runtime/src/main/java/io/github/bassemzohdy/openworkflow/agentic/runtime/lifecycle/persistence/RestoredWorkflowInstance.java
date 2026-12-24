@@ -65,6 +65,16 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
         ? history.metadata().orElse(info.metadata()) : info.metadata());
   }
 
+  /**
+   * Reads what could change while the workflow was held back. To be called before {@link #start}. If it fails, it can be
+   * called again, but a start that failed is not repeated.
+   */
+  public final void prepare() {
+    if (info.tasks() instanceof StepHistory history) {
+      history.prepare();
+    }
+  }
+
   @Override
   public CompletableFuture<WorkflowModel> start() {
     return startRestoredExecution();

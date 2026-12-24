@@ -9,8 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
 /**
- * Explicit, isolated-schema composition for one human listen occurrence. The caller must supply the actual current
- * SDK registration and an authorized producer; this class is not CDI-wired and does not authenticate a caller.
+ * Hands one recorded human decision to the one listen that waits for it. {@code HumanDecisionDelivery} decides whether and
+ * when; this class checks that the decision, the retained wait, the lease and the current SDK registration belong together.
+ * It does not authenticate anybody: the decision was authorized when it was recorded.
  * Callback return is not checkpoint proof or permission to advance. The workflow must use the guarded JPA writer.
  */
 public final class HumanWakeDispatcher {

@@ -58,7 +58,7 @@ import java.util.stream.Collectors;
  *   <li>A step that failed leaves no record. If the workflow stopped while it handled the failure, that step runs again.
  *       If it fails again, the handling goes on where it was. If not, the workflow goes on as if it had not failed; only
  *       in a parallel branch it keeps the context that the handling changed. For the same reason a retry can get the
- *       number of the failed run.
+ *       number of the failed run, unless that run waited for an event and its wait was registered.
  *   <li>If several parallel branches change the context, and the workflow stopped after a step had changed it and before that
  *       step was recorded, a change in another branch can have kept that change. The step then makes it again.
  *   <li>If the {@code if} of a running step now has another result, because it depends on the time or on a change in a
@@ -133,6 +133,8 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private final Map<Scope, Run> running = new HashMap<>(); // The step of each list that was running, if it has a record.
     private final Map<Run, Integer> passes = new HashMap<>(); // The latest one, for each run with steps inside.
     private final Map<String, Integer> numbers = new HashMap<>(); // The highest one, for each position.
+    private final Supplier<Map<String, Integer>> waits;
+    private Map<String, Integer> waited = Map.of(); // How many runs are over because of their waits, for each position.
     private final Map<Scope, Context> attempts = new HashMap<>(); // The context before each attempt after the first.
     private final Map<Scope, Context> handled = new HashMap<>(); // The context before the steps in each catch.
     private final Context newest;
@@ -142,12 +144,16 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private int openTurns;
     private CompletableFuture<Void> arrived; // Completes when all turns are over.
 
-    StepHistory(Collection<Step> steps) {
+    /** @param waits reads how many runs of each step are over, as far as registered waits for an event show it */
+    StepHistory(Collection<Step> steps, Supplier<Map<String, Integer>> waits) {
+        this.waits = waits;
         Set<Run> completed = steps.stream().filter(Step::completed).map(Step::run).collect(Collectors.toSet());
         Map<Scope, Long> beginnings = new HashMap<>(); // The earliest record of each attempt after the first.
         Map<Scope, Long> progress = new HashMap<>(); // The latest record in each list, and inside its steps.
         for (Step step : steps) {
+            numbers.merge(step.position(), step.number(), Math::max);
             for (Scope list : step.around()) {
+                numbers.merge(list.step(), list.run(), Math::max);
                 if (list.pass() > 0 && (list.part().equals(TRY) || list.part().equals(CATCH))) {
                     beginnings.merge(list.with(TRY), step.order(), Math::min);
                 }
@@ -160,7 +166,6 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
             Scope list = WORKFLOW;
             boolean goesOn = true;
             for (Scope inside : step.around()) {
-                numbers.merge(inside.step(), inside.run(), Math::max);
                 goesOn = goesOn && !completed.contains(inside.around());
                 if (goesOn) {
                     running.merge(list, inside.around(), StepHistory::higher);
@@ -172,10 +177,9 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
                 goesOn = goesOn && !outdated && !inside.part().equals(EVENT);
                 list = inside;
             }
-            numbers.merge(step.position(), step.number(), Math::max);
             if (goesOn && step.completed()) {
                 lastSteps.merge(list, step, StepHistory::later);
-            } else if (goesOn) {
+            } else if (goesOn && step.number() == numbers.get(step.position())) { // Else the step ran again after it.
                 running.merge(list, step.run(), StepHistory::higher);
             }
         }
@@ -238,6 +242,17 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     }
 
     /**
+     * Called shortly before the workflow goes on, because until then more waits can end. The number of a run identifies its
+     * wait. So a step goes on with a wait that can still be answered, and begins a new one if the wait is over.
+     */
+    void prepare() {
+        Map<String, Integer> read = waits.get();
+        synchronized (this) {
+            waited = read;
+        }
+    }
+
+    /**
      * Called before each step. Completes the step from the record, or prepares it so that the engine runs it.
      *
      * @param counted how often each position has run; the engine adds one for a step that it runs
@@ -282,6 +297,9 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
             counted.put(position, next.number() - 1);
         } else {
             counted.merge(position, numbers.getOrDefault(position, 0), Math::max);
+        }
+        if (step.task() instanceof ListenTask) { // Not the call of a function that listens: it has the same position.
+            counted.merge(position, waited.getOrDefault(position, 0), Math::max);
         }
     }
 

@@ -24,8 +24,20 @@ public interface HumanTaskSettings {
     @WithDefault("0 * * * * ?")
     String sweepCron();
 
+    /** How often decisions are looked up that another replica recorded. One recorded by this process is found at once. */
+    @WithDefault("PT2S")
+    Duration wakeInterval();
+
     /** Approved human steps by name. */
     Map<String, Step> steps();
+
+    /** What a rejection does to the workflow that asked. */
+    enum Rejection {
+        /** The workflow is cancelled in the name of the person who rejected. */
+        STOP,
+        /** The workflow goes on and gets the outcome. Its definition must tell a rejection from an approval. */
+        CONTINUE
+    }
 
     /** One approved human step of one tenant's workflow. */
     interface Step {
@@ -64,5 +76,8 @@ public interface HumanTaskSettings {
         /** How long people have. The workflow wait's own deadline applies when it is earlier. */
         @WithDefault("PT24H")
         Duration dueIn();
+
+        @WithDefault("STOP")
+        Rejection onRejection();
     }
 }

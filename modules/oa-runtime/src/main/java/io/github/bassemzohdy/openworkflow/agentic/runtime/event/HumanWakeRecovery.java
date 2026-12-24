@@ -104,8 +104,10 @@ public final class HumanWakeRecovery {
             q.setString(1,tenant);q.setString(2,decision.value());try(var r=q.executeQuery()){return r.next();}
         }
     }
+    /** A registered wait whose time has passed can never bind a decision again, although nobody has marked it yet. */
     private static String delivery(Connection c,InboxWait wait) throws SQLException {
-        try(var q=c.prepareStatement("select state,identity_digest from inbox.delivery where tenant=? and instance_id=? and wait_key=? for update")) {
+        try(var q=c.prepareStatement("select case when state='REGISTERED' and deadline<=clock_timestamp() then 'EXPIRED' "
+                +"else state end,identity_digest from inbox.delivery where tenant=? and instance_id=? and wait_key=? for update")) {
             q.setString(1,wait.tenant());q.setString(2,wait.instanceId().value());q.setString(3,wait.key());
             try(var r=q.executeQuery()) {
                 if(!r.next()||!wait.digest().equals(r.getString(2)))throw new IllegalStateException("human wake delivery identity differs");

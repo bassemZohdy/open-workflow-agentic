@@ -19,7 +19,7 @@ class HumanDecisionWakeTest {
                 HumanDecisionWake.route(TASK), HumanDecisionWake.TYPE, "0".repeat(64), Duration.ofMinutes(1));
     }
 
-    @Test void exactEnvelopeIsStableAndContainsOnlyReferences() {
+    @Test void exactEnvelopeIsStableAndNamesTheOutcomeButNeitherThePersonNorTheirText() {
         var wait = waitAt("do/1");
         var message = HumanDecisionWake.message(INPUT, wait);
         assertEquals(message, HumanDecisionWake.message(INPUT, wait));
@@ -27,8 +27,16 @@ class HumanDecisionWakeTest {
         assertEquals(INPUT.id().value(), message.eventId());
         assertFalse(message.dataJson().contains("private"));
         assertFalse(message.dataJson().contains("alice"));
-        assertFalse(message.dataJson().contains("APPROVE"));
-        assertTrue(message.dataJson().contains(wait.digest()));
+        assertTrue(message.dataJson().startsWith("{\"data\":{\"decisionId\":\"" + DECISION.value()
+                + "\",\"outcome\":\"APPROVE\",\"taskId\":\"" + TASK.value() + "\",\"waitDigest\":\"" + wait.digest() + "\"}"));
+    }
+
+    @Test void anApprovalAndARejectionAreDifferentEvents() {
+        var wait = waitAt("do/1");
+        var rejection = new HumanDecision(DECISION, "tenant", TASK, 3, INPUT.actor(), HumanDecision.Outcome.REJECT,
+                "private answer");
+        assertTrue(HumanDecisionWake.message(rejection, wait).dataJson().contains("\"outcome\":\"REJECT\""));
+        assertFalse(HumanDecisionWake.matches(rejection, wait, HumanDecisionWake.message(INPUT, wait)));
     }
 
     @Test void sharedRouteAndTypeDoNotMakeDifferentOccurrencesEquivalent() {

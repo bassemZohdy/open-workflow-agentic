@@ -537,7 +537,7 @@ After a restart:
 
 Limits:
 
-- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one.
+- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one. A step that asks a person is the exception: its registered waits show how often it ran, so an old answer cannot reach a later question.
 - A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
@@ -796,9 +796,9 @@ for tenant, subject kind/id, source, event type, target definition and correlati
 occurrence. Without producer bindings ingress is denied. The source
 `urn:openworkflow:human-decision` is reserved for internal human-decision events:
 external producer bindings using it are rejected at startup, and receipt through
-this endpoint is denied. People record decisions through the human task API
-([human-tasks.md](human-tasks.md)). The dispatcher that would wake a workflow with
-them is not yet activated. Development headers are accepted only through the existing explicit
+this endpoint is denied. People record decisions through the human task API, and
+the runtime itself brings them to the step that waits ([human-tasks.md](human-tasks.md)).
+Development headers are accepted only through the existing explicit
 development/test caller seam. A verified bearer is rechecked after policy and audit,
 after the receipt's database locks are acquired and immediately before transaction
 completion, and again before returning its result. Expiry at the transaction check
@@ -832,7 +832,7 @@ remain in the existing Quarkus Flow customizer; restore reads are described in
 9.13. A success
 observer receives immutable engine/definition/task-position/iteration identity
 only after the actual writer future succeeds. It is an internal acknowledgement
-seam; inbox consumption is not connected yet.
+seam. So far only the decisions of human tasks go through it.
 
 The SDK logs and swallows exceptional lifecycle futures. Returning a failed
 future would therefore allow progress without the required checkpoint. On a
@@ -872,8 +872,10 @@ and sometimes when two parallel steps with the same value ended at the same time
 `WriteOnceHashFactory` inserts a value only if the workflow does not have it yet.
 It looks in the writer's transaction, which holds the lock of the workflow.
 
-This is partial WP-107 infrastructure. Engine inbox delivery, persisted signal
-acknowledgement and T13 still require implementation and process-level proof.
+Human decisions reach their workflow through the inbox and this gate, also after
+a restart ([human tasks](human-tasks.md), section 8). For external events this is
+partial WP-107 infrastructure: their delivery to the engine and T13 still require
+implementation and process-level proof.
 Repeated steps keep their identity across a restart, except after a failed or
 timed-out one (9.13).
 

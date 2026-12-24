@@ -22,11 +22,13 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.Step;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskException.Reason;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskSettings.Rejection;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,9 +78,6 @@ class HumanTaskLifecycleTest {
         assertEquals(SeparationObligation.INITIATOR_MUST_NOT_ACT, task.separation());
         assertEquals(new PolicyRef("risk-policy", "7"), task.riskPolicy());
         assertEquals(List.of("carol"), task.escalationPath());
-        // The step allows an hour, the wait only ten minutes.
-        assertEquals(database.text("select deadline from inbox.delivery where wait_key = ?", wait.key()),
-                database.text("select due_at from human.task where task_id = ?", task.id().value()));
         assertEquals(task, database.service().get(caller(ALICE, DECIDE), task.id()).task(), "what was returned is stored");
         assertFalse(task.toString().contains("alice"));
 
@@ -96,6 +95,64 @@ class HumanTaskLifecycleTest {
         assertNull(task.assignee());
         assertNull(task.agent());
         assertEquals(HumanTaskStatus.OPEN, task.status());
+    }
+
+    /** A decision made at the last moment still has to reach the workflow before the wait ends. */
+    @Test
+    void aTaskIsDueSomeTimeBeforeItsWaitEnds() throws Exception {
+        HumanTaskLifecycle lifecycle = database.lifecycle(Step.approved().dueIn(Duration.ofDays(1)));
+        for (Duration[] waitAndMargin : new Duration[][] {{Duration.ofSeconds(20), Duration.ofSeconds(2)},
+                {Duration.ofMinutes(10), Duration.ofMinutes(1)}, {Duration.ofHours(12), Duration.ofMinutes(1)}}) {
+            InboxWait wait = database.waiting(BOB, waitAndMargin[0]);
+            RetainedHumanTask task = lifecycle.open(wait);
+            long margin = Long.parseLong(database.text("select (extract(epoch from d.deadline - t.due_at) * 1000)::bigint "
+                    + "from inbox.delivery d join human.task t using (tenant, instance_id, wait_key) where t.task_id = ?",
+                    task.id().value()));
+            assertEquals(waitAndMargin[1].toMillis(), margin, 1_000, "the margin of a wait of " + waitAndMargin[0]);
+        }
+    }
+
+    @Test
+    void aWaitIsRegisteredTogetherWithItsTaskOrNotAtAll() throws Exception {
+        HumanTaskLifecycle lifecycle = database.lifecycle(Step.approved());
+        InboxWait wait = HumanTaskDatabase.wait(database.instance(BOB, null), id(), Duration.ofHours(1));
+        database.update("create function human.test_refuse() returns trigger language plpgsql as $$ begin "
+                + "raise exception 'refused'; end $$");
+        database.update("create trigger human_test_refuse before insert on human.transition "
+                + "for each row execute function human.test_refuse()");
+        refused(Reason.UNAVAILABLE, () -> lifecycle.open(wait));
+        assertEquals(0, database.count("human.task"));
+        assertEquals(0, database.count("inbox.delivery"));
+        database.update("drop trigger human_test_refuse on human.transition");
+
+        RetainedHumanTask task = lifecycle.open(wait);
+        assertEquals(wait.key(), task.waitKey());
+        assertEquals("REGISTERED", database.text("select state from inbox.delivery where wait_key = ?", wait.key()));
+        InboxWait restarted = HumanTaskDatabase.wait(wait.instanceId(), id(), Duration.ofHours(1));
+        assertEquals(task, lifecycle.open(restarted), "the restarted listener gets the task that people already work on");
+        assertEquals(1, database.count("inbox.delivery"), "and does not add a second wait");
+    }
+
+    @Test
+    void onlyRecordedDecisionsAreFound() throws Exception {
+        HumanTaskLifecycle lifecycle = database.lifecycle(Step.approved().assignedTo(ALICE));
+        RetainedHumanTask open = lifecycle.open(database.waiting(BOB));
+        RetainedHumanTask decided = lifecycle.open(database.waiting(BOB));
+        Ulid decision = id();
+        database.service().decide(caller(ALICE, DECIDE), decided.id(), decision, 0, HumanDecision.Outcome.REJECT, null);
+        HumanTaskStore.TaskKey key = new HumanTaskStore.TaskKey(decided.tenant(), decided.id());
+        assertEquals(Map.of(key, decision), lifecycle.decisions(List.of(new HumanTaskStore.TaskKey(open.tenant(), open.id()),
+                key, new HumanTaskStore.TaskKey("other", decided.id()))));
+        assertEquals(Map.of(), lifecycle.decisions(List.of()));
+    }
+
+    /** Going on after a "no" has to be asked for. The step that is approved now decides, not the one at the opening. */
+    @Test
+    void aRejectionStopsTheWorkflowUnlessTheStepSaysOtherwise() throws Exception {
+        InboxWait wait = database.waiting(BOB);
+        assertTrue(database.lifecycle(Step.approved()).stopsOnRejection(wait));
+        assertFalse(database.lifecycle(Step.approved().onRejection(Rejection.CONTINUE)).stopsOnRejection(wait));
+        assertTrue(database.lifecycle().stopsOnRejection(wait));
     }
 
     /** One listen occurrence asks one question, however often its listener starts. */
@@ -123,13 +180,17 @@ class HumanTaskLifecycleTest {
         Step step = Step.approved();
         for (HumanTaskLifecycle other : List.of(database.lifecycle(),
                 database.lifecycle(new Step("other", step.definition(), "1", step.position(), "t", "i", RiskTier.LOW,
-                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn())),
+                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn(),
+                        step.onRejection())),
                 database.lifecycle(new Step(step.tenant(), "agentic/other", "1", step.position(), "t", "i", RiskTier.LOW,
-                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn())),
+                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn(),
+                        step.onRejection())),
                 database.lifecycle(new Step(step.tenant(), step.definition(), "2", step.position(), "t", "i", RiskTier.LOW,
-                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn())),
+                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn(),
+                        step.onRejection())),
                 database.lifecycle(new Step(step.tenant(), step.definition(), "1", "do/1/human", "t", "i", RiskTier.LOW,
-                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn())))) {
+                        SeparationObligation.NONE, "p", "1", step.assignee(), step.escalationPath(), step.dueIn(),
+                        step.onRejection())))) {
             refused(Reason.DENIED, () -> other.open(wait));
         }
         assertEquals(0, database.count("human.task"));
@@ -148,16 +209,22 @@ class HumanTaskLifecycleTest {
         refused(Reason.INVALID, () -> lifecycle.open(otherEvent));
         refused(Reason.INVALID, () -> lifecycle.open(otherRoute));
 
-        InboxWait unregistered = new InboxWait(wait.tenant(), wait.instanceId(), wait.applicationId(),
-                wait.engineInstanceId(), wait.namespace(), wait.definition(), wait.version(), wait.taskPosition(),
-                wait.iteration(), "human:" + id().value(), wait.eventType(), wait.filterDigest(), wait.maxWait());
-        refused(Reason.CONFLICT, () -> lifecycle.open(unregistered));
         database.cancel(wait);
         refused(Reason.CONFLICT, () -> lifecycle.open(wait));
         InboxWait stopped = database.waiting(BOB);
         database.move(stopped.instanceId(), InstanceStatus.CANCEL_REQUESTED);
         refused(Reason.CONFLICT, () -> lifecycle.open(stopped));
+        long waits = database.count("inbox.delivery");
+        Ulid ended = database.instance(BOB, null);
+        database.move(ended, InstanceStatus.CANCEL_REQUESTED);
+        refused(Reason.CONFLICT, () -> lifecycle.open(HumanTaskDatabase.wait(ended, id(), Duration.ofHours(1))));
+        refused(Reason.CONFLICT, () -> lifecycle.open(HumanTaskDatabase.wait(id(), id(), Duration.ofHours(1))));
+        InboxWait otherEngine = new InboxWait(wait.tenant(), wait.instanceId(), wait.applicationId(), "engine-other",
+                wait.namespace(), wait.definition(), wait.version(), wait.taskPosition(), wait.iteration(), wait.route(),
+                wait.eventType(), wait.filterDigest(), wait.maxWait());
+        refused(Reason.CONFLICT, () -> lifecycle.open(otherEngine));
         assertEquals(0, database.count("human.task"));
+        assertEquals(waits, database.count("inbox.delivery"), "a refused opening registers nothing");
     }
 
     @Test

@@ -78,45 +78,51 @@ final class HumanTaskDatabase implements AutoCloseable {
     /** An approved step with the settings a test changes. */
     record Step(String tenant, String definition, String definitionVersion, String position, String title,
                 String instructions, RiskTier riskTier, SeparationObligation separation, String policyId,
-                String policyVersion, Optional<String> assignee, Optional<List<String>> escalationPath, Duration dueIn)
+                String policyVersion, Optional<String> assignee, Optional<List<String>> escalationPath, Duration dueIn,
+                HumanTaskSettings.Rejection onRejection)
             implements HumanTaskSettings.Step {
 
         /** For the waits of this fixture: high risk, the initiator stays away, nobody assigned, due in an hour. */
         static Step approved() {
             return new Step(TENANT, "agentic/human-test", "1", "do/0/human", "Approve the report",
                     "private instructions", RiskTier.HIGH, SeparationObligation.INITIATOR_MUST_NOT_ACT, "risk-policy", "7",
-                    Optional.empty(), Optional.empty(), Duration.ofHours(1));
+                    Optional.empty(), Optional.empty(), Duration.ofHours(1), HumanTaskSettings.Rejection.STOP);
         }
 
         Step assignedTo(Subject person) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, Optional.of(person.id()), escalationPath, dueIn);
+                    policyId, policyVersion, Optional.of(person.id()), escalationPath, dueIn, onRejection);
         }
 
         Step separated(SeparationObligation obligation) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, obligation,
-                    policyId, policyVersion, assignee, escalationPath, dueIn);
+                    policyId, policyVersion, assignee, escalationPath, dueIn, onRejection);
         }
 
         Step escalatingTo(String... people) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, assignee, Optional.of(List.of(people)), dueIn);
+                    policyId, policyVersion, assignee, Optional.of(List.of(people)), dueIn, onRejection);
         }
 
         Step dueIn(Duration time) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, assignee, escalationPath, time);
+                    policyId, policyVersion, assignee, escalationPath, time, onRejection);
+        }
+
+        Step onRejection(HumanTaskSettings.Rejection rejection) {
+            return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
+                    policyId, policyVersion, assignee, escalationPath, dueIn, rejection);
         }
     }
 
-    record Settings(Map<String, HumanTaskSettings.Step> steps) implements HumanTaskSettings {
+    record Settings(Map<String, HumanTaskSettings.Step> steps, Duration wakeInterval) implements HumanTaskSettings {
 
         static Settings of(HumanTaskSettings.Step... steps) {
             Map<String, HumanTaskSettings.Step> named = new HashMap<>();
             for (HumanTaskSettings.Step step : steps) {
                 named.put("step-" + named.size(), step);
             }
-            return new Settings(named);
+            return new Settings(named, Duration.ofSeconds(2));
         }
 
         @Override
@@ -222,6 +228,11 @@ final class HumanTaskDatabase implements AutoCloseable {
 
     /** As above for an instance that runs under a delegation grant. */
     InboxWait waiting(Subject initiator, Ulid grant, Duration maxWait) throws SQLException {
+        return listen(instance(initiator, grant), UlidGenerator.shared().next(), maxWait);
+    }
+
+    /** An instance started by {@code initiator} that waits, without a registered wait. */
+    Ulid instance(Subject initiator, Ulid grant) throws SQLException {
         Instant now = now();
         var registry = new JdbcInstanceStore(dataSource);
         var request = new StartRequest(TENANT, initiator, new DefinitionRef("agentic/human-test", "1"), Map.of(),
@@ -237,13 +248,18 @@ final class HumanTaskDatabase implements AutoCloseable {
                     + "clock_timestamp(), clock_timestamp())", started.id().value(), TENANT, initiator.kind().name(),
                     initiator.id(), grant.value());
         }
-        return listen(started.id(), UlidGenerator.shared().next(), maxWait);
+        return started.id();
     }
 
-    /** Registers a wait for a new task id, as each start of a listener does. */
-    InboxWait listen(Ulid instance, Ulid task, Duration maxWait) {
-        InboxWait wait = new InboxWait(TENANT, instance, "app", "engine-" + instance.value(), "agentic", "human-test", "1",
+    /** A wait of the instance for a new task id, as each start of a listener has one. It is not registered. */
+    static InboxWait wait(Ulid instance, Ulid task, Duration maxWait) {
+        return new InboxWait(TENANT, instance, "app", "engine-" + instance.value(), "agentic", "human-test", "1",
                 "do/0/human", 1, HumanDecisionWake.route(task), HumanDecisionWake.TYPE, FILTER_HASH, maxWait);
+    }
+
+    /** As above, registered. */
+    InboxWait listen(Ulid instance, Ulid task, Duration maxWait) {
+        InboxWait wait = wait(instance, task, maxWait);
         new JdbcInboxDispatch(dataSource, (AuditSink) event -> { }).register(wait);
         return wait;
     }

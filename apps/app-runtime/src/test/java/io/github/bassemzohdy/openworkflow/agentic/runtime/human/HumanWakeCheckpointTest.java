@@ -317,21 +317,8 @@ class HumanWakeCheckpointTest {
     }
     private void quarkusProcess(String phase,int expectedExit,java.nio.file.Path manifest) throws Exception {
         String url;try(var c=dataSource.getConnection()){url=c.getMetaData().getURL();}
-        String classpath=System.getProperty("surefire.test.class.path",System.getProperty("java.class.path"));
-        var args=java.nio.file.Files.createTempFile("human-quarkus-process-", ".args");
-        var output=java.nio.file.Files.createTempFile("human-quarkus-process-", ".log");
-        try {
-            java.nio.file.Files.writeString(args,"-Dquarkus.http.test-port=0\n-Djava.util.logging.manager=org.jboss.logmanager.LogManager\n-cp\n\""+classpath.replace("\\","\\\\").replace("\"","\\\"")+"\"\n");
-            var builder=new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"),"bin","java").toString(),
-                    "@"+args,HumanQuarkusProcessRunner.class.getName(),phase).redirectErrorStream(true).redirectOutput(output.toFile());
-            builder.environment().put("HUMAN_CHECKPOINT_SHARED_URL",url);
-            builder.environment().put("HUMAN_CHECKPOINT_MANIFEST",manifest.toAbsolutePath().toString());
-            var child=builder.start();
-            try {
-                assertTrue(child.waitFor(180,TimeUnit.SECONDS),"application process did not stop");
-                assertEquals(expectedExit,child.exitValue(),java.nio.file.Files.readString(output));
-            } finally {if(child.isAlive()){child.destroyForcibly();child.waitFor(10,TimeUnit.SECONDS);}}
-        } finally {java.nio.file.Files.deleteIfExists(args);java.nio.file.Files.deleteIfExists(output);}
+        HumanQuarkusProcessRunner.run("HumanWakeProcessPhase#"+phase,Map.of("HUMAN_CHECKPOINT_SHARED_URL",url,
+                "HUMAN_CHECKPOINT_MANIFEST",manifest.toAbsolutePath().toString()),expectedExit);
     }
     void restoreReservedWake(InstanceRecord row,String appId,InboxWait wait,HumanDecision decision) throws Exception {
         var message=HumanDecisionWake.message(decision,wait);
@@ -339,7 +326,7 @@ class HumanWakeCheckpointTest {
         assertEquals(Optional.of(message),inbox.boundSignal(wait));assertEquals(1,deliveryAttempts(wait));
         var next=new CompletableFuture<Void>();var release=new CompletableFuture<Void>();var cleaned=new CompletableFuture<Void>();
         var nextStarts=new java.util.concurrent.atomic.AtomicInteger();
-        var broker=new HumanWakeRegistrations(new InMemoryEvents(),8);var clock=Clock.systemUTC();
+        var broker=new HumanWakeRegistrations(new InMemoryEvents(),8,Duration.ofSeconds(5));var clock=Clock.systemUTC();
         var recovery=new JdbcInboxCheckpointRecovery(dataSource,CheckpointRecoveryAudit::append,clock);
         try(var gate=new PersistenceCommitGate(Duration.ofSeconds(15),clock);
             var finalizer=new InboxCheckpointFinalizer(owned,leases);
@@ -363,7 +350,7 @@ class HumanWakeCheckpointTest {
                     row.tenant()::equals,ResumeGate.ALLOW,new InboxRestoreCheckpointGate(recovery,app,gate)).recover(row.tenant(),row.id().value());
             var registration=new java.util.concurrent.atomic.AtomicReference<HumanWakeRegistrations.Handle>();
             assertTimeoutPreemptively(Duration.ofSeconds(10),()->{
-                while(registration.get()==null){broker.find(wait).ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
+                while(registration.get()==null){broker.listening().stream().findFirst().ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
             });
             var claim=new java.util.concurrent.atomic.AtomicReference<InboxTaskClaim>();
             assertTimeoutPreemptively(Duration.ofSeconds(45),()->{

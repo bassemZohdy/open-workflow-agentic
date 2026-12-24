@@ -5,6 +5,7 @@ import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTask
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.CAROL;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.DECIDE;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.ROUTE;
+import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.TENANT;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.caller;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.id;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,13 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.api.PageRequest;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxTaskClaim;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanDecision;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanDecision.Outcome;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanTaskChange;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanTaskStatus;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditTrail;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeStage;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.Settings;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskDatabase.Step;
 import java.nio.file.Files;
@@ -44,8 +48,11 @@ class HumanTaskRolesTest {
                     + "nobypassrls password '" + PASSWORD + "'");
             try {
                 for (String prerequisite : List.of("usage on schema task, inbox, identity, audit",
-                        "select, update (updated_at) on task.instance", "select, update (state) on inbox.delivery",
-                        "select on inbox.wait_profile, identity.instance_authority, identity.delegation_grant",
+                        "select, update (updated_at) on task.instance", "select, insert, update (state) on inbox.delivery",
+                        "select, insert on inbox.wait_profile, inbox.signal",
+                        "select, insert, update (data_json) on inbox.message",
+                        "select, insert, update (owner, epoch, expires_at) on inbox.task_claim",
+                        "select on identity.instance_authority, identity.delegation_grant",
                         "select, insert on audit.event, audit.head_log")) {
                     database.update("grant " + prerequisite + " to " + role);
                 }
@@ -64,9 +71,18 @@ class HumanTaskRolesTest {
                 HumanTaskService service = HumanTaskDatabase.service(restricted, HumanTaskDatabase.shippedPolicy(),
                         new AuditTrail(restricted), Clock.systemUTC());
                 service.change(caller(CAROL, ROUTE), task.id(), id(), 0, HumanTaskChange.Kind.REASSIGN, CAROL.id(), null);
-                service.decide(caller(CAROL, DECIDE), task.id(), id(), 1, Outcome.APPROVE, "a private comment");
+                HumanDecision decision = new HumanDecision(id(), TENANT, task.id(), 1, CAROL, Outcome.APPROVE,
+                        "a private comment");
+                service.decide(caller(CAROL, DECIDE), task.id(), decision.id(), 1, Outcome.APPROVE, decision.content());
                 assertEquals(3, service.history(caller(CAROL, ROUTE), task.id(), PageRequest.of(null, null)).items().size());
                 assertEquals(HumanTaskStatus.COMPLETED, service.get(caller(CAROL, DECIDE), task.id()).task().status());
+
+                // The database releases a decision only to the owner of the wait, together with its event.
+                assertEquals("23514", assertThrows(SQLException.class, () -> execute(restricted,
+                        "update human.pending set wake_state = 'STAGED'")).getSQLState());
+                InboxTaskClaim claim = HumanWakeStageTest.leases(restricted).acquire(wait.task(), "owner",
+                        Duration.ofSeconds(30)).orElseThrow().claim();
+                assertEquals(HumanWakeStage.Result.STAGED, HumanWakeStageTest.stage(restricted, decision, wait, claim));
 
                 RetainedHumanTask ended = database.open(BOB, Step.approved().assignedTo(ALICE).dueIn(Duration.ofSeconds(1)));
                 Thread.sleep(1_100);
@@ -80,8 +96,9 @@ class HumanTaskRolesTest {
                         "delete from human.task", "truncate human.task cascade",
                         "update human.transition set reason = 'other'", "delete from human.transition",
                         "update human.decision set outcome = 'REJECT'", "delete from human.decision",
-                        "update human.pending set wake_state = 'STAGED'", "delete from human.pending",
-                        "select * from human.wake_stage", "insert into human.wake_stage default values",
+                        "update human.pending set wake_state = 'BLOCKED'", "delete from human.pending",
+                        "update human.pending set audit_state = 'RECORDED'",
+                        "update human.wake_stage set claim_epoch = 2", "delete from human.wake_stage",
                         "alter table human.task disable trigger all", "drop table human.pending",
                         "create table human.other (id integer)", "update audit.event set actor_id = 'other'")) {
                     assertEquals("42501", assertThrows(SQLException.class, () -> execute(restricted, refused), refused)

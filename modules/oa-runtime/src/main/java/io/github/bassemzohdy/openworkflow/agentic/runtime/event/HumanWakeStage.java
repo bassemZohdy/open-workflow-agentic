@@ -13,9 +13,9 @@ import javax.sql.DataSource;
 
 /**
  * Atomically retains the reference event of a recorded human decision, binds it to one wait under a task claim and
- * retains a staged marker (schema {@code human}, V77_12). No CDI or endpoint wiring. A staged marker is not a callback
- * reservation, a current lease, a verified human authorization, an SDK predicate proof or a checkpoint receipt.
- * Production adoption needs all of those boundaries and target-specific callback delivery.
+ * retains a staged marker (schema {@code human}, V77_12 and V77_14). A staged marker is not a callback reservation, a current
+ * lease, a verified human authorization, an SDK predicate proof or a checkpoint receipt. {@link HumanWakeDispatcher} adds
+ * the reservation, the check of the registration and the callback.
  */
 public final class HumanWakeStage {
     public enum Result { STAGED, ALREADY_STAGED }

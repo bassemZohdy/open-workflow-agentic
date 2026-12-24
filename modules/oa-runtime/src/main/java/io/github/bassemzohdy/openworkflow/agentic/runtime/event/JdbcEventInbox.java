@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.HumanDecisionWake;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxMessage;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
@@ -296,7 +297,7 @@ public class JdbcEventInbox {
     /** Shares the owning task's transaction; predicates were evaluated before entry, never under these locks. */
     Optional<InboxMessage> matchCandidate(Connection c,InboxWait wait,InboxMessage candidate) throws SQLException {
         requireCandidate(wait,candidate);
-            if (!status(c,wait.tenant(),wait.instanceId()).equals("WAITING")) return Optional.empty();
+            if (!listens(wait,status(c,wait.tenant(),wait.instanceId()))) return Optional.empty();
             try(var s=c.prepareStatement("select identity_digest,state,deadline from inbox.delivery "
                     + "where tenant=? and instance_id=? and wait_key=? for update")) {
                 route(s,wait.tenant(),wait.instanceId(),wait.key());
@@ -346,6 +347,15 @@ public class JdbcEventInbox {
                     return Optional.of(actual);
                 }
             }
+    }
+
+    /**
+     * Whether an event can reach the wait while its instance has this status. While one branch waits for a person, another
+     * branch can keep the instance RUNNING. The dispatcher of human decisions holds the captured listener, so it does not
+     * need the status to know that somebody listens.
+     */
+    static boolean listens(InboxWait wait,String status) {
+        return status.equals("WAITING") || status.equals("RUNNING") && wait.eventType().equals(HumanDecisionWake.TYPE);
     }
 
     private static void requireCandidate(InboxWait wait,InboxMessage candidate) {

@@ -170,6 +170,36 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         });
     }
 
+    /**
+     * How many runs of each step are over, as its registered waits for an event show it. A run that timed out has no other
+     * record. The last wait goes on if it can still be answered. It is over when its deadline has passed, or when its human
+     * task was due and has no decision. With a rejection it goes on in any case, because that must have its effect.
+     */
+    private Map<String, Integer> waits(String applicationId, String workflowId) {
+        Map<String, Integer> over = new HashMap<>();
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                select w.task_position, max(case when h.outcome is distinct from 'REJECT' and (d.deadline <= clock_timestamp()
+                           or t.due_at <= clock_timestamp() and h.outcome is null) then w.iteration else w.iteration - 1 end)
+                  from task.instance i
+                  join inbox.wait_profile w on w.tenant = i.tenant and w.instance_id = i.id
+                  join inbox.delivery d on d.tenant = w.tenant and d.instance_id = w.instance_id and d.wait_key = w.wait_key
+                  left join human.task t on t.tenant = w.tenant and t.instance_id = w.instance_id and t.wait_key = w.wait_key
+                  left join human.decision h on h.tenant = t.tenant and h.task_id = t.task_id
+                 where i.engine_instance_id = ? and w.application_id = ?
+                 group by w.task_position""")) {
+            s.setString(1, workflowId);
+            s.setString(2, applicationId);
+            try (var r = s.executeQuery()) {
+                while (r.next()) {
+                    over.put(r.getString(1), r.getInt(2));
+                }
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the waits of a workflow are unavailable", unavailable);
+        }
+        return over;
+    }
+
     private record Run(String position, int number) {
     }
 
@@ -207,7 +237,9 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
                 steps.add(new Step(task.jsonPointer(), task.iteration(), place.around(), place.exports(),
                         task instanceof CompletedTaskEntity, place.order(), () -> info(task)));
             }
-            return new StepHistory(steps);
+            String application = workflow.getApplicationId();
+            String id = workflow.getInstanceId();
+            return new StepHistory(steps, () -> waits(application, id));
         }
 
         private Map<Run, Place> places() {

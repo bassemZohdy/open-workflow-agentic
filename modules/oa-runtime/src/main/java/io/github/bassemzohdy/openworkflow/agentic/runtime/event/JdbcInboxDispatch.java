@@ -39,47 +39,50 @@ public class JdbcInboxDispatch {
 
     /** Repeat registration retains the first absolute deadline, including across restart. */
     public Instant register(InboxWait wait) {
-        return Transactions.inTransaction(dataSource, c -> {
-            Registry registry = instance(c, wait); // The lock order is instance, delivery, signal/message.
-            if (!Set.of("STARTING", "RUNNING", "WAITING").contains(registry.status)) {
-                throw new IllegalStateException("cannot register a wait on a terminal/cancelled instance");
-            }
-            // Return the original even after expiry; a retry must neither re-arm nor fail a duplicate insert's
-            // deadline constraint. The instance lock serializes registrations for this instance.
-            try (var s = c.prepareStatement("select identity_digest,deadline from inbox.delivery "
-                    + "where tenant=? and instance_id=? and wait_key=? for update")) {
-                route(s, wait);
-                try (var r = s.executeQuery()) {
-                    if (r.next()) {
-                        if (!r.getString(1).equals(wait.digest())) throw new IllegalStateException("wait identity changed");
-                        WaitProfiles.retain(c,wait);
-                        return r.getTimestamp(2).toInstant();
-                    }
-                }
-            }
-            if (registry.deadline != null && !registry.deadline.isAfter(databaseNow(c))) {
-                throw new IllegalStateException("instance wait deadline already expired");
-            }
-            try (var s = c.prepareStatement("""
-                    with instant as materialized (select clock_timestamp() as t)
-                    insert into inbox.delivery (tenant,instance_id,wait_key,identity_digest,state,registered_at,deadline)
-                    select ?,?,?,?,'REGISTERED',t,least(t+(?::bigint * interval '1 millisecond'),?::timestamptz)
-                    from instant
-                    on conflict do nothing
-                    """)) {
-                route(s, wait); s.setString(4, wait.digest()); s.setLong(5, wait.maxWait().toMillis());
-                s.setTimestamp(6, registry.deadline == null ? null : Timestamp.from(registry.deadline)); s.executeUpdate();
-            }
-            try (var s = c.prepareStatement("select identity_digest,deadline from inbox.delivery "
-                    + "where tenant=? and instance_id=? and wait_key=? for update")) {
-                route(s, wait);
-                try (var r = s.executeQuery()) {
-                    if (!r.next() || !r.getString(1).equals(wait.digest())) throw new IllegalStateException("wait identity changed");
+        return Transactions.inTransaction(dataSource, c -> register(c, wait));
+    }
+
+    /** As above in the caller's transaction, which then holds the instance and the delivery row. */
+    static Instant register(Connection c, InboxWait wait) throws SQLException {
+        Registry registry = instance(c, wait); // The lock order is instance, delivery, signal/message.
+        if (!Set.of("STARTING", "RUNNING", "WAITING").contains(registry.status)) {
+            throw new IllegalStateException("cannot register a wait on a terminal/cancelled instance");
+        }
+        // Return the original even after expiry; a retry must neither re-arm nor fail a duplicate insert's
+        // deadline constraint. The instance lock serializes registrations for this instance.
+        try (var s = c.prepareStatement("select identity_digest,deadline from inbox.delivery "
+                + "where tenant=? and instance_id=? and wait_key=? for update")) {
+            route(s, wait);
+            try (var r = s.executeQuery()) {
+                if (r.next()) {
+                    if (!r.getString(1).equals(wait.digest())) throw new IllegalStateException("wait identity changed");
                     WaitProfiles.retain(c,wait);
                     return r.getTimestamp(2).toInstant();
                 }
             }
-        });
+        }
+        if (registry.deadline != null && !registry.deadline.isAfter(databaseNow(c))) {
+            throw new IllegalStateException("instance wait deadline already expired");
+        }
+        try (var s = c.prepareStatement("""
+                with instant as materialized (select clock_timestamp() as t)
+                insert into inbox.delivery (tenant,instance_id,wait_key,identity_digest,state,registered_at,deadline)
+                select ?,?,?,?,'REGISTERED',t,least(t+(?::bigint * interval '1 millisecond'),?::timestamptz)
+                from instant
+                on conflict do nothing
+                """)) {
+            route(s, wait); s.setString(4, wait.digest()); s.setLong(5, wait.maxWait().toMillis());
+            s.setTimestamp(6, registry.deadline == null ? null : Timestamp.from(registry.deadline)); s.executeUpdate();
+        }
+        try (var s = c.prepareStatement("select identity_digest,deadline from inbox.delivery "
+                + "where tenant=? and instance_id=? and wait_key=? for update")) {
+            route(s, wait);
+            try (var r = s.executeQuery()) {
+                if (!r.next() || !r.getString(1).equals(wait.digest())) throw new IllegalStateException("wait identity changed");
+                WaitProfiles.retain(c,wait);
+                return r.getTimestamp(2).toInstant();
+            }
+        }
     }
 
     /** Reconstructs retained identity only; the caller must recheck current authority and acquire the task lease. */

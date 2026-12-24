@@ -88,8 +88,8 @@ public class EventIngress {
             Checks.requireText("producer tenant", p.tenant(), 256); Objects.requireNonNull(p.kind());
             Checks.requireText("producer subject", p.subject(), 256); Checks.requireText("producer source", p.source(), 1024);
             java.net.URI.create(p.source());
-            if (HumanDecisionWake.SOURCE.equals(p.source())) {
-                throw new IllegalArgumentException("human decision event source is reserved for internal use");
+            if (reserved(p.source(), p.types())) {
+                throw new IllegalArgumentException("the source and type of human decision events are reserved for internal use");
             }
             for (var values : List.of(p.types(), p.definitions(), p.correlations())) {
                 if (values.isEmpty() || values.size() > 64) throw new IllegalArgumentException("producer route list must contain 1..64 entries");
@@ -116,6 +116,11 @@ public class EventIngress {
         }
     }
 
+    /** Only the platform itself tells a workflow about a human decision. */
+    private static boolean reserved(String source, java.util.Collection<String> types) {
+        return HumanDecisionWake.SOURCE.equals(source) || types.contains(HumanDecisionWake.TYPE);
+    }
+
     public JdbcEventInbox.Received receive(CallerAuthority authority, Ulid instance, String correlation, StructuredEvent event) {
         CallerContext caller = authority == null ? null : authority.caller();
         if (caller == null || (!caller.verified() && !authority.trustedDevelopment()) || caller.subject() == null) {
@@ -123,8 +128,8 @@ public class EventIngress {
         }
         if (authority.delegated()) throw new ProblemException(403, "delegated event callers are not supported");
         current(authority, Set.of(), "nothing was received");
-        if (event != null && HumanDecisionWake.SOURCE.equals(event.source())) {
-            throw new ProblemException(403, "event source is reserved for internal use");
+        if (event != null && reserved(event.source(), Set.of(event.type()))) {
+            throw new ProblemException(403, "event source or type is reserved for internal use");
         }
         InboxMessage message;
         try { message = new InboxMessage(caller.tenant(), event.source(), event.id(), event.type(), instance,

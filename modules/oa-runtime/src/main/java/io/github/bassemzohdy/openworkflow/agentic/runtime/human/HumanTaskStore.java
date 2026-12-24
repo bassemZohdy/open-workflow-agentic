@@ -20,8 +20,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -36,8 +39,7 @@ final class HumanTaskStore {
     record RetainedDecision(HumanDecision decision, Instant decidedAt) {
     }
 
-    /** A task that looks ended, found by the sweep. */
-    record Ended(String tenant, Ulid task) {
+    record TaskKey(String tenant, Ulid task) {
     }
 
     private static final Logger LOG = Logger.getLogger(HumanTaskStore.class);
@@ -234,13 +236,14 @@ final class HumanTaskStore {
     record Origin(Subject initiator, Subject agent) {
     }
 
-    Optional<Origin> origin(Connection connection, String tenant, Ulid instance) throws SQLException {
+    /** Reads the origin and holds the instance row until the transaction ends. */
+    Optional<Origin> lockOrigin(Connection connection, String tenant, Ulid instance) throws SQLException {
         try (PreparedStatement select = connection.prepareStatement("""
                 select i.owner_kind, i.owner_id, g.agent_kind, g.agent_id
                   from task.instance i
                   left join identity.instance_authority a on a.tenant = i.tenant and a.instance_id = i.id
                   left join identity.delegation_grant g on g.tenant = a.tenant and g.id = a.grant_id
-                 where i.tenant = ? and i.id = ?
+                 where i.tenant = ? and i.id = ? for update of i
                 """)) {
             select.setString(1, tenant);
             select.setString(2, instance.value());
@@ -421,8 +424,28 @@ final class HumanTaskStore {
         }
     }
 
+    /** The decisions recorded for these tasks. A task without one is not in the result. */
+    Map<TaskKey, Ulid> decisions(Connection connection, Collection<TaskKey> tasks) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select d.tenant, d.task_id, d.decision_id
+                  from unnest(?::text[], ?::text[]) as wanted(tenant, task_id)
+                  join human.decision d on d.tenant = wanted.tenant and d.task_id = wanted.task_id
+                """)) {
+            select.setArray(1, connection.createArrayOf("text", tasks.stream().map(TaskKey::tenant).toArray()));
+            select.setArray(2, connection.createArrayOf("text", tasks.stream().map(key -> key.task().value()).toArray()));
+            try (ResultSet rows = select.executeQuery()) {
+                Map<TaskKey, Ulid> decisions = new HashMap<>();
+                while (rows.next()) {
+                    decisions.put(new TaskKey(rows.getString(1), Ulid.parse(rows.getString(2))),
+                            Ulid.parse(rows.getString(3)));
+                }
+                return decisions;
+            }
+        }
+    }
+
     /** Active tasks whose due time passed or that nothing waits for any more, in key order after {@code after}. */
-    List<Ended> ended(Connection connection, Ended after, int limit) throws SQLException {
+    List<TaskKey> ended(Connection connection, TaskKey after, int limit) throws SQLException {
         try (PreparedStatement select = connection.prepareStatement("""
                 select t.tenant, t.task_id
                   from human.task t
@@ -438,9 +461,9 @@ final class HumanTaskStore {
             select.setString(2, after == null ? "" : after.task().value());
             select.setInt(3, limit);
             try (ResultSet rows = select.executeQuery()) {
-                List<Ended> ended = new ArrayList<>();
+                List<TaskKey> ended = new ArrayList<>();
                 while (rows.next()) {
-                    ended.add(new Ended(rows.getString(1), Ulid.parse(rows.getString(2))));
+                    ended.add(new TaskKey(rows.getString(1), Ulid.parse(rows.getString(2))));
                 }
                 return List.copyOf(ended);
             }

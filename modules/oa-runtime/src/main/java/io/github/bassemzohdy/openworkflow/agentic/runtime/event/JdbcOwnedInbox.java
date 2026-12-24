@@ -77,7 +77,7 @@ public class JdbcOwnedInbox {
             var receipt=signal(c,wait);
             if(receipt.isPresent() && proof.consumed(c,wait,receipt.get())) return Optional.empty();
             if(ownedBy(row,claim)) return Optional.empty(); // A lost reply never authorizes a second callback.
-            if(!registry.status().equals("WAITING")) return Optional.empty();
+            if(!JdbcEventInbox.listens(wait,registry.status())) return Optional.empty();
             Instant now=databaseNow(c);
             if(!row.deadline.isAfter(now) || (registry.deadline()!=null && !registry.deadline().isAfter(now))) {
                 dispose(c,wait,"EXPIRED"); return Optional.empty();

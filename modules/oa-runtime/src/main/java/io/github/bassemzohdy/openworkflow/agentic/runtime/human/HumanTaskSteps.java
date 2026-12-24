@@ -8,6 +8,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanTask
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.PolicyRef;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskSettings.Rejection;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,7 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-/** The approved human steps, checked once when the application starts. */
+/** The approved human steps. They and the other settings are checked once when the application starts. */
 final class HumanTaskSteps {
 
     static final int MAX_STEPS = 256;
@@ -28,7 +29,7 @@ final class HumanTaskSteps {
     }
 
     record Step(String title, String instructions, RiskTier riskTier, SeparationObligation separation, PolicyRef policy,
-                Subject assignee, List<String> escalationPath, Duration dueIn) {
+                Subject assignee, List<String> escalationPath, Duration dueIn, Rejection onRejection) {
     }
 
     private final Map<Key, Step> steps;
@@ -37,10 +38,14 @@ final class HumanTaskSteps {
         this.steps = Map.copyOf(steps);
     }
 
-    /** @throws IllegalArgumentException naming the step whose settings cannot be used */
+    /** @throws IllegalArgumentException naming the step or the setting that cannot be used */
     static HumanTaskSteps of(HumanTaskSettings settings) {
         if (settings.steps().size() > MAX_STEPS) {
             throw new IllegalArgumentException("at most " + MAX_STEPS + " human steps can be configured");
+        }
+        if (settings.wakeInterval().compareTo(Duration.ofMillis(100)) < 0
+                || settings.wakeInterval().compareTo(Duration.ofMinutes(1)) > 0) {
+            throw new IllegalArgumentException("agentic.human.wake-interval must be from 100 milliseconds to 1 minute");
         }
         Map<Key, Step> steps = new HashMap<>();
         settings.steps().forEach((name, step) -> {
@@ -74,7 +79,8 @@ final class HumanTaskSteps {
                 Objects.requireNonNull(step.riskTier(), "risk-tier"),
                 Objects.requireNonNull(step.separation(), "separation"),
                 new PolicyRef(step.policyId(), step.policyVersion()),
-                step.assignee().map(person -> new Subject(SubjectKind.USER, person)).orElse(null), path, dueIn);
+                step.assignee().map(person -> new Subject(SubjectKind.USER, person)).orElse(null), path, dueIn,
+                Objects.requireNonNull(step.onRejection(), "on-rejection"));
     }
 
     /** The step approved for this wait of this tenant, or empty: then nobody may be asked. */

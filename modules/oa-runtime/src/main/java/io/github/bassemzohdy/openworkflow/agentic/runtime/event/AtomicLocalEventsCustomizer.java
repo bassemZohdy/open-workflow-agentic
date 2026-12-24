@@ -4,28 +4,41 @@ import io.quarkiverse.flow.providers.QuarkusManagedExecutorServiceFactory;
 import io.quarkiverse.flow.recorders.WorkflowApplicationBuilderCustomizer;
 import io.quarkus.arc.Unremovable;
 import io.serverlessworkflow.impl.WorkflowApplication;
+import io.serverlessworkflow.impl.WorkflowUtils;
 import io.serverlessworkflow.impl.events.EventConsumer;
 import io.serverlessworkflow.impl.events.EventPublisher;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import java.time.Duration;
 import java.util.ServiceLoader;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-/** Preserve explicitly configured transport beans; replace only Flow's otherwise implicit local broker. */
+/**
+ * Chooses the engine's event consumer. An explicitly configured transport is kept, as Flow would use it; only Flow's
+ * otherwise implicit local broker is replaced. Listens for a human decision never reach either
+ * ({@link HumanWakeRegistrations}).
+ */
 @Singleton
 @Unremovable
 public class AtomicLocalEventsCustomizer implements WorkflowApplicationBuilderCustomizer {
     @Inject Instance<EventConsumer<?, ?>> consumers;
     @Inject Instance<EventPublisher> publishers;
     @Inject QuarkusManagedExecutorServiceFactory executors;
+    @ConfigProperty(name = "agentic.persistence.commit-timeout", defaultValue = "PT30S") Duration commitTimeout;
 
     @Override
     public void customize(WorkflowApplication.Builder builder) {
-        if (!consumers.isUnsatisfied() || !publishers.isUnsatisfied()
-                || ServiceLoader.load(EventConsumer.class).stream().findAny().isPresent()
-                || ServiceLoader.load(EventPublisher.class).stream().findAny().isPresent()) return;
-        // Use the same managed executor factory that Flow's creator installs for the application.
-        var broker = new AtomicInMemoryEvents(executors);
-        builder.withEventConsumer(broker).withEventPublisher(broker);
+        EventConsumer<?, ?> transport = consumers.isUnsatisfied()
+                ? WorkflowUtils.loadFirst(EventConsumer.class).orElse(null) : consumers.get();
+        if (transport == null) {
+            // Use the same managed executor factory that Flow's creator installs for the application.
+            var broker = new AtomicInMemoryEvents(executors);
+            transport = broker;
+            if (publishers.isUnsatisfied() && ServiceLoader.load(EventPublisher.class).findFirst().isEmpty()) {
+                builder.withEventPublisher(broker);
+            }
+        }
+        builder.withEventConsumer(new HumanWakeRegistrations(transport, HumanWakeRegistrations.MAX_LISTENS, commitTimeout));
     }
 }
