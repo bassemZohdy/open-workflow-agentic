@@ -6,8 +6,9 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Snapshot trusted completion work BEFORE submitting a mutable SDK context to its writer. prepare must do no I/O.
- * Prepared work runs only AFTER actual writer success and must return promptly with an asynchronous stage. Neither
- * observer notification nor SDK advancement is released until that stage succeeds within the checkpoint watchdog.
+ * Prepared work runs only AFTER actual writer success, on the writer's thread, and must return promptly with an
+ * asynchronous stage. Neither observer notification nor SDK advancement is released until that stage succeeds within the
+ * checkpoint watchdog. The workflow continues on the thread that completes the stage, for as long as its next tasks take.
  */
 @FunctionalInterface
 public interface CheckpointFinalizer {

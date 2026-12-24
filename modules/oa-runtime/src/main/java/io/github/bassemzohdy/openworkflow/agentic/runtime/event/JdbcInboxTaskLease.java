@@ -6,6 +6,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.*;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancelledCheckpointException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.*;
@@ -24,6 +25,7 @@ public class JdbcInboxTaskLease {
     @Inject TransactionManager transactions;
     public record Lease(InboxTaskClaim claim, Instant expiresAt) { }
     private record Row(String owner,long epoch,String state,Instant expiresAt) { }
+    private enum Registry { ACTIVE, INACTIVE, CANCELLED }
 
     @Inject public JdbcInboxTaskLease(DataSource dataSource, AuditTrail audit) { this(dataSource,audit,Clock.systemUTC()); }
     public JdbcInboxTaskLease(DataSource dataSource, AuditSink audit, Clock clock) {
@@ -34,7 +36,7 @@ public class JdbcInboxTaskLease {
     public Optional<Lease> acquire(InboxTask task,String owner,Duration ttl) {
         Objects.requireNonNull(task); new InboxTaskClaim(task,owner,1); long millis=ttlMillis(ttl);
         Optional<Lease> lease=Transactions.inTransaction(dataSource,c-> {
-            if(!registry(c,task,false)) return Optional.empty();
+            if(registry(c,task,true)!=Registry.ACTIVE) return Optional.empty();
             Row old=read(c,task); Instant now=now(c);
             if(old!=null && old.state.equals("ACTIVE") && old.expiresAt.isAfter(now)) {
                 return old.owner.equals(owner) ? Optional.of(new Lease(new InboxTaskClaim(task,owner,old.epoch),old.expiresAt)) : Optional.empty();
@@ -68,7 +70,7 @@ public class JdbcInboxTaskLease {
     public Optional<Lease> renew(InboxTaskClaim claim,Duration ttl) {
         Objects.requireNonNull(claim); long millis=ttlMillis(ttl);
         Optional<Lease> renewed=Transactions.inTransaction(dataSource,c-> {
-            if(!registry(c,claim.task(),false)) return Optional.empty();
+            if(registry(c,claim.task(),true)!=Registry.ACTIVE) return Optional.empty();
             Row old=read(c,claim.task()); Instant now=now(c);
             if(!matches(old,claim) || !old.expiresAt.isAfter(now)) return Optional.empty();
             Instant expiry=now.plusMillis(millis); if(expiry.isBefore(old.expiresAt)) expiry=old.expiresAt;
@@ -83,7 +85,7 @@ public class JdbcInboxTaskLease {
     public boolean release(InboxTaskClaim claim) {
         Objects.requireNonNull(claim);
         boolean released=Transactions.inTransaction(dataSource,c-> {
-            registry(c,claim.task(),true); Row row=read(c,claim.task());
+            registry(c,claim.task(),false); Row row=read(c,claim.task()); // Release also when the instance no longer runs.
             if(!matches(row,claim)) return false;
             try(var s=c.prepareStatement("update inbox.task_claim set state='RELEASED' where tenant=? and instance_id=? and task_digest=?")) {
                 key(s,claim.task()); s.executeUpdate(); return true;
@@ -104,11 +106,17 @@ public class JdbcInboxTaskLease {
         } catch(SQLException | SystemException unavailable) { throw new StoreUnavailableException("task checkpoint fence unavailable",unavailable); }
     }
 
-    /** Caller owns this short JDBC/JTA transaction. A committed reservation retains its deadline decision. */
+    /**
+     * Caller owns this short JDBC/JTA transaction. A committed reservation retains its deadline decision.
+     *
+     * @throws CancelledCheckpointException the registry, locked here, records that the instance is cancelled or being
+     *                                      cancelled, so whatever the claim covered is obsolete
+     */
     @Transactional(Transactional.TxType.SUPPORTS)
     void requireCurrent(Connection c,InboxTaskClaim claim,boolean newDispatch) throws SQLException {
-        boolean active=registry(c,claim.task(),false,newDispatch); Row row=read(c,claim.task()); Instant now=now(c);
-        if(!active || !matches(row,claim) || !row.expiresAt.isAfter(now))
+        Registry registry=registry(c,claim.task(),newDispatch); Row row=read(c,claim.task()); Instant now=now(c);
+        if(registry==Registry.CANCELLED) throw new CancelledCheckpointException();
+        if(registry!=Registry.ACTIVE || !matches(row,claim) || !row.expiresAt.isAfter(now))
             throw new IllegalStateException("event task lost current ownership or wait authority");
     }
 
@@ -127,10 +135,8 @@ public class JdbcInboxTaskLease {
             throw new IllegalArgumentException("task lease TTL must be from 100ms through 30s");
         return ttl.toMillis();
     }
-    private static boolean registry(Connection c,InboxTask task,boolean cleanup) throws SQLException {
-        return registry(c,task,cleanup,true);
-    }
-    private static boolean registry(Connection c,InboxTask task,boolean cleanup,boolean requireUnexpiredWait) throws SQLException {
+    static boolean cancelled(String status) { return status.equals("CANCEL_REQUESTED") || status.equals("CANCELLED"); }
+    private static Registry registry(Connection c,InboxTask task,boolean requireUnexpiredWait) throws SQLException {
         try(var s=c.prepareStatement("select definition_id,definition_version,engine_instance_id,status,wait_deadline "
                 +"from task.instance where tenant=? and id=? for update")) {
             s.setString(1,task.tenant()); s.setString(2,task.instanceId().value());
@@ -139,8 +145,10 @@ public class JdbcInboxTaskLease {
                         || !task.version().equals(r.getString(2)) || !task.engineInstanceId().equals(r.getString(3)))
                     throw new IllegalStateException("task lease does not identify the pinned instance");
                 String status=r.getString(4); Timestamp deadline=r.getTimestamp(5);
-                return cleanup || (Set.of("WAITING","RUNNING").contains(status)
-                        && (!requireUnexpiredWait || deadline==null || deadline.toInstant().isAfter(now(c))));
+                if(cancelled(status)) return Registry.CANCELLED;
+                return Set.of("WAITING","RUNNING").contains(status)
+                        && (!requireUnexpiredWait || deadline==null || deadline.toInstant().isAfter(now(c)))
+                        ? Registry.ACTIVE : Registry.INACTIVE;
             }
         }
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+- Hold only the cancelled workflow when a cancellation meets the checkpoint of its event or decision. Before, that stopped every workflow of the process until a restart.
+
+- Slow down instead of stopping the process when many workflows consume an event at the same time, and let a workflow continue on its engine's threads instead of the acknowledgement threads.
+
 - Add human tasks: people claim, assign, delegate, reassign, escalate, withdraw, approve and reject them under `/human-tasks`. Every change needs a verified person, their scope and the access policy, commits together with its history row and audit event, and can be repeated safely. Whoever started the work or did it for them cannot approve it (T02). Migration V77.12 adds the schema `human`. Workflows neither open tasks by themselves nor continue after a decision yet.
 
 - Replace the isolated human-decision prototypes and their test-only schema with that service; the wake-up components now use the applied schema.

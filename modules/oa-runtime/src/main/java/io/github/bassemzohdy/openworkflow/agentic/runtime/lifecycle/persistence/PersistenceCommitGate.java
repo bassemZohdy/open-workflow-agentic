@@ -74,7 +74,10 @@ public class PersistenceCommitGate implements AutoCloseable {
         return commit(operation, write, committed, () -> true);
     }
 
-    /** A trusted SDK cancellation makes this stage obsolete, never successfully committed. Cleanup remains required. */
+    /**
+     * A trusted cancellation makes this stage obsolete, never successfully committed: the SDK already reports it, or the
+     * refused write says that the registry recorded it first. Cleanup remains required.
+     */
     CompletableFuture<Void> commit(Operation operation, Supplier<CompletableFuture<Void>> write, Runnable committed,
                                    BooleanSupplier required) {
         Objects.requireNonNull(operation); Objects.requireNonNull(write); Objects.requireNonNull(committed);
@@ -103,7 +106,7 @@ public class PersistenceCommitGate implements AutoCloseable {
             actual.whenComplete((ignored, error) -> {
                 inFlight.decrementAndGet(); watchdog.cancel(false);
                 if (!phase.compareAndSet(0, error == null ? 1 : 2)) return;
-                if (!required.getAsBoolean()) { heldCalls.incrementAndGet(); return; }
+                if (!required.getAsBoolean() || obsolete(operation, error)) { heldCalls.incrementAndGet(); return; }
                 if (error != null) { fail(operation, error); return; }
                 if (closed.get()) return;
                 try { committed.run(); result.succeed(); }
@@ -112,11 +115,19 @@ public class PersistenceCommitGate implements AutoCloseable {
         } catch (RuntimeException writeFailure) {
             inFlight.decrementAndGet(); watchdog.cancel(false);
             if (phase.compareAndSet(0, 2)) {
-                if (required.getAsBoolean()) fail(operation, writeFailure);
+                if (required.getAsBoolean() && !obsolete(operation, writeFailure)) fail(operation, writeFailure);
                 else heldCalls.incrementAndGet();
             }
         }
         return result;
+    }
+
+    private static boolean obsolete(Operation operation, Throwable error) {
+        if (operation == Operation.ABORTED) return false;
+        for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
+            if (error instanceof CancelledCheckpointException) return true;
+        }
+        return false;
     }
 
     private void fail(Operation operation, String errorClass) {

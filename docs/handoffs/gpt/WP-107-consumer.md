@@ -115,8 +115,10 @@ ABORTED cleanup. The original reader/writer strategy and exclusions remain.
 
 The production handlers compose InboxCheckpointFinalizer: unmarked operations
 complete immediately; trusted marked TASK_COMPLETED operations use two workers
-and at most16 queued jobs. No caller/event-loop thread blocks on ACK. Saturation
-fails closed through the same readiness gate. Each worker performs the actual
+and at most16 queued jobs. No event-loop thread blocks on ACK. Changed with WP-106:
+saturation no longer fails closed. The thread that wrote the checkpoint then does
+the ACK itself, and the workflow continues on its engine's threads (see
+[the human task handoff](../claude/WP-106.md)). Each worker performs the actual
 proof/audit/ACK on short transactions, then a fresh registry/task-owner check
 AFTER that blocking work. No connection spans independent audit or idle waiting.
 The worker needs one connection at a time; reserve headroom for two active

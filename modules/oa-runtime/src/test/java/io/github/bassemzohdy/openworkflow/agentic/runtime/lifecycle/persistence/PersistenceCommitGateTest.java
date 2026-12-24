@@ -114,6 +114,26 @@ class PersistenceCommitGateTest {
         }
     }
 
+    /** The registry records a cancellation before the SDK hears of it, so the refusal itself has to say so. */
+    @Test
+    void aCheckpointRefusedByARecordedCancellationHoldsOnlyItsOwnStage() {
+        Supplier<CompletableFuture<Void>> late = () -> CompletableFuture.failedFuture(
+                new CompletionException(new IllegalStateException("rolled back", new CancelledCheckpointException())));
+        Supplier<CompletableFuture<Void>> immediate = () -> { throw new CancelledCheckpointException(); };
+        try (var gate = gate()) {
+            for (var refused : java.util.List.of(late, immediate)) {
+                long held = gate.status().heldCalls();
+                var stage = gate.commit(TASK_COMPLETED, refused, () -> fail("a refused checkpoint is not a commit"));
+                assertFalse(stage.isDone()); assertEquals(held + 1, gate.status().heldCalls());
+                assertTrue(gate.status().healthy()); assertEquals(0, gate.status().inFlight());
+                assertTrue(gate.commit(STARTED, () -> CompletableFuture.completedFuture(null), () -> {}).isDone());
+            }
+            // Cleanup of cancelled work is still required: its failure is never excused by a cancellation.
+            assertFalse(gate.commit(ABORTED, late, () -> fail("no commit")).isDone());
+            assertFalse(gate.status().healthy());
+        }
+    }
+
     @Test
     void anAlreadyCancelledStageDoesNotInvokeItsWriterOrObserver() {
         try(var gate=gate()) {

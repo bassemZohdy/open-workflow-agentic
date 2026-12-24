@@ -822,6 +822,21 @@ context. Restore from durable state in a healthy replacement process after
 storage recovers; an uncertain in-flight commit needs that same recovery path.
 The gate does not cancel a database operation already executing. Health exposes
 operation/error class/time and counts, never workflow data or credentials.
+
+One refusal does not stop the process: the checkpoint of a workflow whose
+cancellation the registry already records. That workflow must never continue, so
+its checkpoint is obsolete, not lost. The gate holds only this workflow, the
+cancellation removes its engine rows, and all others run on. The refusal counts
+only if the registry row was read under the lock that also orders the
+cancellation. A timeout, a lost or expired lease, a completed or failed instance
+and every storage failure still stop the process.
+
+Two threads acknowledge the receipts of consumed events after a checkpoint. If
+more work arrives than they and their queue of 16 can take, the threads that wrote
+the checkpoints do it themselves: a burst is slower, but nothing is refused.
+Afterwards the workflow continues on its engine's own threads, so its next steps
+cannot delay the acknowledgement of others.
+
 This is partial WP-107 infrastructure. Engine inbox delivery, persisted signal
 acknowledgement, occurrence identity across restart/parallel loops and T13
 still require implementation and process-level proof.

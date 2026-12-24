@@ -37,7 +37,7 @@ public class CancellationAwareJpaOperations extends JpaInstanceOperations {
             // Check after acquiring the lock. If cancellation races a write already inside, its cleanup waits
             // for that transaction and removes its rows; a write arriving after cleanup cannot resurrect them.
             if (!cleanup && workflow.instanceData().status() == WorkflowStatus.CANCELLED)
-                throw new CancelledCheckpoint();
+                throw new CancelledCheckpointException();
         } catch (SQLException | SystemException unavailable) {
             throw new StoreUnavailableException("SDK checkpoint serialization unavailable",unavailable);
         } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
@@ -105,10 +105,5 @@ public class CancellationAwareJpaOperations extends JpaInstanceOperations {
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("pending cancellation receipt unavailable", unavailable);
         }
-    }
-
-    /** Never interpreted as successful persistence; the gate holds only when trusted SDK state confirms cancellation. */
-    static final class CancelledCheckpoint extends IllegalStateException {
-        CancelledCheckpoint() { super("SDK workflow cancelled before checkpoint"); }
     }
 }
