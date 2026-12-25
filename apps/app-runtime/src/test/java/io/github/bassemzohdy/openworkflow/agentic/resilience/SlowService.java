@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -25,17 +26,23 @@ final class SlowService implements AutoCloseable {
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, Answer> answers = new ConcurrentHashMap<>();
     private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final List<String> keys = new CopyOnWriteArrayList<>();
     private final Map<String, String> bodies = new ConcurrentHashMap<>();
     private volatile CountDownLatch gate = new CountDownLatch(0);
 
     SlowService() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 1_000);
+        this(0);
+    }
+
+    SlowService(int port) throws IOException {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1_000);
         server.setExecutor(threads);
         server.createContext("/", exchange -> {
             try (exchange) {
                 String request = exchange.getRequestURI().getPath().substring(1);
                 bodies.put(request, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 requests.add(request);
+                Optional.ofNullable(exchange.getRequestHeaders().getFirst("Idempotency-Key")).ifPresent(keys::add);
                 gate.await(120, TimeUnit.SECONDS);
                 Answer answer = answers.getOrDefault(request, new Answer(200, "application/json", "{}"));
                 if (answer.type() != null) {
@@ -58,6 +65,10 @@ final class SlowService implements AutoCloseable {
         return "http://localhost:" + server.getAddress().getPort() + "/" + order + "/";
     }
 
+    int port() {
+        return server.getAddress().getPort();
+    }
+
     void plan(String request, Answer answer) {
         answers.put(request, answer);
     }
@@ -75,6 +86,11 @@ final class SlowService implements AutoCloseable {
     /** In the order in which they came, as order/what. */
     List<String> requests() {
         return List.copyOf(requests);
+    }
+
+    /** Those of the requests that had one. */
+    List<String> keys() {
+        return List.copyOf(keys);
     }
 
     String body(String request) {

@@ -153,7 +153,7 @@ Errors are RFC 9457 problem documents with the correlation id. The caller comes 
 | Two identical requests at once | One row | One start; the other gets 200 | `ConcurrentStartTest` |
 | Engine `prepare` throws | Row `STARTING`, attempt 1, `last_error` class, no engine id | 202 with `STARTING`. Repeats do not retry. The reconciler finds the row (WP-105c) | `EngineFailureTest` |
 | Engine `start` throws | Row `STARTING`, engine id set, attempt 1, `last_error` | Same. The engine may have persisted the instance, so the reconciler must check before it starts again | `EngineFailureTest` |
-| Registry write fails before the engine is prepared | Row `STARTING` may exist with no engine id, or no row | The response is 500 with the correlation id. The reconciler can find a `STARTING` row with no engine id and prepare it | not tested (fault injection, WP-110 and later) |
+| Registry write fails before the engine is prepared | Row `STARTING` may exist with no engine id, or no row | The response is 503 with the correlation id, and the same request can be sent again. The reconciler can find a `STARTING` row with no engine id and prepare it | `DatabaseOutageTest` for a database that cannot be reached |
 | Crash after tx2 and before the engine has stored its first record | `STARTING` or `RUNNING` with engine id, Flow has no instance | None of the steps has run, and the row shows it. The reconciler starts the workflow again under the same engine id and counts the attempt (9.15); at the limit the row is `FAILED` (`start.exhausted`) | `ReconcilerRepairTest.aStartThatACrashInterruptedIsRepeated`, `InterruptedStartTest`, `LifecycleRecoveryIT` |
 | Crash after `start()` but before tx3 | `STARTING` with engine id, Flow may have persisted it | Reconciler checks the engine. A running instance moves the row to `RUNNING`; a pending one is started. It never calls `prepare` again for that row | `ReconcilerRepairTest.aStartingRowTheEngineHoldsAsPendingIsStartedWithoutAnEpochChange` |
 | Illegal status change | Nothing | `IllegalTransitionException`, no history row | `InstanceApiTest.anIllegalTransitionIsRejected...` |
@@ -704,7 +704,13 @@ The engine occupies a thread for each call until the service has answered. `Serv
 
 **Answers that are not JSON.** If a service succeeds without content, for example with 204, the result of the step is `null`. A `text/*` answer is a string. Before, both failed the step although the service had done its work. Other formats still fail it.
 
-Tests: `OverloadTest` (T17), `ServiceCallsTest`, `SilentServiceTest`, `CallQueueTest`.
+**A process that stops meanwhile.** The next one resumes all workflows at once, and the same limits hold. Only the calls that had no answer are made again.
+
+**The database.** A request that needs it while it cannot be reached gets 503 and can be repeated with the same key. A login may take 10 seconds and an answer 5 minutes (`loginTimeout` and `socketTimeout` of the driver, set in `application.properties`). Without the first limit, one login that a broken network swallowed was the last one of the process, because the pool opens its connections with one thread. Without the second, the outbox could wait for ever. A migration of a very large table can need more than 5 minutes for one statement. What happens to running workflows is in 12.1.
+
+**The first calls.** The engine's HTTP client exists before the first workflow starts. Before, the first calls created it, and in one test run one of two simultaneous calls failed.
+
+Tests: `OverloadTest` (T17), `OverloadRestartTest`, `DatabaseOutageTest`, `SilentDatabaseTest`, `FirstCallTest`, `ServiceCallsTest`, `SilentServiceTest`, `CallQueueTest`.
 
 ## 10. Outbox and projection (WP-105b)
 
@@ -1008,6 +1014,12 @@ original result to the same owner; another owner receives a conflict. Cancellati
 There is no automatic reset or retry using the mutable in-memory workflow
 context. Restore from durable state in a healthy replacement process after
 storage recovers; an uncertain in-flight commit needs that same recovery path.
+The liveness check asks for that process: it reports DOWN when a checkpoint was lost
+and the database works again. During the outage it stays UP, because a new process could
+not do more. It asks the database in the background and answers at once. So a platform
+that restarts what is not live repairs this by itself; elsewhere somebody has to restart
+the process. `DatabaseOutageTest` cuts the connection while 60 workflows run, and then
+lets the database be silent: the next process completes all of them.
 The gate does not cancel a database operation already executing. Health exposes
 operation/error class/time and counts, never workflow data or credentials.
 

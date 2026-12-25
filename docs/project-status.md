@@ -114,7 +114,10 @@ A service that did not answer was worse. Each call occupied a thread, and about 
 restart. Now one process makes a limited number of calls at the same time, for each service and in all. The others wait without a thread,
 new starts are refused when too many wait, and a call ends after five minutes without an answer. T17 shows this with the delivered
 settings. WP-110 stays partial: rate limits for callers, circuit breakers for each service, retry budgets, and overload with several
-replicas or a failing database are open. See [lifecycle, 9.19](lifecycle.md) and the [handoff](handoffs/claude/WP-110-overload.md).
+replicas are open. See [lifecycle, 9.19](lifecycle.md) and the [handoff](handoffs/claude/WP-110-overload.md).
+
+Tests also stop the process and the database while many workflows run, and all workflows complete. After a lost checkpoint a process must
+be replaced. Its liveness check asks for that as soon as the database works again. This helps only where a platform watches the check.
 
 ## Faults that stopped the whole process
 
@@ -127,9 +130,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,903 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,328, test support 204, application 1,110, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,908 tests, no failures, errors or skips (one test class was corrected and its part of the build repeated) |
+| By part | Contracts 240, runtime 1,329, test support 204, application 1,114, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |

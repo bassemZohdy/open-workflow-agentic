@@ -1,5 +1,9 @@
 # Changelog
 
+- Create the engine's HTTP client at the start of the application. The first service calls did it, and when two came at the same time, one could fail together with its workflow. (WP-110, M07)
+
+- Recover from a database outage. A process that lost a checkpoint has to be replaced, but only its readiness check said so. Now its liveness check fails as soon as the database works again, so that a platform restarts it, and not before. A database that is silent no longer blocks a process for good: a login may take 10 seconds and an answer 5 minutes. Requests get 503 instead of 500 while the database cannot be reached. Tests stop the process and the database while many workflows run: all of them complete. (WP-110, M07)
+
 - Keep the application working when a service does not answer or more work comes than it can do. Until now each running call occupied a thread, so about 200 workflows that waited for one silent service stopped the whole process, and only a restart helped. Now one process makes at most 20 calls to one service and 100 in all at the same time (`agentic.calls`), the others wait without a thread, and while 1,000 wait, new starts get 503. A call ends after five minutes without an answer; a service that takes longer needs a higher `quarkus.flow.http.client.read-timeout`. See [docs/lifecycle.md](docs/lifecycle.md), section 9.19, and [ADR 0037](docs/adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md).
 
 - Accept service answers without content and with text. A `call: http` step failed when its service answered with 204, although the service had done its work, and a `retry` let it do that again. The result of such a step is now `null`, and that of a text answer the text.

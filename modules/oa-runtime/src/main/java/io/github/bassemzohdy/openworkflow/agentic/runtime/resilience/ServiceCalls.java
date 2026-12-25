@@ -8,8 +8,10 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.opentelemetry.context.Context;
+import io.quarkiverse.flow.providers.FaultToleranceProvider;
 import io.quarkiverse.flow.providers.HttpClientProvider;
 import io.quarkiverse.flow.recorders.WorkflowApplicationBuilderCustomizer;
+import io.quarkus.arc.ClientProxy;
 import io.quarkus.arc.Unremovable;
 import io.quarkus.runtime.StartupEvent;
 import io.serverlessworkflow.api.types.CallHTTP;
@@ -64,6 +66,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     private final EffectCalls ledger;
     private final TimeLimitGuard limits;
     private final HttpClientProvider clients;
+    private final FaultToleranceProvider guards;
     private final Timer waited;
     private final Counter refused;
     private final AtomicBoolean sweeping = new AtomicBoolean();
@@ -72,7 +75,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     @Inject
     public ServiceCalls(ServiceCallSettings settings, EffectCalls ledger, TimeLimitGuard limits, HttpClientProvider clients,
-                        MeterRegistry metrics) {
+                        FaultToleranceProvider guards, MeterRegistry metrics) {
         this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent());
         this.maxConcurrent = settings.maxConcurrent();
         this.maxWaiting = settings.maxWaiting();
@@ -82,6 +85,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         this.ledger = ledger;
         this.limits = limits;
         this.clients = clients;
+        this.guards = guards;
         Gauge.builder("agentic.calls.running", queue, CallQueue::running)
                 .description("Calls to outside services that are being made").register(metrics);
         Gauge.builder("agentic.calls.waiting", queue, CallQueue::waiting)
@@ -100,6 +104,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         ledger = null;
         limits = null;
         clients = null;
+        guards = null;
         waited = null;
         refused = null;
     }
@@ -120,6 +125,10 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     @Override
     public void customize(WorkflowApplication.Builder builder) {
+        // The first calls would create these. When two did so at the same time, one failed ("Error creating synthetic bean"),
+        // and its workflow with it.
+        ClientProxy.unwrap(clients);
+        ClientProxy.unwrap(guards);
         builder.withAdditionalObject(HttpClientResolver.HTTP_CLIENT_PROVIDER,
                 (workflow, step) -> prepared(clients.clientFor(workflow.definition().id(), step.taskName())));
         builder.withCallableProxy(new CallableTaskProxyBuilder() {

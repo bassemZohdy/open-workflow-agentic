@@ -1364,14 +1364,15 @@
           "The runtime token exchanger bounds HTTP response-body time and physical concurrency, and its production producer configures a circuit breaker without automatic token-request retries. Focused local tests cover stalled bodies, retained worker capacity and producer wiring; the latest integration branch CI is pending.",
           "The circuit breaker that the pinned Flow HTTP client shares between all calls of all workflows is disabled (docs/lifecycle.md, section 9.8). Before, when 10 of 20 calls had failed, it refused every call for five seconds, also to services that worked, and a workflow definition could not handle that refusal. FailingServiceTest shows that a workflow still reaches a working service after another one has failed 30 times; it fails with the default setting. A named client needs the setting again. Circuit breakers for each dependency remain open.",
           "Calls of workflow steps (call: http and call: openapi) are bounded for each service and in total (agentic.calls, docs/lifecycle.md, section 9.19, ADR 0037). Further calls wait without a thread, a call ends after five minutes without an answer, and while too many calls wait, new starts get 503. Before, about 210 workflows that waited for one silent service occupied all threads, a checkpoint timed out and the process stayed broken until a restart. T17 is automated: OverloadTest sends 300 workflows to a service that does not answer, with the delivered settings; the application stays ready, other services are still called, and then each step is done once.",
-          "A service answer without content (204) or with text no longer fails the step after the service has done its work."
+          "A service answer without content (204) or with text no longer fails the step after the service has done its work.",
+          "Restart and database outage under load are tested. OverloadRestartTest stops the process while 300 workflows wait for a silent service; the next one completes all of them and repeats at most the 20 calls that had no answer. DatabaseOutageTest disconnects and then silences the database while 60 workflows run. The process stays alive, its liveness check asks for a new process as soon as the database works again (CheckpointLiveness), and that one completes all workflows. The database driver has limits for logins (10 seconds) and answers (5 minutes); SilentDatabaseTest shows that without either of them a process does not recover. Requests get 503 instead of 500 while the database cannot be reached."
         ],
         "completed_deliverables": [
           "Proof that committed work is neither lost nor duplicated under overload"
         ],
         "remaining_tasks": [
           "Apply rate limits for callers or tenants, circuit breakers for each service and shared retry budgets. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers.",
-          "Inject database outages under load, and overload with several replicas."
+          "Test overload and database outages with several replicas."
         ],
         "evidence": [
           "docs/policy.md",
@@ -1381,7 +1382,10 @@
           "docs/adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ServiceCallsTest.java",
-          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/CallQueueTest.java"
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/CallQueueTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadRestartTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/DatabaseOutageTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SilentDatabaseTest.java"
         ]
       }
     },
