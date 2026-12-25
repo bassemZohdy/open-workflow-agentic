@@ -1,9 +1,14 @@
 package io.github.bassemzohdy.openworkflow.agentic.effect;
 
+import com.sun.net.httpserver.HttpServer;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.common.ThreadId;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectKey;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.WorkflowApiSupport;
 import io.restassured.RestAssured;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,6 +28,8 @@ abstract class EffectSupport extends WorkflowApiSupport {
         approve(settings, "gift", "order", "do/1/gifts/do/0/gift", "PT1H");
         approve(settings, "bundle-gift", "bundle", "do/0/bundle/try/0/group/do/0/gifts/do/0/gift", "PT1H");
         approve(settings, "bundle-ship", "bundle", "do/0/bundle/try/1/ship", "PT1H");
+        approve(settings, "nested-charge", "nested", "do/0/outer/try/0/inner/try/0/charge", "PT1H");
+        approve(settings, "nested-ship", "nested", "do/0/outer/try/0/inner/try/1/ship", "PT1H");
         approve(settings, "patient", "patient", "do/0/order/try/0/charge", "PT0S");
         approve(settings, "pay", "pay", "do/0/pay/try/0/charge", "PT0S");
         settings.put("agentic.effects.calls.pay.time-limit", "PT2S");
@@ -91,5 +98,33 @@ abstract class EffectSupport extends WorkflowApiSupport {
         String key = requests(order, "charge").getLast();
         return new EffectKey(ThreadId.parse(list("select thread_name from effect.ledger where idempotency_key = ?", key)
                 .getFirst()), "do/0/pay/try/0/charge", key);
+    }
+
+    /** Answers each request with this status and tells the keys. */
+    static HttpServer service(int port, int status, List<String> keys) throws Exception {
+        HttpServer service = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+        service.createContext("/", exchange -> {
+            try (exchange) {
+                byte[] answer = "{\"receipt\": 1}".getBytes(StandardCharsets.UTF_8);
+                exchange.getRequestBody().readAllBytes();
+                keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(status, answer.length);
+                exchange.getResponseBody().write(answer);
+            }
+        });
+        service.start();
+        return service;
+    }
+
+    static int freePort() throws Exception {
+        try (var free = new ServerSocket(0)) {
+            return free.getLocalPort();
+        }
+    }
+
+    int unknownOutcomes(String instance) throws Exception {
+        return list("select e.reason from effect.event e join effect.audit_scope using (thread_name, node_id, idempotency_key) "
+                + "where registry_instance_id = ? and e.reason = 'effect.outcome.unknown'", instance).size();
     }
 }

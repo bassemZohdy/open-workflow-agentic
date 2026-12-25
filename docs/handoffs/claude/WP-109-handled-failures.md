@@ -40,6 +40,9 @@ the input of the `try` instead of the output of the `catch` before. Earlier vers
 | `CheckpointingWriterTest` | The new checkpoint waits for its commit like the others |
 | The tests of human tasks, events, time limits and failing services | A `try` works as before in the whole application |
 
+26 faults were put into copies of the code, one in each. The tests notice 24 of them. For the two others, a next attempt whose time is not
+stored and an error text with half a character, `RepeatedStepsRestoreTest` was extended.
+
 ## Not done
 
 - A crash between the failure and its record repeats the failed step. Nothing of the handling has happened then.

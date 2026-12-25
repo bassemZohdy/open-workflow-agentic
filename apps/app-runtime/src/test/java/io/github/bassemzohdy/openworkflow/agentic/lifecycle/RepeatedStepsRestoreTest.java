@@ -228,7 +228,7 @@ class RepeatedStepsRestoreTest {
                 document: { dsl: '1.0.0', namespace: agentic-test, name: caught, version: '1.0.0' }
                 do:
                   - ask:
-                      try: [ fail: { raise: { error: { type: 'https://example.com/test', status: 503, detail: "\\0\\u00e9'" } } } ]
+                      try: [ fail: { raise: { error: { type: 'https://example.com/test', status: 503, detail: "\\0\\u00e9\\ud83d'" } } } ]
                       catch:
                         do:
                           - note: { set: { path: '${ $error.status | tostring }' } }
@@ -243,10 +243,28 @@ class RepeatedStepsRestoreTest {
                 id = instance.id();
             }
             try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
-                assertEquals("503https://example.com/test\0\u00e9'do/0/ask/try/0/fail",
+                assertEquals("503https://example.com/test\0\u00e9\ud83d'do/0/ask/try/0/fail",
                         process.run(reader.find(process.definition, id).orElseThrow()));
             }
             assertEquals(1, update("update task.handled_failure set attempt = attempt where workflow_id = ?", id));
+        }
+    }
+
+    /** Otherwise the delay would begin again after a restart. */
+    @Test
+    void theTimeOfTheNextAttemptIsRecordedBeforeTheDelay() throws Exception {
+        Workflow workflow = WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: delayed, version: '1.0.0' }
+                do:
+                  - ask:
+                      try: [ fail: { raise: { error: { type: 'https://example.com/test', status: 503 } } } ]
+                      catch: { retry: { delay: { milliseconds: 100 }, limit: { attempt: { count: 1 } } } }
+                """, WorkflowFormat.YAML);
+        try (var process = new Process(newApplication(), workflow, 2, null, true)) {
+            var instance = process.definition.instance(Map.of());
+            assertEquals(null, process.run(instance));
+            assertEquals(1, update("update task.handled_failure set attempt = attempt where workflow_id = ? and attempt = 0 "
+                    + "and next_attempt_at is not null", instance.id()));
         }
     }
 

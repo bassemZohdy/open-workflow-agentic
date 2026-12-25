@@ -1,0 +1,33 @@
+# One retry inside another. The inner one gives up twice before the outer one succeeds.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: nested
+  version: '1.0.0'
+do:
+  - outer:
+      try:
+        - inner:
+            try:
+              - charge:
+                  call: http
+                  with:
+                    method: post
+                    endpoint:
+                      uri: ${ $workflow.input.service + "charge" }
+                    body: { order: 7 }
+              - ship:
+                  call: http
+                  with:
+                    method: post
+                    endpoint:
+                      uri: ${ $workflow.input.service + "ship" }
+                    body: { order: 7 }
+            catch:
+              retry:
+                delay: { milliseconds: 50 }
+                limit: { attempt: { count: 1 } }
+      catch:
+        retry:
+          delay: { milliseconds: 50 }
+          limit: { attempt: { count: 3 } }

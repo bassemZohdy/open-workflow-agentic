@@ -19,10 +19,6 @@ import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import jakarta.inject.Inject;
 import jakarta.transaction.TransactionManager;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -103,35 +99,20 @@ class EffectCallsTest extends EffectSupport {
     }
 
     @Test
+    void anAttemptOfTheOuterRetryDoesNotRepeatWhatTheInnerOneDid() throws Exception {
+        RememberingService.plan(order, "ship", Behavior.REJECT, Behavior.REJECT, Behavior.REJECT, Behavior.REJECT, Behavior.ANSWER);
+        assertEquals(InstanceStatus.COMPLETED, end(TENANT, order("nested", order)));
+        assertEquals(1, requests(order, "charge").size());
+        assertEquals(5, new HashSet<>(requests(order, "ship")).size());
+    }
+
+    @Test
     void anotherRequestDoesNotGetTheAnswerOfTheFirstOne() throws Exception {
         RememberingService.plan(order, "ship", Behavior.REJECT, Behavior.ANSWER);
         String instance = start(TENANT, "effect-test/order", Map.of("service", service(order), "changing", true));
         assertEquals(InstanceStatus.FAILED, end(TENANT, instance));
         assertEquals(1, requests(order, "charge").size());
         assertEquals(1, requests(order, "ship").size(), "no attempt came that far again");
-    }
-
-    /** Answers each request with this status and tells the keys. */
-    private static HttpServer service(int port, int status, List<String> keys) throws Exception {
-        HttpServer service = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
-        service.createContext("/", exchange -> {
-            try (exchange) {
-                byte[] answer = "{\"receipt\": 1}".getBytes(StandardCharsets.UTF_8);
-                exchange.getRequestBody().readAllBytes();
-                keys.add(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
-                exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(status, answer.length);
-                exchange.getResponseBody().write(answer);
-            }
-        });
-        service.start();
-        return service;
-    }
-
-    private static int freePort() throws Exception {
-        try (var free = new ServerSocket(0)) {
-            return free.getLocalPort();
-        }
     }
 
     @Test
@@ -171,11 +152,6 @@ class EffectCallsTest extends EffectSupport {
         }
         assertEquals(keys.getFirst(), later.getFirst());
         assertEquals(List.of("CONFIRMED"), effectStates(instance, "charge"));
-    }
-
-    private int unknownOutcomes(String instance) throws Exception {
-        return list("select e.reason from effect.event e join effect.audit_scope using (thread_name, node_id, idempotency_key) "
-                + "where registry_instance_id = ? and e.reason = 'effect.outcome.unknown'", instance).size();
     }
 
     @Test

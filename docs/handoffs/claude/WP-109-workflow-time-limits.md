@@ -21,6 +21,9 @@ read this limit either, and the documentation called it "a second guard".
 If the engine enforces the limit one day, a workflow ends as faulted in the engine and as `FAILED` in the registry, unless the reconciler was
 faster. Then decide which of the two should do it. The deadline in the registry also holds while the application is down.
 
+7 faults were put into copies of the code, one in each. The tests notice 6 of them. For the last one, a check before the start that is
+always on, a test was added to `InstanceLifetimePinTest`.
+
 ## Not done
 
 - A limit that is calculated from the input.

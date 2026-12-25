@@ -36,6 +36,9 @@ Status: implemented and author-checked. No independent review. WP-105 and WP-109
 - With several processes stop the old ones before an entry changes. Otherwise the old and the new version may each start the workflow for some of
   the times, never both for the same one.
 
+11 faults were put into copies of the code, one in each. The tests of the application notice 9 of them. The two others are in the way a
+changed schedule is forgotten; `ScheduleStoreTest` was added for them and notices both.
+
 ## Not done
 
 - Skipping a time while the workflow before still runs, a latest time for a late start, calendars with holidays (H14, WP-405).

@@ -2,12 +2,13 @@ package io.github.bassemzohdy.openworkflow.agentic.effect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import io.github.bassemzohdy.openworkflow.agentic.effect.RememberingService.Behavior;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
-import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestartRun;
+import com.sun.net.httpserver.HttpServer;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectState;
+import io.github.bassemzohdy.openworkflow.agentic.effect.RememberingService.Behavior;
+import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestartRun;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectAuditProducer;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -17,6 +18,7 @@ import jakarta.transaction.TransactionManager;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +42,7 @@ class EffectRestartPhase extends EffectSupport {
 
     /**
      * When the process stops, one workflow has its answer, but the step is not recorded. One has a call whose outcome nobody
-     * knows. And the service has just done what the last one asked for.
+     * knows. One has a service that stops as well. And the service has just done what the last one asked for.
      */
     @Test
     void callAndCrash() throws Exception {
@@ -63,6 +65,13 @@ class EffectRestartPhase extends EffectSupport {
         RememberingService.plan("crash", "charge", Behavior.CRASH);
         known.setProperty("unknown", order("pay", "unknown"));
         until("the unknown outcome", () -> list("select reason from effect.manual_resolution").size() == 1);
+        int port = freePort();
+        List<String> keys = new CopyOnWriteArrayList<>();
+        service(port, 503, keys);
+        known.setProperty("port", Integer.toString(port));
+        known.setProperty("gone", start(TENANT, "effect-test/order",
+                Map.of("service", "http://localhost:" + port + "/", "changing", false)));
+        until("the lost answer", () -> !keys.isEmpty() && unknownOutcomes(known.getProperty("gone")) > 0);
         known.setProperty("answered", order("order", "answered"));
         until("the answer", () -> list("select node_id from effect.ledger where state = 'CONFIRMED' and node_id like '%/ship'")
                 .size() == 1);
@@ -77,6 +86,17 @@ class EffectRestartPhase extends EffectSupport {
         String crashed = list("select id from task.instance where input ->> 'service' like '%/crash/'").getFirst();
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, known.getProperty("answered")));
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, crashed));
+        // The first request before the crash can have reached the service, so a refused one now does not mean "never sent".
+        String gone = known.getProperty("gone");
+        int before = unknownOutcomes(gone);
+        until("a refused request", () -> unknownOutcomes(gone) > before || effectStates(gone, "charge").size() > 1);
+        HttpServer service = service(Integer.parseInt(known.getProperty("port")), 200, new CopyOnWriteArrayList<>());
+        try {
+            assertEquals(InstanceStatus.COMPLETED, end(TENANT, gone));
+        } finally {
+            service.stop(0);
+        }
+        assertEquals(List.of("CONFIRMED"), effectStates(gone, "charge"), "the same key again");
         String unknown = known.getProperty("unknown");
         assertEquals(InstanceStatus.RUNNING, row(TENANT, unknown).status());
         new JdbcEffectLedger(dataSource, transactions, new EffectAuditProducer()).recordOutcome(

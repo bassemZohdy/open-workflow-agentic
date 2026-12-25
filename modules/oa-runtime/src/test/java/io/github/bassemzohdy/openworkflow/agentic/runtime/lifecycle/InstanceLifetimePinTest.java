@@ -47,8 +47,11 @@ class InstanceLifetimePinTest {
         try (var c = admin.getConnection(); var s = c.createStatement()) { s.execute("drop database " + name); }
     }
     private static LifecycleSettings settings(Optional<Duration> max) {
+        return settings(max, true);
+    }
+    private static LifecycleSettings settings(Optional<Duration> max, boolean beforeTheStart) {
         return new LifecycleSettings(false, Duration.ofSeconds(30), Duration.ofSeconds(120), Duration.ofSeconds(60), 3,
-                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty(), max, true);
+                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty(), max, beforeTheStart);
     }
     /** An engine whose definitions set no time limit. */
     private interface Unlimited extends WorkflowEngine {
@@ -623,6 +626,16 @@ class InstanceLifetimePinTest {
         service.startAuthority = row -> { instant.set(start.plusSeconds(1)); return ResumeGate.Decision.proceed(); };
         assertEquals(InstanceStatus.STARTING, service.start(request()).record().status());
         assertEquals(0, engine.starts.get());
+    }
+
+    /** Several processes must not disagree about a start, so the check has to be turned on. The reconciler then ends the workflow. */
+    @Test void withoutTheCheckALateStartGoesOn() {
+        var instant = new AtomicReference<>(start); var engine = new Engine(); engine.timeLimit = Optional.of(Duration.ofSeconds(1));
+        var service = new InstanceService(store, engine, LifecycleFaults.none(), controlledClock(instant), UlidGenerator.shared(),
+                settings(Optional.empty(), false), db);
+        service.startAuthority = row -> { instant.set(start.plusSeconds(1)); return ResumeGate.Decision.proceed(); };
+        assertEquals(InstanceStatus.RUNNING, service.start(request()).record().status());
+        assertEquals(1, engine.starts.get());
     }
 
     @Test void aStricterCurrentLimitStillAppliesAndPinsCannotBeMutated() throws Exception {

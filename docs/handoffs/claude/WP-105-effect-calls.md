@@ -33,9 +33,15 @@ to change for that. It has not been tried together.
 
 | Test | What it shows |
 |---|---|
-| `EffectCallsTest` | Real workflows: a lost answer repeats the call with the same key; the next attempt of a retry does not repeat a call, also inside a group and a loop; each pass of a loop makes its own call; a step that the workflow comes back to makes another call; another request with the same key is refused; a service that does not run was not called, but one that stops after a lost answer may have been; an answer after the time limit of the call counts; without a guarantee the step waits until an outcome is recorded; nothing is sent after a cancellation or a time limit; a slow service does not hold up others; the audit trail knows of each call before the service |
-| `EffectRestartTest` | The process stops after the service has acted and before it answers, and after the answer and before the step is recorded: the service acts once. A step that waits for somebody still waits, and goes on when the outcome is recorded |
+| `EffectCallsTest` | Real workflows: a lost answer repeats the call with the same key; the next attempt of a retry does not repeat a call, also inside a group, a loop and a second retry; each pass of a loop makes its own call; a step that the workflow comes back to makes another call; another request with the same key is refused; a service that does not run was not called, but one that stops after a lost answer may have been; an answer after the time limit of the call counts; without a guarantee the step waits until an outcome is recorded; nothing is sent after a cancellation or a time limit; a slow service does not hold up others; the audit trail knows of each call before the service |
+| `EffectRestartTest` | If the service cannot be reached after the restart, the call still counts as open and keeps its key. The process stops after the service has acted and before it answers, and after the answer and before the step is recorded: the service acts once. A step that waits for somebody still waits, and goes on when the outcome is recorded |
 | `ApprovedCallsTest` | Which approvals are accepted, and which steps are reported |
+
+19 faults were put into copies of the code, one in each. The tests notice 17 of them. For one of these, a refused connection after a
+crash that counts as "never sent", a test had to be added. The two others change nothing that a test could see:
+
+- Without the check of the workflow's status, the ledger itself still refuses the call of a cancelled workflow.
+- `StepOccurrences` counts only completed runs. Records of other runs can only come from a workflow that an earlier version has started.
 
 ## Not done
 
