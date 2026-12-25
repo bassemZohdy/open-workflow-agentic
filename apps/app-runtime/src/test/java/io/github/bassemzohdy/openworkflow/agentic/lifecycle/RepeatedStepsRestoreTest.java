@@ -6,10 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CheckpointingWriter;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.EngineStateWriter;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.FailureRecords;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RecordedTries;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
-import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.quarkus.test.junit.QuarkusTest;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
@@ -46,9 +48,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 class RepeatedStepsRestoreTest {
     private static final String PATH = "poroa12sl";
     /** So many checkpoints lead into the second round. */
-    private static final int IN_THE_SECOND_ROUND = 30;
+    private static final int IN_THE_SECOND_ROUND = 34;
 
-    @Inject JpaInstanceWriter writer;
+    @Inject EngineStateWriter writer;
     @Inject JpaInstanceReader reader;
     @Inject DataSource data;
 
@@ -61,19 +63,22 @@ class RepeatedStepsRestoreTest {
         final WorkflowDefinition definition;
 
         Process(String id, int crashAfter) throws Exception {
-            this(id, WorkflowReader.readWorkflowFromClasspath("lifecycle/repeated-steps.yaml"), crashAfter, null);
+            this(id, WorkflowReader.readWorkflowFromClasspath("lifecycle/repeated-steps.yaml"), crashAfter, null, true);
         }
 
-        /** @param crashAt the step whose checkpoint is not answered any more, or null */
-        Process(String id, Workflow workflow, int crashAfter, String crashAt) {
+        /**
+         * @param crashAt the step whose checkpoint is not answered any more, or null
+         * @param guarded whether the process itself notices that a step is too late
+         */
+        Process(String id, Workflow workflow, int crashAfter, String crashAt, boolean guarded) {
             var crashing = (PersistenceInstanceWriter) Proxy.newProxyInstance(getClass().getClassLoader(),
-                    new Class<?>[] {PersistenceInstanceWriter.class}, (proxy, method, arguments) -> {
+                    new Class<?>[] {PersistenceInstanceWriter.class, FailureRecords.class}, (proxy, method, arguments) -> {
                         switch (method.getName()) {
                             case "completed": // The records stay, so that the test can compare them.
                                 return CompletableFuture.completedFuture(null);
                             case "close":
                                 return null;
-                            case "taskRetried", "taskCompleted":
+                            case "taskRetried", "taskCompleted", "failureHandled":
                                 if (checkpoints.incrementAndGet() > crashAfter
                                         || ((TaskContextData) arguments[1]).taskName().equals(crashAt)) {
                                     crashed.complete(null);
@@ -84,9 +89,11 @@ class RepeatedStepsRestoreTest {
                                 return method.invoke(writer, arguments);
                         }
                     });
-            application = WorkflowApplication.builder().withId(id).disableLifeCycleCEPublishing()
-                    .disableStatusChangePublishing().withListener(new TimeLimitGuard()).withListener(new WorkflowPersistenceListener(
-                            new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { }))).build();
+            var records = new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { });
+            var builder = WorkflowApplication.builder().withId(id).disableLifeCycleCEPublishing()
+                    .disableStatusChangePublishing().withListener(new WorkflowPersistenceListener(records))
+                    .withTaskExecutorFactory(RecordedTries.factory(records));
+            application = (guarded ? builder.withListener(new TimeLimitGuard()) : builder).build();
             definition = application.workflowDefinition(workflow);
         }
 
@@ -177,6 +184,17 @@ class RepeatedStepsRestoreTest {
             "slow: { wait: { milliseconds: 300 }, timeout: { after: { milliseconds: 100 } } }",
             "group: { do: [ slow: { wait: { milliseconds: 300 } } ], timeout: { after: { milliseconds: 100 } } }"})
     void aStepThatEndsAfterItsTimeLimitDoesNotCount(String step) throws Exception {
+        aStepThatEndsAfterItsTimeLimitDoesNotCount(step, true);
+    }
+
+    /** The time limit can pass while the step is being recorded. Then only the database can tell which one came first. */
+    @Test
+    void aStepOfAnAttemptThatHasFailedIsNotRecorded() throws Exception {
+        aStepThatEndsAfterItsTimeLimitDoesNotCount(
+                "slow: { wait: { milliseconds: 300 }, timeout: { after: { milliseconds: 100 } } }", false);
+    }
+
+    private void aStepThatEndsAfterItsTimeLimitDoesNotCount(String step, boolean guarded) throws Exception {
         Workflow workflow = WorkflowReader.readWorkflowFromString("""
                 document: { dsl: '1.0.0', namespace: agentic-test, name: too-late, version: '1.0.0' }
                 do:
@@ -191,14 +209,61 @@ class RepeatedStepsRestoreTest {
                 """.formatted(step), WorkflowFormat.YAML);
         String application = newApplication();
         String id;
-        try (var process = new Process(application, workflow, Integer.MAX_VALUE, "pause")) {
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, "pause", guarded)) {
             var instance = process.definition.instance(Map.of());
             assertEquals(null, process.run(instance));
+            assertEquals(guarded ? 0 : 1, process.gate.status().heldCalls());
             id = instance.id();
         }
         assertEquals(List.of("do/0/ask/catch/do/0/instead"), completed(id));
-        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null)) {
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, guarded)) {
             assertEquals("iml", process.run(reader.find(process.definition, id).orElseThrow()));
+        }
+    }
+
+    /** The failure is not tried again after the restart: "more" finds the same error, although it is no text that PostgreSQL stores. */
+    @Test
+    void theErrorIsTheSameAfterARestart() throws Exception {
+        Workflow workflow = WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: caught, version: '1.0.0' }
+                do:
+                  - ask:
+                      try: [ fail: { raise: { error: { type: 'https://example.com/test', status: 503, detail: "\\0\\u00e9'" } } } ]
+                      catch:
+                        do:
+                          - note: { set: { path: '${ $error.status | tostring }' } }
+                          - more: { set: { path: '${ .path + $error.type + $error.detail + $error.instance }' } }
+                """, WorkflowFormat.YAML);
+        for (int crash = 1; crash <= 2; crash++) { // After the failure is recorded, and after the first step.
+            String application = newApplication();
+            String id;
+            try (var process = new Process(application, workflow, crash, null, true)) {
+                var instance = process.definition.instance(Map.of());
+                assertEquals(null, process.run(instance));
+                id = instance.id();
+            }
+            try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+                assertEquals("503https://example.com/test\0\u00e9'do/0/ask/try/0/fail",
+                        process.run(reader.find(process.definition, id).orElseThrow()));
+            }
+            assertEquals(1, update("update task.handled_failure set attempt = attempt where workflow_id = ?", id));
+        }
+    }
+
+    /** The records of failures go with the others, and a workflow without records does not leave any. */
+    @Test
+    void theRecordsOfFailuresAreRemovedAtTheEnd() throws Exception {
+        String application = newApplication();
+        try (var process = new Process(application, IN_THE_SECOND_ROUND)) {
+            var instance = process.definition.instance(Map.of());
+            assertEquals(null, process.run(instance));
+            assertTrue(update("update task.handled_failure set attempt = attempt where workflow_id = ?", instance.id()) > 0);
+            instance.cancel();
+            for (long end = System.nanoTime() + 10_000_000_000L; completed(instance.id()).size() > 0; Thread.sleep(20)) {
+                assertTrue(System.nanoTime() < end);
+            }
+            assertEquals(0, update("update task.handled_failure set attempt = attempt where workflow_id = ?", instance.id()));
+            assertEquals(0, update("update task.step_place set number = number where workflow_id = ?", instance.id()));
         }
     }
 
@@ -238,6 +303,7 @@ class RepeatedStepsRestoreTest {
         String repeated = crashed(application, IN_THE_SECOND_ROUND);
         for (String workflow : List.of(once, repeated)) {
             assertTrue(update("delete from task.step_place where workflow_id = ?", workflow) > 0);
+            update("delete from task.handled_failure where workflow_id = ?", workflow);
         }
         try (var process = new Process(application, Integer.MAX_VALUE)) {
             assertEquals(PATH + PATH, process.run(reader.find(process.definition, once).orElseThrow()));

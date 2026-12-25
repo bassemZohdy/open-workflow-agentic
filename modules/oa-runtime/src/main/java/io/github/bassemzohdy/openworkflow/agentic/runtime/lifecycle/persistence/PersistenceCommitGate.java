@@ -29,7 +29,7 @@ import org.jboss.logging.Logger;
 @ApplicationScoped
 public class PersistenceCommitGate implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(PersistenceCommitGate.class);
-    public enum Operation { STARTED, COMPLETED, FAILED, ABORTED, SUSPENDED, RESUMED, TASK_RETRIED, TASK_STARTED, TASK_COMPLETED }
+    public enum Operation { STARTED, COMPLETED, FAILED, ABORTED, SUSPENDED, RESUMED, TASK_RETRIED, TASK_STARTED, TASK_COMPLETED, FAILURE_HANDLED }
     public record Failure(Operation operation, String errorClass, Instant observedAt) { }
     public record Status(boolean healthy, int inFlight, long heldCalls, Optional<Failure> failure) { }
 

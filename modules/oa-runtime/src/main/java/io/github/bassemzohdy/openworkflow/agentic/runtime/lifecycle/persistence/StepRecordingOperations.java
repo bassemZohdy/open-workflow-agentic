@@ -1,8 +1,11 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
 import io.quarkiverse.flow.persistence.jpa.CompletedTaskEntity;
@@ -22,6 +25,7 @@ import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
 import io.serverlessworkflow.impl.WorkflowDefinition;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.WorkflowModel;
 import io.serverlessworkflow.impl.marshaller.MarshallingUtils;
 import io.serverlessworkflow.impl.marshaller.WorkflowBufferFactory;
@@ -36,6 +40,10 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import java.sql.SQLException;
+import java.sql.Types;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -50,6 +58,9 @@ import org.jboss.logging.Logger;
  * Records with each step where it belongs ({@code task.step_place}, V77_13), and reads the records of a workflow as a
  * {@link StepHistory}.
  *
+ * <p>It also records each failure that a workflow handles ({@code task.handled_failure}, V77_19), see
+ * {@link RecordedTryExecutor}.
+ *
  * <p>The pinned module cannot do three things that a workflow with a loop or a retry needs:
  * <ul>
  *   <li>It reads the steps by position alone, and fails if a position was passed twice.
@@ -60,6 +71,8 @@ import org.jboss.logging.Logger;
 public abstract class StepRecordingOperations extends JpaInstanceOperations {
     private static final Logger LOG = Logger.getLogger(StepRecordingOperations.class);
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** PostgreSQL cannot store every character that a service can answer with. */
+    private static final ObjectWriter ASCII = JSON.writer().with(JsonWriteFeature.ESCAPE_NON_ASCII);
 
     @Inject DataSource dataSource;
     @Inject EntityManager entities;
@@ -94,13 +107,69 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     @Override
     public void removeProcessInstance(WorkflowContextData workflow) {
         super.removeProcessInstance(workflow);
-        try (var c = dataSource.getConnection();
-             var s = c.prepareStatement("delete from task.step_place where application_id = ? and workflow_id = ?")) {
-            s.setString(1, workflow.definition().application().id());
-            s.setString(2, workflow.instanceData().id());
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?)
+                delete from task.step_place where application_id = ? and workflow_id = ?""")) {
+            for (int i = 0; i < 4; i += 2) {
+                s.setString(i + 1, workflow.definition().application().id());
+                s.setString(i + 2, workflow.instanceData().id());
+            }
             s.executeUpdate();
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("the places of workflow steps are unavailable", unavailable);
+        }
+    }
+
+    /**
+     * The first record of a failure stays, because the steps that handle it are recorded after it. Only the time of the next
+     * attempt is added. A workflow without records, as the configuration can have it, gets none here either.
+     */
+    public void writeHandledFailure(WorkflowContextData workflow, TaskContextData attempted, int attempt, WorkflowError error,
+                             Instant nextAttempt) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                insert into task.handled_failure
+                       (application_id, workflow_id, position, number, attempt, around, error, next_attempt_at)
+                select applicationid, instanceid, ?, ?, ?, ?::jsonb, ?, ? from public.workflowinstanceentity
+                 where applicationid = ? and instanceid = ?
+                on conflict (application_id, workflow_id, position, number, attempt)
+                do update set next_attempt_at = excluded.next_attempt_at""")) {
+            s.setString(1, attempted.position().jsonPointer());
+            s.setInt(2, attempted.iteration());
+            s.setInt(3, attempt);
+            s.setString(4, JSON.writeValueAsString(StepHistory.around((TaskContext) attempted)));
+            s.setString(5, ASCII.writeValueAsString(new StoredError(error)));
+            s.setObject(6, nextAttempt == null ? null : nextAttempt.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+            s.setString(7, workflow.definition().application().id());
+            s.setString(8, workflow.instanceData().id());
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** Whether the workflow has begun to handle the failure of an attempt around this step. */
+    final boolean isInFailedAttempt(WorkflowContextData workflow, TaskContextData step) {
+        List<Scope> attempts = StepHistory.attempts((TaskContext) step);
+        if (attempts.isEmpty()) {
+            return false;
+        }
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                select 1 from task.handled_failure f
+                  join unnest(?::text[], ?::integer[], ?::integer[]) as a(position, number, attempt)
+                    on a.position = f.position and a.number = f.number and a.attempt = f.attempt
+                 where f.application_id = ? and f.workflow_id = ? limit 1""")) {
+            s.setArray(1, c.createArrayOf("text", attempts.stream().map(Scope::step).toArray()));
+            s.setArray(2, c.createArrayOf("integer", attempts.stream().map(Scope::run).toArray()));
+            s.setArray(3, c.createArrayOf("integer", attempts.stream().map(Scope::pass).toArray()));
+            s.setString(4, workflow.definition().application().id());
+            s.setString(5, workflow.instanceData().id());
+            try (var r = s.executeQuery()) {
+                return r.next();
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
         }
     }
 
@@ -200,6 +269,17 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         return over;
     }
 
+    /** The SDK's error, in a form of our own, so that a new version of the SDK does not change what is stored. */
+    private record StoredError(String type, int status, String instance, String title, String detail) {
+        StoredError(WorkflowError error) {
+            this(error.type(), error.status(), error.instance(), error.title(), error.detail());
+        }
+
+        WorkflowError error() {
+            return new WorkflowError(type, status, instance, title, detail);
+        }
+    }
+
     private record Run(String position, int number) {
     }
 
@@ -239,7 +319,31 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             }
             String application = workflow.getApplicationId();
             String id = workflow.getInstanceId();
-            return new StepHistory(steps, () -> waits(application, id));
+            return new StepHistory(steps, failures(), () -> waits(application, id));
+        }
+
+        private List<Failure> failures() {
+            List<Failure> found = new ArrayList<>();
+            try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                    select position, number, attempt, around, error, next_attempt_at, record_order from task.handled_failure
+                    where application_id = ? and workflow_id = ?""")) {
+                s.setString(1, workflow.getApplicationId());
+                s.setString(2, workflow.getInstanceId());
+                try (var r = s.executeQuery()) {
+                    while (r.next()) {
+                        var next = r.getObject(6, OffsetDateTime.class);
+                        found.add(new Failure(r.getString(1), r.getInt(2), r.getInt(3),
+                                List.of(JSON.readValue(r.getString(4), Scope[].class)),
+                                JSON.readValue(r.getString(5), StoredError.class).error(),
+                                next == null ? null : next.toInstant(), r.getLong(7)));
+                    }
+                }
+            } catch (SQLException unavailable) {
+                throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
+            } catch (JsonProcessingException unreadable) {
+                throw new UnrestorableStepsException("a handled failure cannot be read", unreadable);
+            }
+            return found;
         }
 
         private Map<Run, Place> places() {

@@ -546,12 +546,15 @@ After a restart:
 
 - No completed step runs again. The step that was running runs again and keeps its number, which is part of the identity of its waits and calls.
 - A loop goes on in its pass, and a retried `try` in its attempt.
+- A failure that the workflow handled stays a failure (V77.19, `task.handled_failure`; [ADR 0035](adr/0035-record-a-failure-before-the-workflow-handles-it.md)). It is recorded before the first step of the `catch` starts, and the time of the next attempt before the delay. So the failed step does not run again, the handling goes on where it was, `retry` counts all attempts, and only the rest of the delay is left. `RecordedTryExecutor` runs each `try` for this. It also gives the error the name `error` if `catch.as` is missing, as the DSL says.
 - Parallel branches first return to their places one after another. Only then does the next step run. So a condition around a running step sees the context of its own time.
 - A suspended workflow stays suspended. The metadata of the workflow is kept.
 
 Limits:
 
-- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one. Steps that got a human task or an event from the inbox are the exception: their recorded waits show how often they ran. So an old answer cannot reach a later question, and a step finds the event again that an earlier run took.
+- A step that failed or timed out leaves no record of its own, so a later attempt can get the number of the failed one. Steps that got a human task or an event from the inbox are the exception: their recorded waits show how often they ran. So an old answer cannot reach a later question, and a step finds the event again that an earlier run took.
+- If the process stops after a failure and before that is recorded, the failed step runs again. Nothing of the handling has happened then.
+- A workflow that an earlier version stopped in a `catch` has no record of the failure. Its failed step runs again. If it fails again, the handling goes on where it was; if not, the workflow goes on as if it had not failed.
 - A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
@@ -625,7 +628,7 @@ After a time limit, and after the delay of a retry, Flow goes on in the only tim
 Limits:
 
 - **A step that has begun is not stopped.** Its effect can still come after the time limit. The workflow does not know of it, only the log does.
-- **The time limit can end while the step is being recorded.** Then the record stays, although the workflow goes the other way. If the process stops before the first step of the `catch` is recorded, the workflow goes on behind the step after the restart, as if it had been in time.
+- **The time limit can end while the step is being recorded.** If the workflow handles this in a `catch`, the database keeps what was recorded first (9.13): once the failure is recorded, it refuses the records of the steps in that attempt. If the process stops between the record of the step and that of the failure, the workflow goes on behind the step, and nothing of the handling has happened.
 - **`export` of a late step that is not a call**, such as `listen` or `run`, still changes the context.
 - **Sub-workflows** are not reached (9.9, item 9).
 

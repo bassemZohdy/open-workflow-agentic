@@ -2,14 +2,16 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceWriter;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate.Operation.*;
 
 /** Wraps the actual JPA writer future, preserving SDK persistence/exclusion behavior in the existing customizer. */
-public final class CheckpointingWriter implements PersistenceInstanceWriter {
+public final class CheckpointingWriter implements PersistenceInstanceWriter, FailureRecords {
     private final PersistenceInstanceWriter delegate;
     private final PersistenceCommitGate gate;
     private final CheckpointCommitObserver observer;
@@ -56,5 +58,9 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter {
     public CompletableFuture<Void> taskRetried(WorkflowContextData w, TaskContextData t) { return write(TASK_RETRIED, w, t, () -> delegate.taskRetried(w, t)); }
     public CompletableFuture<Void> taskStarted(WorkflowContextData w, TaskContextData t) { return write(TASK_STARTED, w, t, () -> delegate.taskStarted(w, t)); }
     public CompletableFuture<Void> taskCompleted(WorkflowContextData w, TaskContextData t) { return write(TASK_COMPLETED, w, t, () -> delegate.taskCompleted(w, t)); }
+    /** A writer that does not know failures, such as the one for pending cancellations, never gets one. */
+    @Override public CompletableFuture<Void> failureHandled(WorkflowContextData w, TaskContextData t, int attempt, WorkflowError error, Instant next) {
+        return write(FAILURE_HANDLED, w, t, () -> ((FailureRecords) delegate).failureHandled(w, t, attempt, error, next));
+    }
     public void close() throws Exception { delegate.close(); }
 }

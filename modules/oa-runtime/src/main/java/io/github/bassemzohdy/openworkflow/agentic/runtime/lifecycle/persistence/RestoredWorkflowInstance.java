@@ -132,6 +132,18 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
     }
   }
 
+  /** The failure with which a {@code try} goes on, if the workflow handled one when it stopped. */
+  final Optional<StepHistory.Resumption> handledFailure(WorkflowContext workflow, TaskContext attempted) {
+    return info.tasks() instanceof StepHistory history
+        ? history.handledFailure(workflow, attempted) : Optional.empty();
+  }
+
+  /** Completes when all parallel branches have come to the place where they were. */
+  final CompletableFuture<Void> goOn(WorkflowContext workflow, TaskContext step) {
+    return info.tasks() instanceof StepHistory history
+        ? history.goOn(workflow, step) : CompletableFuture.completedFuture(null);
+  }
+
   @Override
   public void restoreContext(WorkflowContext workflow, TaskContext context) {
     if (info.tasks() instanceof StepHistory history) {

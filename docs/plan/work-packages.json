@@ -1244,14 +1244,14 @@
           "Cause-free FAULTED polling no longer turns a CANCEL_REQUESTED row into irreversible FAILED while a cancellation report may be pending. Actual observed faults still fail the row, and polled faults on non-cancelling rows still apply. The same holds for a status that is read when an instance is adopted. If the event is lost, the recorded end decides.",
           "The explicitly composed workflow-owner coordinator uses up to four renewal workers rather than one, so a blocked renewal need not delay an unrelated owner. This bounded experimental coordinator is not production-wired; exhausting all workers and unbounded connection or network waits can still delay leases.",
           "A timed job whose process dies runs again within a minute. With the default heartbeat of the scheduler it was blocked for 30 to 40 minutes. The crash test of the schedules runs with the shipped setting.",
-          "The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application."
+          "The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application.",
+          "A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
           "Duplicate timer delivery harmless"
         ],
         "remaining_tasks": [
-          "Record that a workflow handles a failure or a time limit, before its handling begins. Today, if the process stops during the handling, the failed step runs again after the restart, and if it succeeds then, the workflow takes the other way.",
           "Complete deployed role grants and verify mixed-version rollout, including versions that do not record the beginning or the end of a workflow; prove deadline recovery across replicas.",
           "Extend the end without a start and the repetition of interrupted starts to several replicas: an owner lease has to show that no other replica runs the workflow. Then connect or remove the test-only reader, the proposed receipt schema and its consumer.",
           "Establish scan fairness across restart and replicas, and verify shared-pool and cluster capacity under load.",
@@ -1314,7 +1314,11 @@
           "docs/handoffs/gpt/WP-109-cancel-fault-poll.md",
           "docs/handoffs/gpt/WP-109-owner-renewal-workers.md",
           "docs/handoffs/claude/WP-109-workflow-time-limits.md",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/OverdueWorkflowTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/OverdueWorkflowTest.java",
+          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/RecordedTryExecutor.java",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_19__handled_failure.sql",
+          "docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md",
+          "docs/handoffs/claude/WP-109-handled-failures.md"
         ]
       }
     },

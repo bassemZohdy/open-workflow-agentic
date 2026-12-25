@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.serverlessworkflow.impl.*;
+import io.serverlessworkflow.impl.WorkflowError;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Alternative;
@@ -11,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.sql.SQLException;
+import java.time.Instant;
 import javax.sql.DataSource;
 
 /** Serializes actual SDK mutations with cancellation cleanup in the SAME JPA writer transaction. */
@@ -46,18 +48,23 @@ public class CancellationAwareJpaOperations extends StepRecordingOperations {
      * Locks the workflow for the record of a step. The engine reports the end of a workflow before it removes the records
      * under the same lock, so a step that it had given up cannot bring back a part of them.
      */
-    private void lockForStep(WorkflowContextData workflow) {
+    private void lockForStep(WorkflowContextData workflow, TaskContextData step) {
         lock(workflow, false);
         WorkflowStatus status = workflow.instanceData().status();
         if (status == WorkflowStatus.COMPLETED || status == WorkflowStatus.FAULTED) throw new LateStepException();
+        // The time limit of an attempt can pass while one of its steps is recorded. What is recorded first decides.
+        if (isInFailedAttempt(workflow, step)) throw new LateStepException();
     }
 
     /** Takes the SDK checkpoint advisory lock before registry/owner locks in the caller's active JTA transaction. */
     public void lockForOwnerFence(WorkflowContextData workflow) { lock(workflow, true); }
 
     @Override public void writeInstanceData(WorkflowContextData w) { lock(w,false); super.writeInstanceData(w); }
-    @Override public void writeCompletedTask(WorkflowContextData w, TaskContextData t) { lockForStep(w); super.writeCompletedTask(w,t); }
-    @Override public void writeRetryTask(WorkflowContextData w, TaskContextData t) { lockForStep(w); super.writeRetryTask(w,t); }
+    @Override public void writeCompletedTask(WorkflowContextData w, TaskContextData t) { lockForStep(w,t); super.writeCompletedTask(w,t); }
+    @Override public void writeRetryTask(WorkflowContextData w, TaskContextData t) { lockForStep(w,t); super.writeRetryTask(w,t); }
+    @Override public void writeHandledFailure(WorkflowContextData w, TaskContextData t, int attempt, WorkflowError error, Instant next) {
+        lockForStep(w,t); super.writeHandledFailure(w,t,attempt,error,next);
+    }
     @Override public void writeStatus(WorkflowContextData w, WorkflowStatus s) { lock(w,false); super.writeStatus(w,s); }
     @Override public void clearStatus(WorkflowContextData w) { lock(w,false); super.clearStatus(w); }
     @Override public void removeProcessInstance(WorkflowContextData w) { lock(w,true); super.removeProcessInstance(w); }

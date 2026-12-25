@@ -5,14 +5,17 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.FlowEngineOb
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleFaults;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
+import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
 import io.serverlessworkflow.impl.WorkflowDefinitionData;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceOperations;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Typed;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
@@ -28,12 +31,13 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Typed(EngineStateWriter.class)
-public class EngineStateWriter extends JpaInstanceWriter {
+public class EngineStateWriter extends JpaInstanceWriter implements FailureRecords {
 
     private static final Logger LOG = Logger.getLogger(EngineStateWriter.class);
 
     @Inject DataSource registry;
     @Inject LifecycleFaults faults;
+    @Inject CancellationAwareJpaOperations records;
 
     /** The engine runs no step before this transaction is committed. */
     @Override
@@ -90,6 +94,12 @@ public class EngineStateWriter extends JpaInstanceWriter {
             operations.removeProcessInstance(workflow);
             record(workflow.instanceData().id(), end, cancelledIfRequested);
         }, workflow);
+    }
+
+    @Override
+    public CompletableFuture<Void> failureHandled(WorkflowContextData workflow, TaskContextData attempted, int attempt,
+                                                  WorkflowError error, Instant nextAttempt) {
+        return doTransaction(__ -> records.writeHandledFailure(workflow, attempted, attempt, error, nextAttempt), workflow);
     }
 
     /** The data source hands out the connection of the transaction in progress. */

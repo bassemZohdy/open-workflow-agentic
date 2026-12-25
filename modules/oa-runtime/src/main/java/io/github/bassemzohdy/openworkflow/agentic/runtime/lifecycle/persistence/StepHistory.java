@@ -8,11 +8,13 @@ import io.serverlessworkflow.api.types.TryTask;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContext;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.WorkflowModel;
 import io.serverlessworkflow.impl.executors.TaskExecutor;
 import io.serverlessworkflow.impl.executors.TransitionInfo;
 import io.serverlessworkflow.impl.persistence.CompletedTaskInfo;
 import io.serverlessworkflow.impl.persistence.PersistenceTaskInfo;
+import java.time.Instant;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Where a restored workflow goes on.
@@ -45,6 +48,8 @@ import java.util.stream.Collectors;
  *   <li>The step that was running keeps its number, which is part of the identity of waits and calls.
  *   <li>A step that was left out because of its {@code if} stays left out.
  *   <li>A retried {@code try} goes on in the attempt in which it was.
+ *   <li>A failure that the workflow handled is not tried again: its handling goes on, or the rest of the delay before the
+ *       next attempt ({@link RecordedTryExecutor}).
  *   <li>A {@code for} loop counts its passes again. The passes that are over return what they returned before.
  *   <li>A {@code listen} with {@code foreach} listens again. The steps for its earlier events are not continued.
  * </ul>
@@ -55,10 +60,11 @@ import java.util.stream.Collectors;
  *
  * <p>Limits:
  * <ul>
- *   <li>A step that failed leaves no record. If the workflow stopped while it handled the failure, that step runs again.
- *       If it fails again, the handling goes on where it was. If not, the workflow goes on as if it had not failed; only
- *       in a parallel branch it keeps the context that the handling changed. For the same reason a retry can get the
- *       number of the failed run, unless that run waited for an event and its wait was registered.
+ *   <li>A step that failed leaves no record of its own, so a retry can get the number of the failed run, unless that run
+ *       waited for an event and its wait was registered.
+ *   <li>An earlier version did not record that a workflow handled a failure. If the workflow stopped meanwhile, the step
+ *       that failed runs again. If it fails again, the handling goes on where it was. If not, the workflow goes on as if it
+ *       had not failed; only in a parallel branch it keeps the context that the handling changed.
  *   <li>If several parallel branches change the context, and the workflow stopped after a step had changed it and before that
  *       step was recorded, a change in another branch can have kept that change. The step then makes it again.
  *   <li>If the {@code if} of a running step now has another result, because it depends on the time or on a change in a
@@ -105,6 +111,31 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
         }
     }
 
+    /**
+     * A failure that the workflow handles, recorded before the handling begins.
+     *
+     * @param position    of the {@code try}
+     * @param number      which run of it
+     * @param attempt     which attempt of that run failed
+     * @param around      the lists around the {@code try}
+     * @param nextAttempt when the next attempt begins; null if that was not decided yet
+     * @param order       as for the steps
+     */
+    record Failure(String position, int number, int attempt, List<Scope> around, WorkflowError error, Instant nextAttempt,
+                   long order) {
+        private Run run() {
+            return new Run(position, number);
+        }
+
+        private Scope handling() {
+            return new Scope(position, number, CATCH, attempt);
+        }
+    }
+
+    /** @param output of the last step that completed in a {@code catch} before, if there is one: the next steps begin with it */
+    record Resumption(int attempt, WorkflowError error, Instant nextAttempt, Optional<WorkflowModel> output) {
+    }
+
     private record Run(String step, int number) {
     }
 
@@ -136,7 +167,9 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private final Supplier<Map<String, Integer>> waits;
     private Map<String, Integer> waited = Map.of(); // How many runs are over because of their waits, for each position.
     private final Map<Scope, Context> attempts = new HashMap<>(); // The context before each attempt after the first.
-    private final Map<Scope, Context> handled = new HashMap<>(); // The context before the steps in each catch.
+    private final Map<Scope, Context> handled = new HashMap<>(); // The context before the steps in each catch. Needed if its failure has no record.
+    private final Map<Run, Failure> failures = new HashMap<>(); // The latest one of each run.
+    private final Map<Run, Context> failed = new HashMap<>(); // The context at that failure.
     private final Context newest;
     private final Map<String, Object> metadata;
 
@@ -145,7 +178,7 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private CompletableFuture<Void> arrived; // Completes when all turns are over.
 
     /** @param waits reads how many runs of each step are over, as far as registered waits for an event show it */
-    StepHistory(Collection<Step> steps, Supplier<Map<String, Integer>> waits) {
+    StepHistory(Collection<Step> steps, Collection<Failure> handledFailures, Supplier<Map<String, Integer>> waits) {
         this.waits = waits;
         Set<Run> completed = steps.stream().filter(Step::completed).map(Step::run).collect(Collectors.toSet());
         Map<Scope, Long> beginnings = new HashMap<>(); // The earliest record of each attempt after the first.
@@ -160,23 +193,17 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
                 progress.merge(list, step.order(), Math::max);
             }
         }
+        for (Failure failure : handledFailures) {
+            failures.merge(failure.run(), failure, (one, other) -> one.attempt() > other.attempt() ? one : other);
+            for (Scope list : lists(failure)) {
+                numbers.merge(list.step(), list.run(), Math::max);
+            }
+        }
 
         Map<Scope, Step> lastSteps = new HashMap<>();
         for (Step step : steps) {
-            Scope list = WORKFLOW;
-            boolean goesOn = true;
-            for (Scope inside : step.around()) {
-                goesOn = goesOn && !completed.contains(inside.around());
-                if (goesOn) {
-                    running.merge(list, inside.around(), StepHistory::higher);
-                    passes.merge(inside.around(), inside.pass(), Math::max);
-                }
-                // If the attempt got further after this step of its catch, the step belongs to an earlier failure.
-                boolean outdated = inside.part().equals(CATCH)
-                        && progress.getOrDefault(inside.with(TRY), 0L) > step.order();
-                goesOn = goesOn && !outdated && !inside.part().equals(EVENT);
-                list = inside;
-            }
+            boolean goesOn = follow(step.around(), step.order(), completed, progress);
+            Scope list = step.around().isEmpty() ? WORKFLOW : step.around().getLast();
             if (goesOn && step.completed()) {
                 lastSteps.merge(list, step, StepHistory::later);
             } else if (goesOn && step.number() == numbers.get(step.position())) { // Else the step ran again after it.
@@ -184,9 +211,14 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
             }
         }
 
+        for (Failure failure : handledFailures) {
+            follow(lists(failure), failure.order(), completed, progress);
+        }
+
         // Only now are complete records read: those with which the workflow goes on.
         lastSteps.forEach((list, step) -> last.put(list, (CompletedTaskInfo) step.info().get()));
         beginnings.forEach((list, order) -> attempts.put(list, context(steps, step -> step.order() < order)));
+        failures.forEach((run, failure) -> failed.put(run, context(steps, step -> step.order() < failure.order())));
         for (Step step : lastSteps.values()) {
             List<Scope> lists = step.around().stream().takeWhile(list -> !list.isBranch()).toList();
             for (int i = 0; i < lists.size(); i++) {
@@ -203,6 +235,38 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
         begin();
     }
 
+    /**
+     * Notes the lists in which the workflow was at this record.
+     *
+     * @return whether the innermost list goes on after it
+     */
+    private boolean follow(List<Scope> lists, long order, Set<Run> completed, Map<Scope, Long> progress) {
+        Scope list = WORKFLOW;
+        boolean goesOn = true;
+        for (Scope inside : lists) {
+            goesOn = goesOn && !completed.contains(inside.around());
+            if (goesOn) {
+                running.merge(list, inside.around(), StepHistory::higher);
+                passes.merge(inside.around(), inside.pass(), Math::max);
+            }
+            // If the attempt got further after this step of its catch, the step belongs to an earlier failure.
+            boolean outdated = inside.part().equals(CATCH) && progress.getOrDefault(inside.with(TRY), 0L) > order;
+            goesOn = goesOn && !outdated && !inside.part().equals(EVENT);
+            list = inside;
+        }
+        return goesOn;
+    }
+
+    /** The failure belongs to the handling that begins with it. */
+    private static List<Scope> lists(Failure failure) {
+        return Stream.concat(failure.around().stream(), Stream.of(failure.handling())).toList();
+    }
+
+    /** The attempts around a step. When one of them has failed, the step does not count any more. */
+    static List<Scope> attempts(TaskContext step) {
+        return around(step).stream().filter(list -> list.part().equals(TRY)).toList();
+    }
+
     /** The lists around a step, from the outside in. The step is recorded with them. */
     static List<Scope> around(TaskContext step) {
         List<Scope> lists = new ArrayList<>();
@@ -216,6 +280,36 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     static boolean exports(TaskContextData step) {
         Export export = step.task().getExport();
         return export != null && export.getAs() != null;
+    }
+
+    /**
+     * Called before the first attempt of a {@code try}.
+     *
+     * @return the failure with which it goes on, if the latest attempt had failed
+     */
+    synchronized Optional<Resumption> handledFailure(WorkflowContext workflow, TaskContext attempted) {
+        Run run = new Run(attempted.position().jsonPointer(), attempted.iteration());
+        Failure failure = failures.remove(run);
+        if (failure == null || passes.getOrDefault(run, 0) > failure.attempt()) { // The next attempt was running.
+            return Optional.empty();
+        }
+        if (!arrived.isDone()) {
+            failed.get(run).restore(workflow);
+        }
+        // The output of the failed attempt's catch counts only if that is over. Else restore() completes its steps.
+        CompletedTaskInfo output = outputOfCatch(run, failure.attempt() - (failure.nextAttempt() == null ? 1 : 0));
+        return Optional.of(new Resumption(failure.attempt(), failure.error(), failure.nextAttempt(),
+                Optional.ofNullable(output).map(CompletedTaskInfo::model)));
+    }
+
+    /** The last step that completed in the catch of this attempt. If none did, the attempt before counts. */
+    private CompletedTaskInfo outputOfCatch(Run attempted, int pass) {
+        CompletedTaskInfo output = null;
+        for (int earlier = pass; earlier >= 0; earlier--) { // Each one is used once, also those that no longer count.
+            CompletedTaskInfo found = last.remove(new Scope(attempted.step(), attempted.number(), CATCH, earlier));
+            output = output == null ? found : output;
+        }
+        return output;
     }
 
     private static Scope scope(TaskContext step) {
@@ -281,8 +375,12 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
         }
         Run next = running.get(list);
         CompletedTaskInfo done = last.remove(list);
-        if (list.part().equals(TRY) && done == null && next != null) { // It begins with the output of the catch before it.
-            done = last.remove(new Scope(list.step(), list.run(), CATCH, list.pass() - 1));
+        if (list.part().equals(TRY)) { // It begins with the output of the catch before it, and so does the next catch.
+            CompletedTaskInfo before = outputOfCatch(list.around(), list.pass() - 1);
+            if (before != null) {
+                step.parent().get().rawOutput(before.model());
+                done = done == null && next != null ? before : done;
+            }
         }
         String position = step.position().jsonPointer();
         if (list.part().isEmpty() && list.pass() < pass) { // This pass of a loop is over.

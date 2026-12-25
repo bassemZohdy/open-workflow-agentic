@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.cloudevents.CloudEvent;
 import io.cloudevents.core.builder.CloudEventBuilder;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
 import io.serverlessworkflow.api.WorkflowFormat;
@@ -22,6 +23,7 @@ import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowContext;
 import io.serverlessworkflow.impl.WorkflowContextData;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.WorkflowInstance;
 import io.serverlessworkflow.impl.WorkflowModel;
 import io.serverlessworkflow.impl.WorkflowStatus;
@@ -515,6 +517,114 @@ class StepHistoryTest {
                                 export: { as: "${ { path: ($context.path + \\"x\\") } }" }
               - finish: { set: { path: "${ $context.path }" } }
             """, "rxrc"),
+        /** Without "as" the error has the name that the DSL defines. The handling ends the workflow. */
+        CAUGHT("""
+              - guarded:
+                  try:
+                    - a:
+                        set: { path: "${ .path + \\"a\\" }" }
+                    - fail: { raise: { error: { type: "https://example.com/test", status: 503, title: test, detail: "d\\u00e9" } } }
+                  catch:
+                    do:
+                      - one: { set: { path: "${ .path + ($error.status | tostring) }" } }
+                      - two: { set: { path: "${ .path + $error.title + $error.detail }" } }
+                    then: end
+              - never: { set: { path: "${ .path + \\"!\\" }" } }
+            """, "503testd\u00e9"),
+        /** One retry, and then the workflow goes on elsewhere. */
+        GIVEN_UP("""
+              - guarded:
+                  try:
+                    - fail: { raise: { error: { type: "https://example.com/test", status: 503, title: test } } }
+                  catch:
+                    as: problem
+                    do:
+                      - note: { set: { path: "${ .path + \\"n\\" + $problem.title }" } }
+                    retry: { delay: { milliseconds: 1 }, limit: { attempt: { count: 1 } } }
+                    then: finish
+              - never: { set: { path: "${ .path + \\"!\\" }" } }
+              - finish: { set: { path: "${ .path + \\"f\\" }" } }
+            """, "ntestntestf"),
+        /** "left" looks at the context with which the handling began, although "a" does not run again. */
+        FAILED_AFTER_A_CHANGE("""
+              - start: { set: { mark: s }, export: { as: { path: "" } } }
+              - guarded:
+                  try:
+                    - a: { set: { mark: a }, export: { as: "${ { path: ($context.path + \\"a\\") } }" } }
+                    - fail: { raise: { error: { type: "https://example.com/test", status: 503, title: test } } }
+                  catch:
+                    do:
+                      - left:
+                          if: "${ $context.path != \\"a\\" }"
+                          set: { mark: l }
+                          export: { as: "${ { path: ($context.path + \\"!\\") } }" }
+                      - one: { set: { mark: o }, export: { as: "${ { path: ($context.path + \\"1\\") } }" } }
+                      - two: { set: { mark: t }, export: { as: "${ { path: ($context.path + \\"2\\") } }" } }
+              - finish: { set: { path: "${ $context.path }" } }
+            """, "a12"),
+        /** The first "inner" fails for good, so only the record of its failure tells that there was one. */
+        FAILED_IN_ROUNDS("""
+              - start: { set: { mark: s }, export: { as: { path: "" } } }
+              - outer:
+                  try:
+                    - inner:
+                        try:
+                          - fail:
+                              if: "${ $workflow.input.broken == \\"call\\" }"
+                              raise: { error: { type: "https://example.com/test", status: 503, title: test } }
+                          - ok: { set: { mark: c }, export: { as: "${ { path: ($context.path + \\"c\\") } }" } }
+                        catch:
+                          do:
+                            - note: { set: { mark: n }, export: { as: "${ { path: ($context.path + \\"n\\") } }" } }
+                            - up:
+                                if: "${ $context.path == \\"n\\" }"
+                                raise: { error: { type: "https://example.com/test", status: 500, title: test } }
+                  catch:
+                    do: [ rest: { set: { mark: r }, export: { as: "${ { path: ($context.path + \\"r\\") } }" } } ]
+              - round:
+                  switch:
+                    - again: { when: "${ ($context.path | length) < 3 }", then: outer }
+                    - done: { then: finish }
+              - finish: { set: { path: "${ $context.path }" } }
+            """, "ccc"),
+        /** Each round begins a new run of "inner", although no step in it completes. */
+        FAILED_WITHOUT_A_STEP("""
+              - start: { set: { mark: s }, export: { as: { path: "" } } }
+              - outer:
+                  try:
+                    - inner:
+                        try: [ fail: { raise: { error: { type: "https://example.com/test", status: 503, title: test } } } ]
+                        catch: { retry: { when: "${ false }", delay: { milliseconds: 1 } } }
+                  catch:
+                    do: [ rest: { set: { mark: r }, export: { as: "${ { path: ($context.path + \\"r\\") } }" } } ]
+              - round:
+                  switch:
+                    - again: { when: "${ ($context.path | length) < 3 }", then: outer }
+                    - done: { then: finish }
+              - finish: { set: { path: "${ $context.path }" } }
+            """, "rrr"),
+        /** There is another attempt only after a change in the other branch, so only one test runs this. */
+        RETRIED_AFTER_THE_OTHER_BRANCH("""
+              - start: { set: { path: "" }, export: { as: { path: "" } } }
+              - both:
+                  fork:
+                    branches:
+                      - first:
+                          do:
+                            - guarded:
+                                try:
+                                  - fail:
+                                      if: "${ $workflow.input.broken == \\"fail\\" }"
+                                      raise: { error: { type: "https://example.com/test", status: 503, title: test } }
+                                catch:
+                                  do: [ note: { set: { mark: n } } ]
+                                  retry: { when: "${ $context.path == \\"x\\" }", delay: { milliseconds: 1 } }
+                      - other:
+                          do:
+                            - x: { set: { mark: x }, export: { as: { path: x } } }
+                            - y: { set: { mark: y } }
+              - finish: { set: { path: "${ $context.path }" } }
+            """, "x"),
         /** Two steps for each of three events. Only {@link #stepsForAnEventAreNotContinuedForTheNextOne} sends events. */
         FOR_EACH_EVENT("""
               - both:
@@ -573,9 +683,20 @@ class StepHistoryTest {
         }
     }
 
+    /** What a process leaves behind. */
+    private record Records(List<Step> steps, List<Failure> failures) {
+        static final Records NONE = new Records(List.of(), List.of());
+
+        static Records of(List<Step> steps) {
+            return new Records(steps, List.of());
+        }
+    }
+
     /** Records steps as the JPA writer does, and stops answering after a number of checkpoints, as a dead process does. */
-    private static final class Recorder implements PersistenceInstanceWriter {
+    private static final class Recorder implements PersistenceInstanceWriter, FailureRecords {
         private final List<Step> steps;
+        private final List<Failure> failures;
+        private final boolean older; // An earlier version did not record failures.
         private final int crashAfter;
         private final CompletableFuture<Void> crashed = new CompletableFuture<>();
         private final List<String> started = Collections.synchronizedList(new ArrayList<>());
@@ -584,10 +705,42 @@ class StepHistoryTest {
         private long order;
         private int checkpoints;
 
-        Recorder(List<Step> steps, int crashAfter) {
-            this.steps = new ArrayList<>(steps);
+        Recorder(Records records, int crashAfter, boolean older) {
+            steps = new ArrayList<>(records.steps());
+            failures = new ArrayList<>(records.failures());
             this.crashAfter = crashAfter;
-            order = steps.stream().mapToLong(Step::order).max().orElse(0);
+            this.older = older;
+            order = Stream.concat(steps.stream().map(Step::order), failures.stream().map(Failure::order))
+                    .max(Long::compare).orElse(0L);
+        }
+
+        @Override
+        public synchronized CompletableFuture<Void> failureHandled(WorkflowContextData workflow, TaskContextData attempted,
+                int attempt, WorkflowError error, Instant next) {
+            if (older) {
+                return done();
+            }
+            if (checkpoints == crashAfter) {
+                crashed.complete(null);
+                return new CompletableFuture<>();
+            }
+            checkpoints++;
+            notifyAll();
+            var task = (TaskContext) attempted;
+            String position = task.position().jsonPointer();
+            var known = failures.stream().filter(failure -> failure.position().equals(position)
+                    && failure.number() == task.iteration() && failure.attempt() == attempt).findAny().orElse(null);
+            if (known != null && (known.nextAttempt() != null || next == null)) {
+                crashed.completeExceptionally(new AssertionError("recorded twice: " + known));
+            }
+            failures.remove(known);
+            failures.add(new Failure(position, task.iteration(), attempt, StepHistory.around(task), error, next,
+                    known == null ? ++order : known.order()));
+            return done();
+        }
+
+        private synchronized Records left() {
+            return new Records(List.copyOf(steps), List.copyOf(failures));
         }
 
         private synchronized CompletableFuture<Void> write(TaskContext task, boolean completed, PersistenceTaskInfo info) {
@@ -681,29 +834,40 @@ class StepHistoryTest {
 
         /** Starts a new workflow. */
         Process(Definition definition, int crashAfter) {
-            this(definition, null, List.of(), crashAfter, "");
+            this(definition, crashAfter, false);
+        }
+
+        Process(Definition definition, int crashAfter, boolean older) {
+            this(definition, null, Records.NONE, Map.of(), crashAfter, "", older);
         }
 
         Process(Definition definition, WorkflowStatus status, List<Step> recorded, int crashAfter, String broken) {
             this(definition, status, recorded, Map.of(), crashAfter, broken);
         }
 
+        Process(Definition definition, WorkflowStatus status, List<Step> recorded, Map<String, Integer> waits,
+                int crashAfter, String broken) {
+            this(definition, status, Records.of(recorded), waits, crashAfter, broken, false);
+        }
+
         /**
          * @param status the recorded status of the workflow; none for a new one
          * @param waits  how many runs of each step are over because of their waits
          * @param broken the step that is broken as long as this process runs
+         * @param older  whether it is an earlier version, which does not record failures
          */
-        Process(Definition definition, WorkflowStatus status, List<Step> recorded, Map<String, Integer> waits,
-                int crashAfter, String broken) {
-            recorder = new Recorder(recorded, crashAfter);
+        Process(Definition definition, WorkflowStatus status, Records recorded, Map<String, Integer> waits,
+                int crashAfter, String broken, boolean older) {
+            recorder = new Recorder(recorded, crashAfter, older);
             application = WorkflowApplication.builder().withId("history").disableLifeCycleCEPublishing()
                     .disableStatusChangePublishing().withEventConsumer(events).withEventPublisher(events)
-                    .withListener(new WorkflowPersistenceListener(recorder)).build();
+                    .withListener(new WorkflowPersistenceListener(recorder))
+                    .withTaskExecutorFactory(RecordedTries.factory(recorder)).build();
             var pinned = application.workflowDefinition(definition.workflow);
             var input = application.modelFactory().fromAny(Map.of("path", "", "broken", broken));
             workflow = status == null ? pinned.instance(input) : RestoredWorkflowInstance.of(pinned,
                     new PersistenceWorkflowInfo("crashed", Instant.now(), input, status,
-                            new StepHistory(recorded, () -> waits), Map.of()));
+                            new StepHistory(recorded.steps(), recorded.failures(), () -> waits), Map.of()));
             if (workflow instanceof RestoredWorkflowInstance restored) {
                 restored.prepare();
             }
@@ -731,17 +895,22 @@ class StepHistoryTest {
      */
     private static Recorder run(Definition definition, List<Step> recorded, List<String> broken, int... crashes)
             throws Exception {
-        List<Step> steps = recorded;
+        return run(definition, definition.expected, false, Records.of(recorded), broken, crashes);
+    }
+
+    private static Recorder run(Definition definition, String expected, boolean older, Records recorded,
+            List<String> broken, int... crashes) throws Exception {
+        Records records = recorded;
         for (int run = 0; run <= crashes.length; run++) {
-            try (var process = new Process(definition, run == 0 && recorded.isEmpty() ? null : RUNNING, steps,
-                    run < crashes.length ? crashes[run] : -1, run < broken.size() ? broken.get(run) : "")) {
+            try (var process = new Process(definition, run == 0 && recorded.equals(Records.NONE) ? null : RUNNING, records,
+                    Map.of(), run < crashes.length ? crashes[run] : -1, run < broken.size() ? broken.get(run) : "", older)) {
                 var result = process.workflow.start();
                 CompletableFuture.anyOf(result, process.recorder.crashed).get(10, SECONDS);
                 if (!process.recorder.crashed.isDone()) {
-                    assertEquals(definition.expected, path(result));
+                    assertEquals(expected, path(result));
                     return process.recorder;
                 }
-                steps = process.recorder.recorded();
+                records = process.recorder.left();
             }
         }
         throw new AssertionError("the last run has no crash");
@@ -757,11 +926,28 @@ class StepHistoryTest {
                 ? step.position() : step.position() + "#" + step.number()).sorted().toList();
     }
 
+    private static List<String> failures(Recorder recorder) {
+        return recorder.left().failures().stream().map(failure -> failure.position() + " " + failure.attempt()).sorted().toList();
+    }
+
     @ParameterizedTest
     @EnumSource(value = Definition.class, mode = EnumSource.Mode.EXCLUDE,
-            names = {"LEFT_OUT", "RETRIED_IN_A_BRANCH", "FOR_EACH_EVENT", "QUESTION", "QUESTION_OF_A_FUNCTION"})
+            names = {"LEFT_OUT", "RETRIED_IN_A_BRANCH", "RETRIED_AFTER_THE_OTHER_BRANCH", "FOR_EACH_EVENT", "QUESTION",
+                    "QUESTION_OF_A_FUNCTION"})
     void aCrashAfterAnyCheckpointChangesNothing(Definition definition) throws Exception {
-        Recorder undisturbed = run(definition);
+        aCrashAfterAnyCheckpointChangesNothing(definition, false);
+    }
+
+    /** Without records of its failures the workflow can only try again, and here every step fails again as before. */
+    @ParameterizedTest
+    @EnumSource(value = Definition.class, mode = EnumSource.Mode.MATCH_ANY,
+            names = {"^RETRIED(?!_IN_A|_AFTER).*", "FIRST_STEP_RETRIED_IN_ROUNDS", "BROKEN_FOR_A_TIME", "CAUGHT", "GIVEN_UP"})
+    void theRecordsOfAnEarlierVersionStillWork(Definition definition) throws Exception {
+        aCrashAfterAnyCheckpointChangesNothing(definition, true);
+    }
+
+    private static void aCrashAfterAnyCheckpointChangesNothing(Definition definition, boolean older) throws Exception {
+        Recorder undisturbed = run(definition, definition.expected, older, Records.NONE, List.of());
         List<String> expected = completed(definition, undisturbed);
         IntStream.range(0, undisturbed.checkpoints).boxed()
                 .flatMap(first -> Stream.of(new int[] {first}, new int[] {first, 0}, new int[] {first, 1},
@@ -769,8 +955,10 @@ class StepHistoryTest {
                 .parallel().forEach(crashes -> {
                     String where = definition + " crashed after " + Arrays.toString(crashes) + " checkpoints";
                     try {
-                        assertEquals(expected, completed(definition, run(definition, crashes)), where);
-                    } catch (Exception failure) {
+                        Recorder recorder = run(definition, definition.expected, older, Records.NONE, List.of(), crashes);
+                        assertEquals(expected, completed(definition, recorder), where);
+                        assertEquals(failures(undisturbed), failures(recorder), where);
+                    } catch (Exception | AssertionError failure) {
                         throw new AssertionError(where, failure);
                     }
                 });
@@ -779,10 +967,10 @@ class StepHistoryTest {
     @ParameterizedTest
     @ValueSource(ints = {2, 3})
     void aLaterFailureIsNotTakenForTheOneThatWasHandledBefore(int secondCrash) throws Exception {
-        // The first process stops while it handles the failure of "call". After the restart "call" succeeds, "use" fails,
-        // and the workflow stops again: before that failure, or while it handles it.
-        Recorder recorder = run(Definition.BROKEN_FOR_A_TIME, List.of(), List.of("call", "use", "use"), 1, secondCrash,
-                4 - secondCrash);
+        // The first process, of an earlier version, stops while it handles the failure of "call". After the restart "call"
+        // succeeds, "use" fails, and the workflow stops again: before that failure, or while it handles it.
+        Recorder recorder = run(Definition.BROKEN_FOR_A_TIME, "cu", true, Records.NONE, List.of("call", "use", "use"), 1,
+                secondCrash, 4 - secondCrash);
         String guarded = "do/0/guarded/";
         assertEquals(Stream.of("catch/do/0/remind", "catch/do/0/remind", "catch/do/1/wait", "try", "try/0/call/do",
                         "try/0/call/do/1/ok", "try/1/use/do", "try/1/use/do/1/ok").map(guarded::concat).toList(),
@@ -821,21 +1009,118 @@ class StepHistoryTest {
                 .filter(step -> step.matches(".*/(two|four)#.")).toList());
     }
 
+    /** The first process stops after the failure of "call", in the steps that handle it, or in the delay after them. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3, 4})
+    void aHandledFailureIsNotTriedAgain(int crash) throws Exception {
+        Recorder recorder = run(Definition.BROKEN_FOR_A_TIME, "rcu", false, Records.NONE, List.of("call"), crash);
+        String guarded = "do/0/guarded/";
+        assertEquals(Stream.of("catch/do/0/remind", "catch/do/1/wait", "try", "try/0/call/do", "try/0/call/do/1/ok",
+                        "try/1/use/do", "try/1/use/do/1/ok").map(guarded::concat).toList(),
+                completed(Definition.BROKEN_FOR_A_TIME, recorder).stream().filter(step -> step.startsWith(guarded)).toList());
+        assertEquals(1, recorder.left().failures().size());
+    }
+
     @Test
-    void aFailureDoesNotTakeBackAChangeInAnotherBranch() throws Exception {
+    void aHandledFailureInALaterRoundIsNotTriedAgain() throws Exception {
+        Recorder recorder = run(Definition.FAILED_IN_ROUNDS, "nrn", false, Records.NONE, List.of("call"), 8);
+        assertEquals(List.of("inner#1", "inner#2", "outer#1"), recorder.left().failures().stream()
+                .map(failure -> failure.position().replaceAll(".*/(.*)/try", "$1") + "#" + failure.number()).sorted().toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-60_000, 0, 700})
+    void onlyTheRestOfTheDelayIsLeftAfterARestart(long rest) throws Exception {
+        Records records;
+        try (var process = new Process(Definition.BROKEN_FOR_A_TIME, null, Records.NONE, Map.of(), 4, "call", false)) {
+            process.workflow.start();
+            process.recorder.crashed.get(10, SECONDS);
+            records = process.recorder.left();
+        }
+        Failure failure = records.failures().getFirst();
+        assertTrue(failure.nextAttempt() != null);
+        long begin = System.nanoTime();
+        run(Definition.BROKEN_FOR_A_TIME, "rcu", false, new Records(records.steps(), List.of(new Failure(failure.position(),
+                failure.number(), failure.attempt(), failure.around(), failure.error(), Instant.now().plusMillis(rest),
+                failure.order()))), List.of());
+        long took = (System.nanoTime() - begin) / 1_000_000;
+        assertTrue(took >= rest, () -> "the next attempt began after " + took + " ms");
+        assertTrue(took < 10_000);
+    }
+
+    /** With a restart in each delay and in each handling, there are still two attempts. */
+    @Test
+    void attemptsBeforeARestartCount() throws Exception {
+        Recorder recorder = run(Definition.GIVEN_UP, "ntestntestf", false, Records.NONE, List.of(), 1, 1, 1, 1, 1);
+        assertEquals(List.of(0, 1), recorder.left().failures().stream().map(Failure::attempt).sorted().toList());
+    }
+
+    /** Each branch goes on, also if one of them only waits for its next attempt. */
+    @Test
+    void theDelayInOneBranchDoesNotHoldTheOthers() throws Exception {
         var definition = Definition.RETRIED_IN_A_BRANCH;
-        List<Step> steps;
-        try (var process = new Process(definition, -1)) {
+        Records records;
+        try (var process = new Process(definition, 4)) { // The failure, two steps, the time of the next attempt.
+            process.recorder.whenStarted = step -> step.endsWith("/x") ? new CompletableFuture<>()
+                    : CompletableFuture.completedFuture(null);
+            process.workflow.start();
+            process.recorder.crashed.get(10, SECONDS);
+            records = process.recorder.left();
+        }
+        Failure failure = records.failures().getFirst();
+        records = new Records(records.steps(), List.of(new Failure(failure.position(), failure.number(), failure.attempt(),
+                failure.around(), failure.error(), Instant.now().plusSeconds(60), failure.order())));
+        try (var process = new Process(definition, RUNNING, records, Map.of(), -1, "", false)) {
+            process.workflow.start();
+            process.recorder.awaitCheckpoints(2);
+            assertTrue(process.recorder.find("do/0/both/branch/1/other/do/0/x", 1) != null);
+        }
+    }
+
+    /** The process stops before it decides about another attempt. By then the other branch has gone on. */
+    @Test
+    void theDecisionAboutAnotherAttemptComesAfterTheReturnOfAllBranches() throws Exception {
+        var definition = Definition.RETRIED_AFTER_THE_OTHER_BRANCH;
+        Records records;
+        try (var process = new Process(definition, null, Records.NONE, Map.of(), 4, "fail", false)) {
+            var held = new CompletableFuture<Void>();
+            process.recorder.whenStarted = step -> step.endsWith("/guarded") ? held
+                    : step.endsWith("/y") ? new CompletableFuture<>() : CompletableFuture.completedFuture(null);
+            process.workflow.start();
+            process.recorder.awaitCheckpoints(2); // The steps "start" and "x".
+            held.complete(null);
+            process.recorder.crashed.get(10, SECONDS); // After the failure and "note".
+            records = process.recorder.left();
+        }
+        var start = records.steps().stream().filter(step -> step.position().endsWith("/start")).findAny().orElseThrow();
+        List<Step> steps = records.steps().stream().map(step -> step.position().endsWith("/note") ? withContextOf(start, step)
+                : !step.position().endsWith("/x") ? step : new Step(step.position(), step.number(), step.around(),
+                        step.exports(), true, 10, step.info())).toList(); // As if "x" had been the last one.
+        for (int i = 0; i < 20; i++) { // Each branch is sometimes the first one to come to its place.
+            run(definition, definition.expected, false, new Records(steps, records.failures()), List.of());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFailureDoesNotTakeBackAChangeInAnotherBranch(boolean older) throws Exception {
+        var definition = Definition.RETRIED_IN_A_BRANCH;
+        int failure = older ? 0 : 1; // One more record.
+        Records records;
+        try (var process = new Process(definition, -1, older)) {
             var held = new CompletableFuture<Void>();
             process.recorder.whenStarted = step -> step.endsWith("/x") ? held
                     : step.endsWith("/wait") ? new CompletableFuture<>() : CompletableFuture.completedFuture(null);
             process.workflow.start();
-            process.recorder.awaitCheckpoints(1); // The first step for the failure.
+            process.recorder.awaitCheckpoints(failure + 1); // The first step for the failure.
             held.complete(null);
-            process.recorder.awaitCheckpoints(3); // The other branch.
-            steps = process.recorder.recorded();
+            process.recorder.awaitCheckpoints(failure + 3); // The other branch.
+            records = process.recorder.left();
         }
-        run(definition, steps, List.of()); // The step fails again. Then its handling goes on after the first step.
+        // In the records of an earlier version the step fails again. Then its handling goes on after the first step.
+        for (int i = 0; i < 20; i++) { // Each branch is sometimes the first one to come to its place.
+            run(definition, definition.expected, older, records, List.of());
+        }
     }
 
     @Test
@@ -997,7 +1282,7 @@ class StepHistoryTest {
     @Test
     void anInstanceThatAsksByPositionAloneFailsInsteadOfRunningStepsAgain() {
         var history = new StepHistory(List.of(new Step("do/0/ask", 1, List.of(), false, true, 1,
-                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), Map::of);
+                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), List.of(), Map::of);
         assertFalse(history.isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> history.remove("do/0/ask"));
     }

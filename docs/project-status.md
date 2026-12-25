@@ -84,15 +84,22 @@ the steps of two attempts could run at the same time. These steps no longer star
 neither is a sub-workflow. But if such a step ends too late, its result no longer counts. Before, it could send the workflow another
 way after a restart. See [lifecycle, 9.16](lifecycle.md) and the [handoff](handoffs/claude/WP-109-late-steps.md).
 
+The time limit that a definition sets for a whole workflow had no effect: the engine ignores it. Now the registry keeps it as the
+deadline of each new workflow, and the reconciler cancels a workflow that is late, also after a restart. See
+[lifecycle, 9.17](lifecycle.md).
+
+## Handled failures after a restart (WP-109)
+
+If the process stopped while a workflow handled a failure in a `catch`, the failed step ran again. If it succeeded then, the workflow
+went on as if nothing had failed. The failure is now recorded before its handling begins, and a retry waits only for the rest of its
+delay. See [lifecycle, 9.13](lifecycle.md), [ADR 0035](adr/0035-record-a-failure-before-the-workflow-handles-it.md) and the
+[handoff](handoffs/claude/WP-109-handled-failures.md).
+
 ## One failing service blocked all workflows (WP-110)
 
 The engine's HTTP client had one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, every call of every
 workflow was refused for 5 seconds, also to services that worked. It is now off. Circuit breakers for each service, retry budgets and
 load limits are still open in WP-110. See [lifecycle, 9.8](lifecycle.md).
-
-The time limit that a definition sets for a whole workflow had no effect either: the engine ignores it. Now the registry keeps it as the
-deadline of each new workflow, and the reconciler cancels a workflow that is late, also after a restart. See
-[lifecycle, 9.17](lifecycle.md).
 
 ## Faults that stopped the whole process
 
@@ -105,9 +112,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,748 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,218, test support 204, application 1,065, packaged process 21 |
-| An earlier commit (`fbd240a`), built the same way | Pass: 2,672 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,837 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,298, test support 204, application 1,074, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
@@ -118,7 +125,8 @@ a value that two records share, and a service that answers after its workflow ha
 | Development compose validation | Pass |
 
 The full build ran as four parts at the same time on one machine, each of the application parts with its own copy of the tree,
-network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
+network and database. Its memory ran out in the first run. 16 application classes and one class of the packaged process then ran again by
+themselves, and their results count. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
 with the two copies ran on 2026-12-24.
 
 These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.

@@ -1,5 +1,9 @@
 # Changelog
 
+- Keep a handled failure after a restart. If the process stopped while a workflow handled a failure in a `catch`, the failed step ran again, and if it succeeded then, the workflow went on as if nothing had failed. The failure is now recorded before its handling begins, and the time of the next attempt before the delay, so `retry` counts all attempts and waits only for the rest of the delay. A `catch` without `as` can use `$error`, as the DSL says. New table `task.handled_failure` (V77.19). See [docs/lifecycle.md](docs/lifecycle.md), section 9.13, and [ADR 0035](docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md).
+
+- Start the next `catch` with the right input after a restart. If the process stopped during a repeated attempt and that attempt failed too, the `catch` began with the input of the `try` instead of the output of the `catch` before.
+
 - Give identical requests for a human task the same answer, also if they come at the same moment. Until now one of two identical decisions could be refused with "the task is already COMPLETED". The decision was recorded once in any case.
 
 - Enforce the time limit of a whole workflow, the `timeout` at the top of a definition. The engine ignores it, so such a workflow could run for any time. Now its deadline is stored with the instance, and the reconciler cancels it after that, also after a restart. Existing definitions that have such a limit are affected. The limit has to be a fixed time, otherwise the application does not start. See [docs/lifecycle.md](docs/lifecycle.md), section 9.17.
