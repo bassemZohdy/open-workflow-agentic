@@ -3,6 +3,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.effect;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.Effect;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectCommand;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectKey;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectScope;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.EffectState;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.ResourceCallScope;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.port.EffectTarget;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
+import java.util.function.Function;
 import org.jboss.logging.Logger;
 
 /**
@@ -31,6 +33,8 @@ import org.jboss.logging.Logger;
 @Transactional(Transactional.TxType.NOT_SUPPORTED)
 public class DurableEffects {
     private static final Logger LOG = Logger.getLogger(DurableEffects.class);
+    /** The most facts that one effect can have in the audit trail. */
+    static final int MAX_FACTS = 128;
     private final JdbcEffectLedger ledger;
     private final Clock clock;
     private final EffectTelemetry telemetry;
@@ -62,25 +66,41 @@ public class DurableEffects {
         return result;
     }
 
+    /** For a workflow instance itself. Its facts are in the central audit trail before the target is called. */
+    public Effect executeScoped(EffectScope scope,EffectCommand command,EffectTarget target,EffectAuditHistory history) {
+        Objects.requireNonNull(scope);Objects.requireNonNull(history);
+        Effect result=telemetry.effect(EffectTelemetry.Operation.EXECUTE,()->executeCommand(command,target,true,
+                window->ledger.prepareScoped(scope,command,window,clock.instant()),
+                ()->{ history.observedHistory(scope,command.key(),MAX_FACTS); }));
+        requireNotInterrupted();
+        return result;
+    }
+
     private Effect executeCommand(EffectCommand command,EffectTarget target,ResourceCallScope scope,EffectAuditHistory history) {
+        return scope==null
+                ? executeCommand(command,target,false,window->ledger.prepare(command,window,clock.instant()),()->{ })
+                : executeCommand(command,target,true,window->ledger.prepareResourceScoped(scope,command,window,clock.instant()),
+                        ()->{ history.observedResourceHistory(scope,command.key(),MAX_FACTS); });
+    }
+
+    private Effect executeCommand(EffectCommand command,EffectTarget target,boolean scoped,
+                                  Function<Duration,JdbcEffectLedger.Prepared> prepare,Runnable audit) {
         requireNotInterrupted();
         requireTarget(command, target);
         requireNotInterrupted();
         if (!slots.tryAcquire()) throw new JdbcEffectLedger.EffectBusyException();
         try { return ledger.exclusively(command.key(), () -> {
-            requireNotInterrupted();if(scope==null)ledger.requireUnscoped(command.key());
-            requireNotInterrupted();return executeLocked(command, target,scope,history);
+            requireNotInterrupted();if(!scoped)ledger.requireUnscoped(command.key());
+            requireNotInterrupted();return executeLocked(command, target,prepare,audit);
         }); }
         finally { slots.release(); }
     }
 
-    private Effect executeLocked(EffectCommand command, EffectTarget target,ResourceCallScope scope,EffectAuditHistory history) {
+    private Effect executeLocked(EffectCommand command, EffectTarget target,
+                                 Function<Duration,JdbcEffectLedger.Prepared> prepare,Runnable audit) {
         Duration window = Objects.requireNonNull(target.replayWindow(), "replayWindow");
         requireNotInterrupted();
-        JdbcEffectLedger.Prepared prepared = scope==null ? ledger.prepare(command, window, clock.instant())
-                : ledger.prepareResourceScoped(scope,command,window,clock.instant());
-        Runnable audit=scope==null ? () -> { } : () -> { history.observedResourceHistory(scope,command.key(),128); };
-        return executePrepared(command, target, prepared,audit);
+        return executePrepared(command, target, prepare.apply(window),audit);
     }
 
     private Effect executePrepared(EffectCommand command, EffectTarget target, JdbcEffectLedger.Prepared prepared) {

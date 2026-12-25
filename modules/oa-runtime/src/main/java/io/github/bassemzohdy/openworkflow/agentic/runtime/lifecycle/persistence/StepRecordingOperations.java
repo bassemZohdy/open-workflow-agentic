@@ -108,9 +108,10 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     public void removeProcessInstance(WorkflowContextData workflow) {
         super.removeProcessInstance(workflow);
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
-                with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?)
+                with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?),
+                     replies as (delete from effect.reply where application_id = ? and workflow_id = ?)
                 delete from task.step_place where application_id = ? and workflow_id = ?""")) {
-            for (int i = 0; i < 4; i += 2) {
+            for (int i = 0; i < 6; i += 2) {
                 s.setString(i + 1, workflow.definition().application().id());
                 s.setString(i + 2, workflow.instanceData().id());
             }

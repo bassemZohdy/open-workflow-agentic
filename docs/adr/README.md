@@ -43,5 +43,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0033](0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) | Start one workflow per approved event, in the name of a service | Proposed; implemented for single events |
 | [0034](0034-start-workflows-at-fixed-times-only-from-approved-schedules.md) | Start workflows at fixed times only from approved schedules | Proposed; implemented |
 | [0035](0035-record-a-failure-before-the-workflow-handles-it.md) | Record a failure before the workflow handles it | Proposed; implemented |
+| [0036](0036-call-services-from-workflow-steps-through-the-effect-ledger.md) | Call services from workflow steps through the effect ledger | Proposed; implemented for `call: http` |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

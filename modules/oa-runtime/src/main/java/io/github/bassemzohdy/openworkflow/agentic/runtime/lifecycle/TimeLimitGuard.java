@@ -104,6 +104,11 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
         return CompletableFuture.completedFuture(result);
     }
 
+    /** Whether the engine goes on, or will do so at once, without this step. */
+    public boolean isTooLate(TaskContext step) {
+        return outOfTime(step, System.nanoTime()) != null;
+    }
+
     /** The step, or the innermost group around it, if its time is over. Otherwise null. */
     private TaskContext outOfTime(TaskContext step, long now) {
         synchronized (limited) {

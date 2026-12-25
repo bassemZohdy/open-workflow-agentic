@@ -647,6 +647,46 @@ A definition can limit the time of the whole workflow with a `timeout` at its to
 
 Tests: `WorkflowTimeLimitTest` has the ways to write a limit, `InstanceLifetimePinTest` that the shorter one is pinned, and `OverdueWorkflowTest` runs a workflow in the application that is cancelled after its limit.
 
+### 9.18 Calls through the effect ledger
+
+A restart repeats the step that was running, and a `retry` repeats all steps of an attempt. An approved `call: http` step does not ask its service for the same thing twice ([ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md)). `EffectCalls` wraps the call of the engine:
+
+1. It finds the key. `StepOccurrences` counts how often the step has completed before, in the same pass and in the same attempt of everything around it. The number of the attempt itself is not part of the key.
+2. `DurableEffects` records the intent and the attempt, and waits until both are in the central audit trail.
+3. The engine sends the request, with the key in a header.
+4. The answer is stored (`effect.reply`, V77.20), and then the outcome.
+
+| What happens | What the step does |
+|---|---|
+| The service answers with success | It goes on with the answer |
+| The step runs again after that, because of a restart or a retry | It goes on with the stored answer. Nothing is sent |
+| The service answers with a status in `rejected-statuses`, or cannot be reached at all | It fails with this error. The next attempt has a new key |
+| Anything else: another error, a broken connection, no answer within `time-limit`, a crash | It repeats the call with the same key within `replay-window`, after 1, 2, 4 seconds and so on. The outcome is in `effect.manual_resolution` until it is known |
+| `replay-window` is over, or zero | It waits until somebody has recorded the outcome |
+| Somebody has recorded that the call was done, and the answer is not known | It fails with `urn:open-workflow-agentic:effect-without-answer`, status 409 |
+| Somebody has recorded that it was not done | It fails with `urn:open-workflow-agentic:effect-not-done`, status 409. The next attempt has a new key |
+| The request differs from the one that was made with this key | It fails with `urn:open-workflow-agentic:effect-conflict`, status 409 |
+| The time of the step is over, or the workflow is cancelled or has ended | It sends nothing more. An unknown outcome stays open |
+
+| Setting of `agentic.effects.calls.<name>` | Default | |
+|---|---|---|
+| `definition`, `definition-version`, `position` | | The step, for example `do/0/order/try/0/charge` |
+| `key-header` | `Idempotency-Key` | The header for the key. The step must not set it itself |
+| `replay-window` | `PT0S` | How long the service recognizes a key, up to 30 days |
+| `rejected-statuses` | none | The error statuses that mean "not done, and it will not be done" |
+| `time-limit` | `PT1M` | How long one call may take, up to an hour |
+| `max-concurrent` | `2` | Calls at the same time in this process, up to 4 |
+
+The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`.
+
+- **The HTTP client must not repeat requests by itself**, otherwise the application does not start with an approved step. The shipped settings turn that off for the default client. A named client needs `resilience.retry.max-retries=0` too.
+- **Do not list a status that can also mean "not yet known"**, such as 408, 429 of a gateway, 500 or 504.
+- **Expressions in the request must give the same result again.** The address, the query and the body are compared, the headers are not.
+- **Only workflows of the registry can do this.** In a sub-workflow (`run: workflow`) an approved step fails.
+- **A retry by an operator (11.3) starts a new workflow** with other keys. It makes all calls again.
+
+Tests: `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
+
 ## 10. Outbox and projection (WP-105b)
 
 Every change of an instance or an agent task writes an outbox row in the same transaction as its history row. A relay delivers the rows to consumers in order. The consumer `TaskViewProjector` keeps `task.task_view`, a read model with one row per instance. The projection is never a source of truth.
@@ -767,7 +807,7 @@ Each call builds one `AuthorizationRequest`: the subject is the operator (kind `
 - **One live retry per failed instance (the rule chosen for issue #23).** A retry is live while its status is not terminal (`COMPLETED`, `FAILED` and `CANCELLED` are terminal). While one is live, a retry with another key is refused with 409 `refused-live-retry`, and nothing is created. The service checks this before it inserts. The partial unique index `instance_one_live_retry_uk` (V50) also refuses a concurrent second insert, which the store reports as the same 409, so two concurrent retries cannot both be created. Once the first retry is terminal, a new retry may be created, and the links form a chain.
 - The start attempt limit counts per instance. A new instance starts its count at zero, so the limit does not bound a chain of retries. Each retry is an operator decision, recorded in history and audit.
 - A retry whose pinned definition the engine no longer holds is refused with 422 `refused-definition`, and nothing is created.
-- **Effects.** A retry re-runs the definition from its start with the same input. An effect that the failed run had already completed runs again, and the engine does not record which effects completed. Every outbound effect of a definition must therefore be idempotent through the effect ledger (WP-108). A definition that does not meet this must not be retried (ADR 0019, Retries). The engine does not enforce this rule.
+- **Effects.** A retry re-runs the definition from its start with the same input. An effect that the failed run had already completed runs again. This holds for calls through the effect ledger too, because the keys belong to one instance (9.18). A definition that does not meet this must not be retried (ADR 0019, Retries). The engine does not enforce this rule.
 - A retry of any other status (`RUNNING`, `WAITING`, `COMPLETED`, `CANCELLED`, `CANCEL_REQUESTED`) is refused with 409 `refused-status`, and nothing changes.
 
 **Pause.** Authorized and audited, then answered with 501 `pause is not available`. No state holds work at a checkpoint: agent checkpoints are not built (WP-201). Nothing changes.

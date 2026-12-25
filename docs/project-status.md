@@ -72,10 +72,20 @@ responsible for. See [lifecycle, 13](lifecycle.md),
 A timed job whose process dies now runs again within a minute. Before, it was blocked for 30 to 40 minutes, for example the sweep that
 escalates human tasks.
 
-With this, workflows start by API, event and schedule. WP-105 stays partial: the effect ledger is not yet used when unfinished work is
-repeated, and T16 is not automated. The owner still has to confirm rules 1 and 4 of ADR 0034.
+With this, workflows start by API, event and schedule. WP-105 stays partial: T16 is not automated. The owner still has to confirm rules 1 and 4 of ADR 0034.
 
 **Not active in the shipped configuration:** no schedule is approved.
+
+## Calls to services without repeated effects (WP-105, WP-108)
+
+A restart repeats the step that was running, and a retry repeats all steps of an attempt. If such a step had called a service, the
+service was asked twice. The deployment can now approve single `call: http` steps whose service recognizes a repeated request by a key.
+The platform records the call first, sends the same key again after a crash or a lost answer, and goes on with the stored answer if it
+has one. If nobody can know the outcome, the step waits until somebody records it. The interface for that is in pull request 149. See
+[lifecycle, 9.18](lifecycle.md), [ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md) and the
+[handoff](handoffs/claude/WP-105-effect-calls.md). OpenAPI and other kinds of calls are repeated as before.
+
+**Not active in the shipped configuration:** no step is approved. The log names the steps that can change something.
 
 ## Time limits of steps and groups (WP-109)
 
@@ -112,9 +122,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,837 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,298, test support 204, application 1,074, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,873 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,320, test support 204, application 1,088, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
@@ -124,9 +134,9 @@ a value that two records share, and a service that answers after its workflow ha
 | Python tooling suite | 91 tests pass |
 | Development compose validation | Pass |
 
-The full build ran as four parts at the same time on one machine, each of the application parts with its own copy of the tree,
-network and database. Its memory ran out in the first run. 16 application classes and one class of the packaged process then ran again by
-themselves, and their results count. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
+The full build ran in parts on one machine, several at the same time, each of the application parts with its own copy of the tree,
+network and database. During the run of `40bf529` the memory ran out, so 16 application classes and one class of the packaged process
+ran again by themselves. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
 with the two copies ran on 2026-12-24.
 
 These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.

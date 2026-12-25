@@ -1,0 +1,29 @@
+# The step has less time than the service needs.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: timed
+  version: '1.0.0'
+do:
+  - pay:
+      try:
+        - charge:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "charge" }
+              body: { order: 7 }
+            timeout:
+              after: { milliseconds: 1500 }
+      catch:
+        do:
+          - tell:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.service + "caught-" + ($error.type | split("/") | last | split(":") | last) }
+                body: {}
+  - pause:
+      wait: { seconds: 4 }
