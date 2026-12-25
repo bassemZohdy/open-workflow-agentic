@@ -28,10 +28,12 @@ import io.serverlessworkflow.impl.persistence.CompletedTaskInfo;
 import io.serverlessworkflow.impl.persistence.PersistenceTaskInfo;
 import io.serverlessworkflow.impl.persistence.PersistenceWorkflowInfo;
 import io.serverlessworkflow.impl.persistence.RetriedTaskInfo;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
@@ -48,6 +50,36 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
     synchronized (definition) {
       return definition.activeInstance(info.id()).orElseGet(() -> new RestoredWorkflowInstance(definition, info));
     }
+  }
+
+  /**
+   * Ends a workflow that was not started in this process, so that none of its steps runs. The engine refuses to cancel it: it
+   * cancels only what was started. This end is reported and recorded like any other cancellation, and afterwards nobody can
+   * start the workflow.
+   *
+   * @param id the engine's id of a workflow that is held back, or that the engine does not hold: it could not be restored
+   */
+  public static void end(WorkflowDefinition definition, String id) {
+    RestoredWorkflowInstance instance;
+    synchronized (definition) {
+      instance = definition.activeInstance(id)
+          .filter(RestoredWorkflowInstance.class::isInstance)
+          .map(RestoredWorkflowInstance.class::cast)
+          // It takes the place of a workflow that was prepared for its first start.
+          .orElseGet(() -> new RestoredWorkflowInstance(definition, new PersistenceWorkflowInfo(id, Instant.now(),
+              definition.application().modelFactory().fromNull(), null, Map.of(), Map.of())));
+    }
+    instance.end();
+  }
+
+  private void end() {
+    startExecution(
+        () -> {
+          // The engine cancels a suspended workflow, and this one is held back too. Setting the status sends no event.
+          setStatus(WorkflowStatus.SUSPENDED);
+          cancel();
+          return CompletableFuture.failedFuture(new CancellationException("cancelled before it went on"));
+        });
   }
 
   protected RestoredWorkflowInstance(WorkflowDefinition definition, PersistenceWorkflowInfo info) {

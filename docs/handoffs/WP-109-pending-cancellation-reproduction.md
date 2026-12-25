@@ -1,5 +1,10 @@
 # Restored pending instance refuses deadline cancellation
 
+> Solved for one replica since migration V77.15 ([ADR 0030](../adr/0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md),
+> [handoff](claude/WP-109-ends-after-a-crash.md)). The process tests named below now use the normal application without test-only
+> switches. The text describes the experiment before that. Its reader, receipt schema and consumer remain for the work on several
+> replicas.
+
 The process-level regression `LifecycleRecoveryIT#aWaitWhoseDeadlinePassesWhileStoppedIsCancelledBeforeItCanResume`
 originally failed because the restored SDK instance was `PENDING` and refused cancellation. It now passes with an
 explicit test-only reader, proposed receipt schema and receipt writer: the packaged application is stopped across the

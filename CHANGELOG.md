@@ -1,5 +1,9 @@
 # Changelog
 
+- Give every workflow its end, also after a crash. If the process stopped while a workflow ended, its registry row could stay `CANCEL_REQUESTED` or `RUNNING` for ever. A cancellation was also refused after a restart until the workflow went on. Now the end is recorded with the deletion of the engine's records, and a cancelled workflow that has not gone on yet ends without running a step. This holds for one replica. Migration V77.15 adds `task.instance.engine_end`. Stop the old version before starting this one, because it does not record ends.
+
+- Continue with the other workflows if the repair of one fails. Before, the reconciler stopped at the first failing repair in every pass.
+
 - Let running workflows ask people. A `listen` for the event `io.openworkflow.human.decision.v1` at an approved step now opens its human task by itself. An approval continues the workflow once. A rejection stops the workflow, or is an answer like an approval if the step says `on-rejection=CONTINUE`. This also holds after a crash, in parallel branches, and when a step asks again. Migration V77.14 lets the database check what continues a workflow. New settings: `agentic.human.steps.<name>.on-rejection` and `agentic.human.wake-interval`.
 
 - Refuse to start with a definition that filters human decisions by anything but their type and source.

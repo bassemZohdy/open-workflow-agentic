@@ -13,7 +13,7 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
-/** Runs one named Quarkus test phase of this package in its own JVM, with a non-zero status on any failure. */
+/** Runs one named Quarkus test phase in its own JVM, with a non-zero status on any failure. */
 public final class HumanQuarkusProcessRunner {
 
     private static final long LIMIT_SECONDS = 180;
@@ -21,8 +21,11 @@ public final class HumanQuarkusProcessRunner {
     private HumanQuarkusProcessRunner() {
     }
 
-    /** Runs {@code Class#method} in a new JVM, which has to end with this status, and returns what it printed. */
-    static String run(String phase, Map<String, String> environment, int expectedExit) throws Exception {
+    /**
+     * Runs {@code Class#method} in a new JVM, which has to end with this status, and returns what it printed. A class of
+     * another package is given with its full name.
+     */
+    public static String run(String phase, Map<String, String> environment, int expectedExit) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path args = Files.createTempFile("human-quarkus-process-", ".args");
         Path output = Files.createTempFile("human-quarkus-process-", ".log");
@@ -62,11 +65,11 @@ public final class HumanQuarkusProcessRunner {
     }
 
     public static void main(String[] args) {
-        if (args.length != 1 || !args[0].matches("[A-Za-z][A-Za-z0-9]*#[A-Za-z][A-Za-z0-9]*")) {
+        if (args.length != 1 || !args[0].matches("[A-Za-z][A-Za-z0-9.]*#[A-Za-z][A-Za-z0-9]*")) {
             throw new IllegalArgumentException();
         }
-        var request = LauncherDiscoveryRequestBuilder.request()
-                .selectors(selectMethod(HumanQuarkusProcessRunner.class.getPackageName() + "." + args[0])).build();
+        String phase = args[0].contains(".") ? args[0] : HumanQuarkusProcessRunner.class.getPackageName() + "." + args[0];
+        var request = LauncherDiscoveryRequestBuilder.request().selectors(selectMethod(phase)).build();
         var listener = new SummaryGeneratingListener();
         var launcher = LauncherFactory.create();
         launcher.registerTestExecutionListeners(listener);

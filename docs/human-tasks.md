@@ -269,9 +269,9 @@ Neither carries a person, task, tenant or text.
 - A step in a sub-workflow cannot ask a person: the platform's registry does not know the sub-workflow's instance.
 - While another parallel branch is running, only the step's own time limit ends its wait. `agentic.reconciler.wait-deadline` counts for a workflow as a whole, when all of it waits. So give a question in a parallel branch a `timeout`.
 - One thread per process opens tasks and delivers decisions, one after the other.
-- If the process stops in the moment in which a rejected workflow is being stopped, the instance can stay `CANCEL_REQUESTED`, as after
-  any other cancel ([lifecycle.md](lifecycle.md), section 9; WP-109). It does not go on. `task.repair_event` shows it as
-  `cancel.unconfirmed`, or as `cancel` with the outcome `refused`.
+- If the process stops in the moment in which a rejected workflow is being stopped, the instance becomes `CANCELLED` after the next start
+  ([lifecycle.md](lifecycle.md), section 9.14). With several replicas it can stay `CANCEL_REQUESTED` (WP-109). It does not go on in either
+  case.
 
 **Not built:** escalation timers (WP-109); a retention rule; a user directory; an approver inbox (WP-603).
 

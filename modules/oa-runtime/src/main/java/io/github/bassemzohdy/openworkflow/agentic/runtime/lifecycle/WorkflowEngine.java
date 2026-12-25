@@ -87,4 +87,16 @@ public interface WorkflowEngine {
     default boolean cancel(DefinitionRef definition, String engineInstanceId) {
         return false;
     }
+
+    /**
+     * Ends an instance that was not started in this process, so that none of its steps runs (WP-109). The engine cancels
+     * only what was started; it refuses {@link #cancel} for an instance that is held back after a restart, and it does not
+     * hold one that it could not restore or whose start it never stored. It reports this end like a cancel. The caller has
+     * to know that the instance has not ended before and that no other process runs it.
+     *
+     * @return false if the instance is started or is being started, or if the engine does not hold its definition
+     */
+    default boolean end(DefinitionRef definition, String engineInstanceId) {
+        return false;
+    }
 }

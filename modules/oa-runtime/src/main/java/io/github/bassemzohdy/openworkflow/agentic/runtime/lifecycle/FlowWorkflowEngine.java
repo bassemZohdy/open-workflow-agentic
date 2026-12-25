@@ -62,8 +62,8 @@ public class FlowWorkflowEngine implements WorkflowEngine {
             @Override
             public boolean discard() {
                 // prepare() registers a PENDING Flow instance. If the registry write loses a cancellation race,
-                // cancel that still-pending instance so it is not left unregistered in Flow.
-                return instance.cancel();
+                // end that still-pending instance so it is not left unregistered in Flow.
+                return endPending(pinned, instance);
             }
         };
     }
@@ -113,8 +113,29 @@ public class FlowWorkflowEngine implements WorkflowEngine {
                 .orElse(false);
     }
 
-    /** Prevent concurrent starts of one SDK instance without blocking cancellation on a slow start. */
+    @Override
+    public boolean end(DefinitionRef definition, String engineInstanceId) {
+        WorkflowDefinition pinned = definition(definition).orElse(null);
+        if (pinned == null) return false;
+        WorkflowInstance held = pinned.activeInstance(engineInstanceId).orElse(null);
+        if (held != null) return endPending(pinned, held);
+        RestoredWorkflowInstance.end(pinned, engineInstanceId);
+        return true;
+    }
+
+    private static boolean endPending(WorkflowDefinition definition, WorkflowInstance held) {
+        return ifPending(held, () -> RestoredWorkflowInstance.end(definition, String.valueOf(held.id())));
+    }
+
     static boolean startPending(WorkflowInstance instance) {
+        return ifPending(instance, instance::start);
+    }
+
+    /**
+     * Starts or ends an instance that was not started. Prevents that one SDK instance is started or ended twice at the same
+     * time, without blocking cancellation on a slow start.
+     */
+    private static boolean ifPending(WorkflowInstance instance, Runnable action) {
         java.util.Objects.requireNonNull(instance);
         var identity = new StartIdentity(instance, null);
         synchronized (START_CLAIMS) {
@@ -127,7 +148,7 @@ public class FlowWorkflowEngine implements WorkflowEngine {
         try {
             if (instance.status() != WorkflowStatus.PENDING) return false;
             invoked = true;
-            instance.start();
+            action.run();
             return true;
         } finally {
             boolean release = !invoked;

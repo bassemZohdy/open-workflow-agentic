@@ -37,5 +37,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 
 | [0028](0028-bind-resource-entry-and-retained-graph-outcomes.md) | Bind resource entry and retained graph outcomes | Proposed contract foundation; backend and adoption gated |
 | [0029](0029-decide-human-tasks-in-one-durable-service.md) | Decide human tasks in one durable service and release each decision to one waiting step | Proposed; implemented, product-owner questions open |
+| [0030](0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md) | Record the end of a workflow with the deletion of its engine records | Proposed; implemented for one replica |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

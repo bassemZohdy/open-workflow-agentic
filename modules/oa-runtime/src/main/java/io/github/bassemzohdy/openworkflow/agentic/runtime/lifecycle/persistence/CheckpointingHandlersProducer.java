@@ -2,7 +2,6 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.InboxCheckpointFinalizer;
-import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceOperations;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceHandlers;
 import jakarta.annotation.Priority;
@@ -20,7 +19,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 public class CheckpointingHandlersProducer {
     @Produces @ApplicationScoped @Alternative @Priority(1)
-    public PersistenceInstanceHandlers guardedHandlers(JpaInstanceWriter writer, JpaInstanceReader reader,
+    public PersistenceInstanceHandlers guardedHandlers(EngineEndWriter writer, JpaInstanceReader reader,
             JpaInstanceOperations operations, PendingCancellationReceiptWriter cancellationWriter,
             PersistenceCommitGate gate, Instance<CheckpointCommitObserver> observers, InboxCheckpointFinalizer finalizer,
             @ConfigProperty(name = "agentic.test.pending-cancellation-reader", defaultValue = "false") boolean testReader,

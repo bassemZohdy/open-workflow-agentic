@@ -1,4 +1,4 @@
-# Project status — 2026-12-24
+# Project status — 2026-12-25
 
 The project remains in active implementation. This check started from
 `56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
@@ -23,6 +23,16 @@ workflow by default.
 **Not active in the shipped configuration:** no human step is approved, so nobody is asked until a deployment names one. The example
 `research-and-approve` still waits for its own approval event.
 
+## The end of a workflow after a crash (WP-109)
+
+A crash could cost a workflow its end: a cancelled one stayed in cancellation, and one that had already ended still counted as
+running. The database now keeps the end together with the deletion of the engine's records, and the registry follows it after a
+restart. A cancellation takes effect at once, also if the workflow has not gone on yet. If one repair fails, the others are still made.
+See [lifecycle, 9.14](lifecycle.md) and [ADR 0030](adr/0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md).
+
+This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
+before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030.
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found five faults in the checkpoint path. Each could stop every workflow of a process, and
@@ -30,13 +40,14 @@ some did so again after a restart: a cancellation during a checkpoint, many even
 and a value that two records share. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
 [handoff](handoffs/claude/WP-106.md).
 
-## Verification on 2026-12-24
+## Verification on 2026-12-25
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,508 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,107, test support 204, application 938, packaged process 19 |
-| The same build before the first of these changes, for comparison | Pass: 2,345 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,546 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,113, test support 204, application 970, packaged process 19 |
+| The previous commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
+| The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
 | Acceptance status consistency | 14 annotated methods pass; T01, T02, T03 and T07 are recorded as automated |
 | Generated requirement and progress documents | Pass |
@@ -44,10 +55,10 @@ and a value that two records share. All are fixed, each with a test that failed 
 | Python tooling suite | 91 tests pass |
 | Development compose validation | Pass |
 
-The full build ran as four parts at the same time on one machine. The application parts had their own copy of the tree,
-network and database. The machine ran out of memory during one part, which ended its test process; the nine classes that it had
-not completed ran afterwards on a copy of the same tree. The two real-Keycloak classes report no tests in this run, because
-their profile is opt-in. These are the author's checks. CI has not run for this change yet, and no independent review is claimed.
+The full build ran as four parts at the same time on one machine, each of the application parts with its own copy of the tree,
+network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
+with the two copies ran on 2026-12-24. These are the author's checks. CI has not run for these changes yet, and no independent review
+is claimed.
 
 ## Check of 2026-11-19
 

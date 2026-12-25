@@ -194,6 +194,12 @@ public class RegistryScan {
                 statement -> statement.setString(1, instanceId), rs -> rs.getTimestamp(1).toInstant()).stream().findFirst();
     }
 
+    /** How the engine ended this workflow. Empty if it has not ended it, or if the registry was told in the usual way. */
+    public Optional<EngineEnd> engineEnd(String instanceId) {
+        return query("select engine_end from task.instance where id = ? and engine_end is not null",
+                statement -> statement.setString(1, instanceId), rs -> EngineEnd.valueOf(rs.getString(1))).stream().findFirst();
+    }
+
     /** The registry row that holds this engine instance, if any. */
     public Optional<Ref> byEngineInstanceId(String engineInstanceId) {
         List<Ref> rows = query("select id, tenant from task.instance where engine_instance_id = ?", statement ->

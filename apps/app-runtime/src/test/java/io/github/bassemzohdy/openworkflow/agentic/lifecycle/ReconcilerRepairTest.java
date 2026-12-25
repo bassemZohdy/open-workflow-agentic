@@ -3,14 +3,18 @@ package io.github.bassemzohdy.openworkflow.agentic.lifecycle;
 import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.LifecycleSupport.count;
 import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.LifecycleSupport.newKey;
 import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.LifecycleSupport.newTenant;
+import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.OperationsSupport.scalar;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.DefinitionRef;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineEnd;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineStatusSync;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
@@ -30,6 +34,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -39,6 +45,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Each repair of the reconciler (WP-105c, scope items 2 and 4), driven by {@code reconcileOnce()} against the real
@@ -82,7 +92,11 @@ class ReconcilerRepairTest {
     }
 
     private InstanceRecord newRow(String tenant) {
-        StartRequest request = new StartRequest(tenant, new Subject(SubjectKind.USER, "alice"), FakeEngine.PROBE,
+        return newRow(tenant, FakeEngine.PROBE);
+    }
+
+    private InstanceRecord newRow(String tenant, DefinitionRef definition) {
+        StartRequest request = new StartRequest(tenant, new Subject(SubjectKind.USER, "alice"), definition,
                 Map.of("mode", "ok", "effectUrl", "http://127.0.0.1:1/unused"), newKey());
         InstanceRecord candidate = InstanceRecord.starting(UlidGenerator.shared().next(), request,
                 Instant.now().truncatedTo(ChronoUnit.MICROS));
@@ -260,20 +274,229 @@ class ReconcilerRepairTest {
         assertEquals(InstanceStatus.CANCELLED, reload(tenant, row).status());
     }
 
+    /** How the engine ended the workflow, written with the deletion of its own records. */
+    private void recordEnd(InstanceRecord row, EngineEnd end) {
+        try (var connection = dataSource.getConnection(); var update = connection.prepareStatement(
+                "update task.instance set engine_end = ? where id = ?")) {
+            update.setString(1, end.name());
+            update.setString(2, row.id().value());
+            assertEquals(1, update.executeUpdate());
+        } catch (java.sql.SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
+    private String repairs(InstanceRecord row, String kind) {
+        return scalar(dataSource, "select coalesce(string_agg(outcome, ' ' order by id), '') from task.repair_event "
+                + "where subject = ? and kind = '" + kind + "'", row.id().value());
+    }
+
+    private Reconciler reconciler(FakeEngine engine, String tenant, boolean severalReplicas) {
+        return severalReplicas ? multiReplicaReconciler(engine, tenant, Optional.empty(), Clock.systemUTC())
+                : reconciler(engine, tenant, 3);
+    }
+
+    /** A cancelled workflow that the engine never started again: it holds it back, or it could not restore it. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aCancelledWorkflowThatWasNotStartedAgainIsEnded(boolean held) {
+        String tenant = newTenant(), engineId = "not-started-" + held + "-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        if (held) {
+            engine.report(engineId, EngineStatus.PENDING);
+        }
+        InstanceRecord row = move(newRow(tenant), InstanceStatus.RUNNING, engineId, null);
+        row = move(row, InstanceStatus.CANCEL_REQUESTED, engineId, null);
+
+        reconciler(engine, tenant, 3).reconcileOnce();
+
+        assertEquals(List.of(engineId), engine.ends);
+        assertEquals(0, engine.restarts.get());
+        assertEquals("reissued", repairs(row, "cancel"));
+        assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status(), "the engine's report completes it");
+        sync.observe(engineId, EngineStatus.CANCELLED, "observed");
+        assertEquals(InstanceStatus.CANCELLED, reload(tenant, row).status());
+    }
+
+    /** Nobody can tell how a workflow of an earlier version ended, and another replica can run what this one does not. */
+    @ParameterizedTest
+    @CsvSource({"UNKNOWN,false,false", "UNKNOWN,false,true", ",false,true", ",true,true"})
+    void aCancelledWorkflowThatMayHaveEndedOrRunElsewhereWaitsForItsReport(EngineEnd end, boolean held,
+            boolean severalReplicas) {
+        String tenant = newTenant(), engineId = "elsewhere-" + end + held + severalReplicas + "-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        if (held) {
+            engine.report(engineId, EngineStatus.PENDING);
+        }
+        InstanceRecord row = move(newRow(tenant), InstanceStatus.RUNNING, engineId, null);
+        row = move(row, InstanceStatus.CANCEL_REQUESTED, engineId, null);
+        if (end != null) {
+            recordEnd(row, end);
+        }
+        Reconciler reconciler = reconciler(engine, tenant, severalReplicas);
+
+        assertTrue(reconciler.reconcileOnce().count("cancel.examined") >= 1);
+        reconciler.reconcileOnce();
+
+        assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
+        assertEquals(List.of(), engine.ends);
+        assertEquals(0, engine.cancels.get());
+        assertEquals(held ? "refused" : "awaiting-engine-report", repairs(row, held ? "cancel" : "cancel.unconfirmed"),
+                "told once, not with every pass");
+    }
+
+    /** The engine holds this workflow, so it has not ended, even if an earlier version started it. */
     @Test
-    void aCancelTheEngineNoLongerHoldsWaitsForItsReport() {
+    void aHeldWorkflowOfAnEarlierVersionIsEnded() {
+        String tenant = newTenant(), engineId = "earlier-version-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        engine.report(engineId, EngineStatus.PENDING);
+        InstanceRecord row = move(newRow(tenant), InstanceStatus.RUNNING, engineId, null);
+        recordEnd(row, EngineEnd.UNKNOWN);
+        move(row, InstanceStatus.CANCEL_REQUESTED, engineId, null);
+
+        reconciler(engine, tenant, 3).reconcileOnce();
+
+        assertEquals(List.of(engineId), engine.ends);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aCancelledWorkflowWithoutItsDefinitionEndsUnlessAnotherReplicaCanRunIt(boolean severalReplicas) {
+        String tenant = newTenant(), engineId = "undeployed-" + severalReplicas + "-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = move(newRow(tenant, new DefinitionRef("agentic/retired", "1.0.0")), InstanceStatus.RUNNING,
+                engineId, null);
+        row = move(row, InstanceStatus.CANCEL_REQUESTED, engineId, null);
+
+        reconciler(engine, tenant, severalReplicas).reconcileOnce();
+
+        assertEquals(severalReplicas ? InstanceStatus.CANCEL_REQUESTED : InstanceStatus.CANCELLED,
+                reload(tenant, row).status());
+        assertEquals(severalReplicas ? "" : "ended", repairs(row, "cancel"));
+    }
+
+    /** The process stopped, or the registry could not be written, when the engine reported these ends. */
+    @ParameterizedTest
+    @CsvSource({"STARTING,COMPLETED,COMPLETED", "STARTING,FAULTED,FAILED", "RUNNING,COMPLETED,COMPLETED",
+            "RUNNING,FAULTED,FAILED", "WAITING,COMPLETED,COMPLETED", "WAITING,CANCELLED,CANCELLED",
+            "CANCEL_REQUESTED,CANCELLED,CANCELLED", "CANCEL_REQUESTED,COMPLETED,COMPLETED",
+            "CANCEL_REQUESTED,FAULTED,FAILED"})
+    void aWorkflowGetsTheEndThatTheEngineRecorded(InstanceStatus before, EngineEnd end, InstanceStatus after) {
+        for (boolean severalReplicas : new boolean[] {false, true}) {
+            for (boolean held : new boolean[] {false, true}) {
+                String tenant = newTenant(), engineId = "ended-" + before + end + severalReplicas + held + "-" + RUN;
+                FakeEngine engine = new FakeEngine();
+                if (held) { // Another replica went on with it and ended it.
+                    engine.report(engineId, EngineStatus.PENDING);
+                }
+                InstanceRecord row = move(newRow(tenant), InstanceStatus.STARTING, engineId, null);
+                if (before != InstanceStatus.STARTING) {
+                    row = move(row, InstanceStatus.RUNNING, engineId, null);
+                }
+                if (before == InstanceStatus.WAITING || before == InstanceStatus.CANCEL_REQUESTED) {
+                    // The end counts, not the deadline that passed since then.
+                    row = move(row, before, engineId, before == InstanceStatus.WAITING ? Instant.now() : null);
+                }
+                recordEnd(row, end);
+                Reconciler reconciler = reconciler(engine, tenant, severalReplicas);
+
+                reconciler.reconcileOnce();
+                reconciler.reconcileOnce();
+
+                String where = before + ", held " + held + ", several replicas " + severalReplicas;
+                assertEquals(after, reload(tenant, row).status(), where);
+                assertEquals("engine.recorded." + end, scalar(dataSource, "select reason from task.instance_event "
+                        + "where instance_id = ? order by version desc limit 1", row.id().value()), where);
+                assertEquals(end.name().toLowerCase(Locale.ROOT), repairs(row, "end"), where);
+                assertEquals(0, engine.cancels.get() + engine.restarts.get() + engine.prepares.get(), where);
+            }
+        }
+    }
+
+    /** The end counts, not the lifetime that passed since then. */
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"STARTING", "RUNNING"})
+    void aWorkflowThatHasEndedIsNotCancelledForItsLifetime(InstanceStatus before) {
+        String tenant = newTenant(), engineId = "ended-in-its-lifetime-" + before + "-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = move(newRow(tenant), InstanceStatus.STARTING, engineId, null);
+        if (before == InstanceStatus.RUNNING) {
+            row = move(row, InstanceStatus.RUNNING, engineId, null);
+        }
+        recordEnd(row, EngineEnd.COMPLETED);
+        var bounded = new LifecycleSettings(true, Duration.ofSeconds(30), Duration.ofSeconds(120), TINY, 3,
+                TINY, TINY, Duration.ofHours(24), 100, Optional.empty(), Optional.of(Duration.ofMinutes(10)), true);
+
+        new Reconciler(store, engine, sync, scan, repairs, bounded, dataSource,
+                Clock.offset(Clock.systemUTC(), Duration.ofMinutes(11)), tenant::equals).reconcileOnce();
+
+        assertEquals(InstanceStatus.COMPLETED, reload(tenant, row).status());
+        assertEquals("completed", repairs(row, "end"));
+        assertEquals(0, count(dataSource, "select count(*) from task.instance_event where instance_id = ? "
+                + "and to_status = 'CANCEL_REQUESTED'", row.id().value()));
+    }
+
+    /** The process stopped after the registry was told and before the engine deleted its own records. */
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"COMPLETED", "FAILED", "CANCELLED"})
+    void aWorkflowThatHasEndedIsRemovedFromTheEngineThatBroughtItBack(InstanceStatus terminal) {
+        String tenant = newTenant(), engineId = "leftover-" + terminal + "-" + RUN;
+        FakeEngine engine = new FakeEngine();
+        engine.report(engineId, EngineStatus.PENDING);
+        InstanceRecord row = move(newRow(tenant), InstanceStatus.RUNNING, engineId, null);
+        if (terminal == InstanceStatus.CANCELLED) {
+            row = move(row, InstanceStatus.CANCEL_REQUESTED, engineId, null);
+        }
+        row = move(row, terminal, engineId, null);
+
+        reconciler(engine, tenant, true).reconcileOnce();
+        assertEquals(List.of(), engine.ends, "another replica may be removing it");
+
+        engine.report(engineId, EngineStatus.RUNNING);
+        reconciler(engine, tenant, false).reconcileOnce();
+        assertEquals(List.of(), engine.ends, "the engine is about to remove it");
+
+        engine.report(engineId, EngineStatus.PENDING);
+        assertEquals(1, reconciler(engine, tenant, false).reconcileOnce().count("leftover.examined"));
+        assertEquals(List.of(engineId), engine.ends);
+        assertEquals(0, reconciler(engine, tenant, false).reconcileOnce().count("leftover.examined"));
+        assertEquals("removed", repairs(row, "engine.leftover"));
+        assertEquals(terminal, reload(tenant, row).status());
+    }
+
+    /** One workflow whose repair fails every time must not keep the others from being repaired. */
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"STARTING", "RUNNING", "WAITING", "CANCEL_REQUESTED"})
+    void aRepairThatFailsDoesNotStopTheOthers(InstanceStatus status) {
         String tenant = newTenant();
         FakeEngine engine = new FakeEngine();
-        InstanceRecord row = move(newRow(tenant), InstanceStatus.RUNNING, "gone-" + RUN, null);
-        row = move(row, InstanceStatus.CANCEL_REQUESTED, "gone-" + RUN, null);
+        InstanceRecord[] rows = new InstanceRecord[3];
+        for (int i = 0; i < rows.length; i++) {
+            String engineId = "one-fails-" + status + i + "-" + RUN;
+            engine.report(engineId, EngineStatus.PENDING);
+            rows[i] = move(newRow(tenant), InstanceStatus.STARTING, engineId, null);
+            if (status != InstanceStatus.STARTING) {
+                rows[i] = move(rows[i], InstanceStatus.RUNNING, engineId, null);
+            }
+            if (status == InstanceStatus.WAITING || status == InstanceStatus.CANCEL_REQUESTED) {
+                rows[i] = move(rows[i], status, engineId, status == InstanceStatus.WAITING ? Instant.now() : null);
+            }
+        }
+        engine.broken.add(rows[0].engineInstanceId());
 
         var report = reconciler(engine, tenant, 3).reconcileOnce();
 
-        assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
-        assertEquals(0, engine.cancels.get());
-        assertTrue(report.count("cancel.examined") >= 1);
-        assertTrue(count(dataSource, "select count(*) from task.repair_event where kind = 'cancel.unconfirmed' and subject = ?",
-                row.id().value()) >= 1);
+        assertTrue(report.count("failed") >= 1, report.toString());
+        assertEquals(status, reload(tenant, rows[0]).status());
+        List<String> others = List.of(rows[1].engineInstanceId(), rows[2].engineInstanceId());
+        if (status == InstanceStatus.STARTING || status == InstanceStatus.RUNNING) {
+            assertEquals(2, engine.restarts.get());
+        } else {
+            assertEquals(others, engine.ends.stream().sorted().toList());
+        }
+        assertThrows(IllegalStateException.class, () -> reconciler(engine, tenant, 3).recover(tenant, rows[0].id().value()),
+                "an operator who asks for this repair is told that it failed");
     }
 
     @Test
@@ -287,6 +510,7 @@ class ReconcilerRepairTest {
         reconciler(engine, tenant, 3).reconcileOnce();
         assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
         assertEquals(EngineStatusSync.Result.UNCHANGED, sync.observe(engineId, EngineStatus.FAULTED, "polled"));
+        assertEquals(EngineStatusSync.Result.UNCHANGED, sync.observe(engineId, EngineStatus.FAULTED, "adopted"));
         sync.observe(engineId, EngineStatus.CANCELLED, "observed");
         assertEquals(InstanceStatus.CANCELLED, reload(tenant, row).status());
     }
@@ -465,7 +689,7 @@ class ReconcilerRepairTest {
         new Reconciler(store, engine, sync, scan, delayed, settings(3), dataSource, clock, tenant::equals,
                 ResumeGate.ALLOW, ignored -> true).reconcileOnce();
         assertEquals(0, engine.restarts.get());
-        assertEquals(1, engine.cancels.get());
+        assertEquals(List.of(engineId), engine.ends, "the engine cancels only what was started");
         assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
     }
 
@@ -491,7 +715,7 @@ class ReconcilerRepairTest {
         new Reconciler(store, engine, sync, scan, delayed, bounded, dataSource, clock, tenant::equals,
                 ResumeGate.ALLOW, ignored -> true).reconcileOnce();
         assertEquals(0, engine.restarts.get());
-        assertEquals(1, engine.cancels.get());
+        assertEquals(List.of(engineId), engine.ends, "the engine cancels only what was started");
         assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
     }
 

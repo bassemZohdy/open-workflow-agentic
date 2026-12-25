@@ -6,7 +6,9 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowEngi
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,6 +27,10 @@ final class FakeEngine implements WorkflowEngine {
     final AtomicInteger starts = new AtomicInteger();
     final AtomicInteger restarts = new AtomicInteger();
     final AtomicInteger cancels = new AtomicInteger();
+    /** The workflows that were ended without a start. */
+    final List<String> ends = new CopyOnWriteArrayList<>();
+    /** A workflow with one of these ids makes every call fail that asks for it. */
+    final Set<String> broken = ConcurrentHashMap.newKeySet();
     volatile RuntimeException failNextStart;
     volatile CountDownLatch startEntered;
     volatile CountDownLatch startRelease;
@@ -82,6 +88,9 @@ final class FakeEngine implements WorkflowEngine {
 
     @Override
     public Optional<ActiveInstance> activeInstance(DefinitionRef definition, String engineInstanceId) {
+        if (broken.contains(engineInstanceId)) {
+            throw new IllegalStateException("the test broke " + engineInstanceId);
+        }
         EngineStatus status = active.get(engineInstanceId);
         return status == null ? Optional.empty() : Optional.of(new ActiveInstance(engineInstanceId, status));
     }
@@ -108,10 +117,23 @@ final class FakeEngine implements WorkflowEngine {
 
     @Override
     public boolean cancel(DefinitionRef definition, String engineInstanceId) {
-        if (!active.containsKey(engineInstanceId)) {
-            return false;
+        EngineStatus status = active.get(engineInstanceId);
+        if (status == null || status == EngineStatus.PENDING) {
+            return false; // Like the real engine, which cancels only what was started.
         }
         cancels.incrementAndGet();
+        return true;
+    }
+
+    /** The test sends the engine's report of this end itself, like the one of a cancellation. */
+    @Override
+    public boolean end(DefinitionRef definition, String engineInstanceId) {
+        EngineStatus status = active.get(engineInstanceId);
+        if (!hasDefinition(definition) || status != null && status != EngineStatus.PENDING) {
+            return false;
+        }
+        ends.add(engineInstanceId);
+        active.remove(engineInstanceId);
         return true;
     }
 

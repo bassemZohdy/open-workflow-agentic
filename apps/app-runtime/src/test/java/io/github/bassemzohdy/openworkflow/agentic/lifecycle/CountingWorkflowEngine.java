@@ -96,6 +96,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
         return real.cancel(definition, engineInstanceId);
     }
 
+    @Override
+    public boolean end(DefinitionRef definition, String engineInstanceId) {
+        return real.end(definition, engineInstanceId);
+    }
+
     /** Resets the counters, the pending failures and any held prepare. */
     public void reset() {
         prepares.set(0);
