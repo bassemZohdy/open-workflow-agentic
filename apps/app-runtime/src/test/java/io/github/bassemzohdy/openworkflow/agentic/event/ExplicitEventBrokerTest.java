@@ -2,7 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.event;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeRegistrations;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.GovernedListens;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -34,7 +34,7 @@ class ExplicitEventBrokerTest {
     @Test
     void explicitlyConfiguredTransportRemainsTheApplicationConsumerAndOnlyPublisher() {
         var configured = assertInstanceOf(ConfiguredBroker.class,
-                assertInstanceOf(HumanWakeRegistrations.class, application.eventConsumer()).transport());
+                assertInstanceOf(GovernedListens.class, application.eventConsumer()).transport());
         assertEquals(1, application.eventPublishers().size());
         assertSame(configured, application.eventPublishers().iterator().next());
     }

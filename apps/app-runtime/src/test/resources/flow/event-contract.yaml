@@ -1,0 +1,43 @@
+# Waits until a contract is signed and paid, in any order, and again when that does not happen in time.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: contract
+  version: '1.0.0'
+do:
+  - conclude:
+      try:
+        - contract:
+            listen:
+              to:
+                all:
+                  - with:
+                      type: contract.signed
+                  - with:
+                      type: contract.paid
+            timeout:
+              after: ${ if $context.missed then $workflow.input.later else $workflow.input.first end }
+      catch:
+        errors:
+          with:
+            type: https://serverlessworkflow.io/spec/1.0.0/errors/timeout
+        do:
+          - nothing:
+              set:
+                missed: true
+              export:
+                as: ${ $output }
+        retry:
+          delay:
+            milliseconds: 10
+          limit:
+            attempt:
+              count: 20
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ [.[].by] | join(" and ") }

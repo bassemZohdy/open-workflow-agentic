@@ -8,11 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.HumanDecisionWake;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeRegistrations;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.DelegationGrants;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.GovernedListens;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Reconciler;
 import io.quarkus.test.common.QuarkusTestResource;
@@ -21,12 +18,10 @@ import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import jakarta.inject.Inject;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -44,8 +39,6 @@ import org.junit.jupiter.api.Test;
 @TestProfile(HumanTaskWorkflowTest.Profile.class)
 @QuarkusTestResource(value = FakeIdpResource.class, restrictToAnnotatedClass = true)
 class HumanTaskWorkflowTest extends HumanWorkflowSupport {
-
-    private static final Subject BOB = new Subject(SubjectKind.USER, "bob");
 
     /** In one tenant a rejection stops the workflow. In the other one it is an answer like any other. */
     public static class Profile implements QuarkusTestProfile {
@@ -70,7 +63,6 @@ class HumanTaskWorkflowTest extends HumanWorkflowSupport {
     @Inject HumanTaskSettings settings;
     @Inject HumanTaskLifecycle lifecycle;
     @Inject Reconciler reconciler;
-    @Inject DelegationGrants grants;
     @Inject WorkflowApplication application;
 
     private String strict() {
@@ -234,7 +226,7 @@ class HumanTaskWorkflowTest extends HumanWorkflowSupport {
     /** The iterations of the steps of this workflow whose listen is still held. */
     private List<Integer> listens(String tenant, String instance) {
         String engine = row(tenant, instance).engineInstanceId();
-        return ((HumanWakeRegistrations) application.eventConsumer()).listening().stream()
+        return ((GovernedListens) application.eventConsumer()).forPeople().listening().stream()
                 .filter(step -> step.workflow().instanceData().id().equals(engine)).map(step -> step.task().iteration())
                 .sorted().toList();
     }
@@ -257,17 +249,11 @@ class HumanTaskWorkflowTest extends HumanWorkflowSupport {
         assertEquals(List.of(), effects(tenant, approved));
 
         long renewed = System.nanoTime();
-        as("bob", tenant, "oa.operate").body(Map.of("delegationGrantId", grant(tenant).value()))
-                .post("/instances/" + approved + "/reauthorize").then().statusCode(200);
+        reauthorize(tenant, approved, grant(tenant));
         assertEquals(InstanceStatus.COMPLETED, end(tenant, approved));
         assertTrue(System.nanoTime() - renewed < TimeUnit.SECONDS.toNanos(10), "it does not wait for the regular pass");
         assertEquals(List.of("APPROVE"), effects(tenant, approved));
         assertEquals(List.of(), effects(tenant, rejected));
-    }
-
-    private Ulid grant(String tenant) {
-        return grants.grant(tenant, BOB, BOB, new Subject(SubjectKind.AGENT, "research-agent"), Set.of("cases:read"),
-                Instant.now().plusSeconds(3_600), null).id();
     }
 
     @Test

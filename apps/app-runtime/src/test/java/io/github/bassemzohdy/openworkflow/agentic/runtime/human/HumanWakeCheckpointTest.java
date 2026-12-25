@@ -54,6 +54,7 @@ class HumanWakeCheckpointTest {
     @Inject AuditTrail audit;
     @Inject HumanTaskLifecycle humanTasks;
     @Inject HumanTaskService humanDecisions;
+    @Inject EventIngressSettings events;
     static final Subject ALICE = new Subject(SubjectKind.USER, "alice");
     static final Subject BOB = new Subject(SubjectKind.USER, "bob");
     private static final String FILTER = "{\"with\":{\"source\":\"" + HumanDecisionWake.SOURCE
@@ -326,7 +327,7 @@ class HumanWakeCheckpointTest {
         assertEquals(Optional.of(message),inbox.boundSignal(wait));assertEquals(1,deliveryAttempts(wait));
         var next=new CompletableFuture<Void>();var release=new CompletableFuture<Void>();var cleaned=new CompletableFuture<Void>();
         var nextStarts=new java.util.concurrent.atomic.AtomicInteger();
-        var broker=new HumanWakeRegistrations(new InMemoryEvents(),8,Duration.ofSeconds(5));var clock=Clock.systemUTC();
+        var broker=new GovernedListens(new InMemoryEvents(),events,8,Duration.ofSeconds(5));var clock=Clock.systemUTC();
         var recovery=new JdbcInboxCheckpointRecovery(dataSource,CheckpointRecoveryAudit::append,clock);
         try(var gate=new PersistenceCommitGate(Duration.ofSeconds(15),clock);
             var finalizer=new InboxCheckpointFinalizer(owned,leases);
@@ -348,9 +349,9 @@ class HumanWakeCheckpointTest {
                     Duration.ofMillis(1),Duration.ofMillis(1),Duration.ofHours(24),100,Optional.empty());
             new Reconciler(registry,new FlowWorkflowEngine(app),sync,scan,repairs,settings,dataSource,clock,
                     row.tenant()::equals,ResumeGate.ALLOW,new InboxRestoreCheckpointGate(recovery,app,gate)).recover(row.tenant(),row.id().value());
-            var registration=new java.util.concurrent.atomic.AtomicReference<HumanWakeRegistrations.Handle>();
+            var registration=new java.util.concurrent.atomic.AtomicReference<WaitingStep>();
             assertTimeoutPreemptively(Duration.ofSeconds(10),()->{
-                while(registration.get()==null){broker.listening().stream().findFirst().ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
+                while(registration.get()==null){broker.forPeople().listening().stream().findFirst().ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
             });
             var claim=new java.util.concurrent.atomic.AtomicReference<InboxTaskClaim>();
             assertTimeoutPreemptively(Duration.ofSeconds(45),()->{

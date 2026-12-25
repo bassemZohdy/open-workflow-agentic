@@ -44,6 +44,14 @@ public class JdbcInboxDispatch {
 
     /** As above in the caller's transaction, which then holds the instance and the delivery row. */
     static Instant register(Connection c, InboxWait wait) throws SQLException {
+        return register(c, wait, true);
+    }
+
+    /**
+     * @param withinInstanceWait whether the wait ends no later than the present wait of the instance. That one can still be
+     *                           extended while another branch of the workflow goes on. A dispatch checks it in any case.
+     */
+    static Instant register(Connection c, InboxWait wait, boolean withinInstanceWait) throws SQLException {
         Registry registry = instance(c, wait); // The lock order is instance, delivery, signal/message.
         if (!Set.of("STARTING", "RUNNING", "WAITING").contains(registry.status)) {
             throw new IllegalStateException("cannot register a wait on a terminal/cancelled instance");
@@ -72,7 +80,8 @@ public class JdbcInboxDispatch {
                 on conflict do nothing
                 """)) {
             route(s, wait); s.setString(4, wait.digest()); s.setLong(5, wait.maxWait().toMillis());
-            s.setTimestamp(6, registry.deadline == null ? null : Timestamp.from(registry.deadline)); s.executeUpdate();
+            s.setTimestamp(6, registry.deadline == null || !withinInstanceWait ? null : Timestamp.from(registry.deadline));
+            s.executeUpdate();
         }
         try (var s = c.prepareStatement("select identity_digest,deadline from inbox.delivery "
                 + "where tenant=? and instance_id=? and wait_key=? for update")) {

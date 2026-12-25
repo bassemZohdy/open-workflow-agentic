@@ -15,7 +15,14 @@ public class InboxCheckpointJpaOperations extends CancellationAwareJpaOperations
 
     @Override public void writeCompletedTask(WorkflowContextData workflow, TaskContextData task) {
         super.writeCompletedTask(workflow,task);
-        for (var marker : InboxCheckpointMarker.forCheckpoint(workflow,task)) receipts.record(marker);
+        var markers = InboxCheckpointMarker.forCheckpoint(workflow,task);
+        try {
+            markers.forEach(receipts::record);
+        } finally {
+            // The last thing before the commit, because all that comes before can have waited. Also after a failure: when the
+            // time of the step is over, its next run can have taken the events, and that stops nobody else.
+            markers.forEach(InboxCheckpointMarker::requireTimeToCommit);
+        }
         // Any proof/fence failure propagates through the real writer future and rolls back BOTH SDK checkpoint and proof.
     }
 }

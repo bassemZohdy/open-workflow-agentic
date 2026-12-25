@@ -255,7 +255,7 @@ Neither carries a person, task, tenant or text.
 | `HumanTaskReadTest` | Who sees which tasks |
 | `HumanTaskWorkflowTest` (app-runtime) | Real workflows over HTTP: approval, rejection, asking again after a timeout, parallel questions, withdrawn tasks, steps that nobody approved, and cancellations that race with decisions |
 | `HumanTaskRestartTest` (app-runtime) | A crash of the real application while questions are open and decisions are on their way; the next start continues all of them |
-| `HumanWakeRegistrationsTest` | Which steps can wait for a person and until when, with the real engine |
+| `WaitingStepsTest`, `GovernedListensTest` | Which steps can wait for a person and until when, with the real engine |
 | `HumanTaskLifecycleTest` | Opening, reopening after a restart, due times, the sweep |
 | `HumanTaskSchemaTest` | The database refuses forged, skipped, incomplete and late writes, and errors do not carry the refused row |
 | `HumanWakeStageTest`, `HumanWakeCheckpointTest` (app-runtime) | Releasing and delivering a single decision, with failures and process crashes at chosen points |

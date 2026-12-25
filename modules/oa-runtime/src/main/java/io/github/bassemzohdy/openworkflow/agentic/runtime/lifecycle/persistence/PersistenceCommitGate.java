@@ -76,7 +76,8 @@ public class PersistenceCommitGate implements AutoCloseable {
 
     /**
      * A trusted cancellation makes this stage obsolete, never successfully committed: the SDK already reports it, or the
-     * refused write says that the registry recorded it first. Cleanup remains required.
+     * refused write says that the registry recorded it first. So does the time limit of a step, if the refused write says
+     * that it is over. Cleanup remains required.
      */
     CompletableFuture<Void> commit(Operation operation, Supplier<CompletableFuture<Void>> write, Runnable committed,
                                    BooleanSupplier required) {
@@ -125,7 +126,7 @@ public class PersistenceCommitGate implements AutoCloseable {
     private static boolean obsolete(Operation operation, Throwable error) {
         if (operation == Operation.ABORTED) return false;
         for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
-            if (error instanceof CancelledCheckpointException) return true;
+            if (error instanceof ObsoleteCheckpointException) return true;
         }
         return false;
     }

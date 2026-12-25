@@ -1,18 +1,20 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.quarkiverse.flow.persistence.common.hashing.QuarkusHashFactory;
-import io.quarkiverse.flow.persistence.jpa.HashMappingInfoEntity;
+import io.quarkiverse.flow.persistence.jpa.HashItemConverter;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.serverlessworkflow.impl.persistence.hashing.HashIndex;
 import io.serverlessworkflow.impl.persistence.hashing.HashMappingCoordinator;
 import io.serverlessworkflow.impl.persistence.hashing.HashMappingInfo;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.EntityManager;
-import java.util.HashMap;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.sql.DataSource;
 
 /**
  * Stores each larger value of a workflow once. The records of its steps refer to it (docs/lifecycle.md, section 12.1).
@@ -29,27 +31,42 @@ import java.util.function.Function;
 public class WriteOnceHashFactory extends QuarkusHashFactory {
 
     @Inject
-    EntityManager entities;
+    DataSource dataSource;
+
+    @Inject
+    HashItemConverter keys;
 
     @Override
     public HashMappingCoordinator mapCoordinator(Function<String, Map<String, Map<HashIndex, byte[]>>> stored,
                                                  Consumer<Map<String, List<HashMappingInfo>>> insert) {
-        return super.mapCoordinator(stored, values -> {
-            Map<String, List<HashMappingInfo>> missing = new HashMap<>();
-            values.forEach((workflow, ofWorkflow) -> missing.put(workflow, missing(ofWorkflow)));
-            insert.accept(missing);
-        });
+        return super.mapCoordinator(stored, this::insertMissing);
     }
 
-    /** Runs in the writer's transaction, which has locked the workflow. So what an earlier checkpoint stored is visible. */
-    private List<HashMappingInfo> missing(List<HashMappingInfo> values) {
-        Map<String, HashMappingInfo> missing = new HashMap<>();
-        for (HashMappingInfo value : values) {
-            String id = value.index().toString();
-            if (!missing.containsKey(id) && entities.find(HashMappingInfoEntity.class, id) == null) {
-                missing.put(id, value);
-            }
+    /**
+     * Runs in the writer's transaction, just before the commit. The module inserts with the entity manager, which has given
+     * its connection back by then. It would get another one and keep it, and the pool logs a warning about that each time.
+     */
+    private void insertMissing(Map<String, List<HashMappingInfo>> values) {
+        if (values.isEmpty()) {
+            return;
         }
-        return List.copyOf(missing.values());
+        try (var c = dataSource.getConnection();
+             var insert = c.prepareStatement("insert into hashmappinginfoentity (id, instance, key, data) values (?, ?, ?, ?) "
+                     + "on conflict (id) do nothing")) {
+            for (var ofWorkflow : values.entrySet()) {
+                for (HashMappingInfo value : ofWorkflow.getValue()) {
+                    insert.setString(1, value.index().toString());
+                    insert.setString(2, ofWorkflow.getKey());
+                    insert.setBytes(3, keys.convertToDatabaseColumn(value.item()));
+                    insert.setBytes(4, value.bytes());
+                    insert.addBatch();
+                }
+            }
+            insert.executeBatch();
+        } catch (SQLException | RuntimeException failure) {
+            // The container only logs what is thrown here, and would commit the checkpoint without its values.
+            QuarkusTransaction.setRollbackOnly();
+            throw new StoreUnavailableException("the larger values of the workflow could not be stored", failure);
+        }
     }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+- Let running workflows go on with external events. A `listen` for the event types of an approved producer now gets its events from the inbox, once each, also after a crash. Producers address the step by its name: `POST /instances/{id}/events/{step}`. This works for steps that listen to one, any or all of several events, in loops, parallel branches and retries. Steps that listen with `foreach` or `until`, or to several events of one type at once, fail when they begin to wait. Before, events were only stored. New setting: `agentic.events.delivery-interval`.
+
+- Answer the listens of a definition only from the inbox once a producer is approved for it and the event type. Events that are published to the engine itself no longer reach these steps.
+
+- Refuse events for workflows that can no longer use them. A new event for a workflow that has ended, is being cancelled or is past its deadline gets 410 instead of 202 and is not stored.
+
+- Do not lose an event or a decision when the time limit of its step passes during the checkpoint. The checkpoint is rolled back, and the next run of the step gets the event. Before, the workflow could take the way of the timeout although the answer counted as used.
+
+- Store larger values of a workflow without the pool warning "Closing 1 open connection(s) prior to commit".
+
 - Give every workflow its end, also after a crash. If the process stopped while a workflow ended, its registry row could stay `CANCEL_REQUESTED` or `RUNNING` for ever. A cancellation was also refused after a restart until the workflow went on. Now the end is recorded with the deletion of the engine's records, and a cancelled workflow that has not gone on yet ends without running a step. This holds for one replica. Migration V77.15 adds `task.instance.engine_end`. Stop the old version before starting this one, because it does not record ends.
 
 - Continue with the other workflows if the repair of one fails. Before, the reconciler stopped at the first failing repair in every pass.

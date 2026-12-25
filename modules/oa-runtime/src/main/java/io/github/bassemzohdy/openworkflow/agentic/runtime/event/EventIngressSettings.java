@@ -12,6 +12,8 @@ import java.util.Set;
 public interface EventIngressSettings {
     @WithDefault("PT24H") Duration retention();
     @WithDefault("policy/events") String policyFolder();
+    /** How often waiting steps look for events that another replica received, 100 milliseconds to 1 minute. */
+    @WithDefault("PT2S") Duration deliveryInterval();
     Map<String, Producer> producers();
     interface Producer {
         String tenant();

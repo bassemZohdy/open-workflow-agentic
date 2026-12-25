@@ -16,8 +16,8 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * Chooses the engine's event consumer. An explicitly configured transport is kept, as Flow would use it; only Flow's
- * otherwise implicit local broker is replaced. Listens for a human decision never reach either
- * ({@link HumanWakeRegistrations}).
+ * otherwise implicit local broker is replaced. Listens that only the platform may answer never reach either
+ * ({@link GovernedListens}).
  */
 @Singleton
 @Unremovable
@@ -25,6 +25,7 @@ public class AtomicLocalEventsCustomizer implements WorkflowApplicationBuilderCu
     @Inject Instance<EventConsumer<?, ?>> consumers;
     @Inject Instance<EventPublisher> publishers;
     @Inject QuarkusManagedExecutorServiceFactory executors;
+    @Inject EventIngressSettings events;
     @ConfigProperty(name = "agentic.persistence.commit-timeout", defaultValue = "PT30S") Duration commitTimeout;
 
     @Override
@@ -39,6 +40,6 @@ public class AtomicLocalEventsCustomizer implements WorkflowApplicationBuilderCu
                 builder.withEventPublisher(broker);
             }
         }
-        builder.withEventConsumer(new HumanWakeRegistrations(transport, HumanWakeRegistrations.MAX_LISTENS, commitTimeout));
+        builder.withEventConsumer(new GovernedListens(transport, events, WaitingSteps.MOST, commitTimeout));
     }
 }

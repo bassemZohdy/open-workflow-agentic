@@ -6,18 +6,19 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeDispatcher;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeRecovery;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeRegistrations;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.HumanWakeStage;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcEventInbox;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcInboxTaskLease;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcOwnedInbox;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.ListenGroupSnapshots;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.WaitingStep;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Reconciler;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.ResumeGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StaleVersionException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancelledCheckpointException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -91,8 +92,7 @@ public class HumanDecisionDelivery {
      *
      * @throws RuntimeException the attempt failed; the next one is possible after {@link #LEASE}
      */
-    Progress deliver(HumanWakeRegistrations.Handle step, ListenGroupSnapshots.Prepared listen, String tenant,
-                    Ulid decisionId) {
+    Progress deliver(WaitingStep step, ListenGroupSnapshots.Prepared listen, String tenant, Ulid decisionId) {
         HumanWakeRecovery.Retained retained = recovery.load(tenant, decisionId).orElseThrow();
         HumanDecision decision = retained.decision();
         InboxWait wait = retained.waitProfile();
@@ -113,8 +113,8 @@ public class HumanDecisionDelivery {
         return telemetry.observe("wake", HumanDecisionDelivery::outcome, () -> wake(step, listen, decision, wait));
     }
 
-    private Progress wake(HumanWakeRegistrations.Handle step, ListenGroupSnapshots.Prepared listen,
-                         HumanDecision decision, InboxWait wait) {
+    private Progress wake(WaitingStep step, ListenGroupSnapshots.Prepared listen, HumanDecision decision,
+                         InboxWait wait) {
         ResumeGate.Decision authority = gate.check(instance(wait));
         if (!authority.proceeds()) {
             LOG.debugf("the workflow of human task %s may not go on now: %s", decision.taskId().value(),
@@ -125,12 +125,16 @@ public class HumanDecisionDelivery {
         if (lease.isEmpty()) {
             return Progress.STEP_HELD;
         }
-        HumanWakeDispatcher.Result result = dispatcher.dispatch(decision, wait, lease.get().claim(), listen.group(),
-                listen.snapshot(), step);
-        if (result != HumanWakeDispatcher.Result.DISPATCHED) {
-            throw new IllegalStateException("the inbox did not release the decision: " + result);
+        try {
+            HumanWakeDispatcher.Result result = dispatcher.dispatch(decision, wait, lease.get().claim(), listen.group(),
+                    listen.snapshot(), step);
+            if (result != HumanWakeDispatcher.Result.DISPATCHED) {
+                throw new IllegalStateException("the inbox did not release the decision: " + result);
+            }
+            return Progress.DONE;
+        } catch (CancelledCheckpointException cancelled) {
+            return Progress.WORKFLOW_HELD; // The engine leaves the step soon.
         }
-        return Progress.DONE;
     }
 
     /** As an operator's cancel: the registry first, then the engine, which the reconciler asks again if needed. */

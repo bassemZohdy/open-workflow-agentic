@@ -1,0 +1,32 @@
+# Waits until an offer is sent, and then for one of two answers. A refusal needs a reason. Reads the whole answer, whatever
+# data it has.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: offer
+  version: '1.0.0'
+do:
+  - offer:
+      listen:
+        to:
+          one:
+            with:
+              type: offer.sent
+  - answer:
+      listen:
+        to:
+          any:
+            - with:
+                type: offer.accepted
+            - with:
+                type: offer.refused
+                data: ${ .why != null }
+        read: envelope
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ .[0].type + " " + ((.[0].data // .[0].data_base64 // "without data") | tostring) }

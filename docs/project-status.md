@@ -23,6 +23,20 @@ workflow by default.
 **Not active in the shipped configuration:** no human step is approved, so nobody is asked until a deployment names one. The example
 `research-and-approve` still waits for its own approval event.
 
+## External events (WP-107)
+
+A running workflow can now go on with an event from outside. Producers were able to send events before, but these were only stored.
+Now a step that listens for the event of an approved producer gets it from the inbox, once, also after a crash. Producers address the
+step by its name. An event for a workflow that has ended is refused with 410. See [lifecycle, 12](lifecycle.md),
+[ADR 0031](adr/0031-answer-listens-for-approved-producers-only-from-the-inbox.md) and the
+[handoff](handoffs/claude/WP-107-event-delivery.md).
+
+This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`,
+events that start a workflow, resolving an event by hand and the retention of used events are open. So is the failed compensation of
+T13. The owner still has to confirm rules 1, 2 and 8 of ADR 0031.
+
+**Not active in the shipped configuration:** no producer is approved.
+
 ## The end of a workflow after a crash (WP-109)
 
 A crash could cost a workflow its end: a cancelled one stayed in cancellation, and one that had already ended still counted as
@@ -44,9 +58,10 @@ and a value that two records share. All are fixed, each with a test that failed 
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,546 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,113, test support 204, application 970, packaged process 19 |
-| The previous commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,629 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,147, test support 204, application 1,019, packaged process 19 |
+| The previous commit (`f76ca51`), built the same way | Pass: 2,546 tests |
+| An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
 | Acceptance status consistency | 14 annotated methods pass; T01, T02, T03 and T07 are recorded as automated |
@@ -57,8 +72,13 @@ and a value that two records share. All are fixed, each with a test that failed 
 
 The full build ran as four parts at the same time on one machine, each of the application parts with its own copy of the tree,
 network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
-with the two copies ran on 2026-12-24. These are the author's checks. CI has not run for these changes yet, and no independent review
-is claimed.
+with the two copies ran on 2026-12-24.
+
+Two things went wrong in this build and were repeated. One part of the application tests was killed because the machine ran out of
+memory, and ran again from the start. In that second run `ExternalEventRestartTest` failed because of a mistake in the test: in about
+half of all runs its producer sent an event again with another id. The test was corrected and then passed three times.
+
+These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.
 
 ## Check of 2026-11-19
 

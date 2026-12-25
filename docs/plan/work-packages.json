@@ -12,7 +12,7 @@
     },
     "size_note": "Days of focused engineering for one senior engineer, mid-point of a range. Use for relative comparison and critical-path analysis only.",
     "progress_review": {
-      "date": "2026-12-24",
+      "date": "2026-12-25",
       "baseline_commit": "56f33946cc82bc96014392292ece86e6079e2eeb",
       "acceptance_source": "docs/requirements/test-status.json",
       "next_work": [
@@ -820,7 +820,8 @@
           "modules/oa-contracts/src/test/java/io/github/bassemzohdy/openworkflow/agentic/contracts/governance/HumanDecisionTest.java",
           "modules/oa-contracts/src/test/java/io/github/bassemzohdy/openworkflow/agentic/contracts/event/HumanDecisionWakeTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/HumanDecisionWakeCloudEventTest.java",
-          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/HumanWakeRegistrationsTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/WaitingStepsTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/GovernedListensTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/HumanWakeSelectionTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/HumanWakeSdkBehaviorTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/policy/PepHumanActionFactsTest.java",
@@ -861,8 +862,13 @@
       "progress": {
         "status": "partial",
         "implemented": [
-          "Steps that share a larger value store it once (docs/lifecycle.md, 12.1). The pinned module inserted it twice when a step exported its own output as the context, and when two parallel steps with the same value ended at the same time; the duplicate key failed the checkpoint and stopped every workflow of the process. A test forces that order of two commits against PostgreSQL.",
-          "Workflows that repeat steps (a jump back, a for loop, a retried try, a called function) are restored after a restart, also with parallel branches (docs/lifecycle.md, 9.13). No completed step runs again, and a step that was running keeps its number. The pinned module could not restore them, and could not record the completion of a retried step. Migration V77.13 records the round and attempt of each step. Tests crash after every checkpoint, in memory and against PostgreSQL. A listen that failed or timed out still leaves no record, and a listen in a loop or a parallel branch is not proven with the inbox.",
+          "Running workflows go on with external events (docs/lifecycle.md, 12.2; ADR 0031). For a definition and event type with an approved producer, only the inbox answers a listen, whatever is published to the engine. Producers address the step by its name, and each run of the step takes the next event in the order of receipt, also if the event came first. This covers one, any without until, and all with different types, in loops, parallel branches, called functions and retries. Any other listen for such a type fails when the step begins to wait. No producer is approved in the shipped configuration.",
+          "Each event has its effect on the workflow once, also after a crash. The step takes the event in the database, one lease covers each attempt, and the completed step commits together with the proof for its events. The next run of a step takes over what an earlier one did not use. A test stops the application at five points between the receipt and the next step, and while 24 more events arrive. The next process continues every workflow once, also in a loop, in parallel branches and after a run that gave up. PostgreSQL and the test parent stay alive.",
+          "A new event for a workflow that has ended, is being cancelled or is past its wait deadline is refused with 410 and not stored. The decision is made under the lock of the instance. Repeats of a stored event still get 200, and changed ones 409. A test lets events and cancellations meet over HTTP: the cancelled workflow does not go on.",
+          "A checkpoint that comes too late for the time limit of its step is rolled back, also when the next run has taken the event over. The next run gets the event or the decision, and all other workflows run on. Before, the engine could take the way of the timeout although the answer counted as used.",
+          "Each attempt to deliver an event is audited as system:event-recovery and counted by its outcome, with a trace span that names no event, tenant or workflow (docs/lifecycle.md, 12.4). One thread per process delivers. In a single measurement on one machine it delivered 59 events per second to 400 waiting workflows.",
+          "Steps that share a larger value store it once (docs/lifecycle.md, 12.1). The pinned module inserted it twice when a step exported its own output as the context, and when two parallel steps with the same value ended at the same time; the duplicate key failed the checkpoint and stopped every workflow of the process. The values are now inserted directly in the transaction of the checkpoint. If that fails, the checkpoint is rolled back. Tests force both orders of the commits and such a failure against PostgreSQL.",
+          "Workflows that repeat steps (a jump back, a for loop, a retried try, a called function) are restored after a restart, also with parallel branches (docs/lifecycle.md, 9.13). No completed step runs again, and a step that was running keeps its number. The pinned module could not restore them, and could not record the completion of a retried step. Migration V77.13 records the round and attempt of each step. Tests crash after every checkpoint, in memory and against PostgreSQL. A step that failed or timed out still leaves no record. If it waits for a person or an event, its recorded waits show how often it ran.",
           "Internal transaction seams let an inbox receipt and its exact task-owned wait binding share a caller-owned PostgreSQL transaction; rollback, duplicate, concurrent-receipt and released-owner tests pass. This is not a producer, callback reservation, checkpoint proof or T13 completion.",
           "Event ingress rechecks verified caller authority after blocking checks, inside the receipt transaction and before returning; expiry during commit may still leave a durable receipt.",
           "JDBC inbox commits normalized events before matching, rejects conflicting source/id reuse and retains early events.",
@@ -931,23 +937,36 @@
           "Wait registration now atomically retains a complete immutable wait profile (V77.8); recovery reconstructs and re-hashes it against the retained delivery identity. Existing digest-only registrations are not guessed and can be populated only by exact re-registration without extending their deadline. Process-restart tests reload the wait from PostgreSQL, and restricted-role/rollback/corruption checks pass. This data is not current authorization or a complete saved listener configuration; production replay and T13 remain open.",
           "The application local-event fallback now serializes whole SDK registration/removal mutations, preventing a new same-type listener from being added to a bucket detached by removal of its last old listener. A deterministic test forces that interleaving in the actual pinned SDK and verifies loss in the raw broker and survival in the replacement. Publishing callbacks remain outside the mutation monitor. Injected-application tests cover successive waits and preservation of an explicit transport; the same managed executor is retained. This is a local broker fix, not durable governed inbox dispatch, distributed recovery acceptance or attribution of the historical issue75 failure."
         ],
-        "completed_deliverables": [],
+        "completed_deliverables": [
+          "CloudEvents HTTP endpoint with correlation keys",
+          "Persist received events in an idempotent inbox before waking listeners; replay eligible events after restart",
+          "Duplicate, early, late and out-of-order event handling; cancellation race rules"
+        ],
         "remaining_tasks": [
-          "Complete durable Flow event-consumer/group membership, overlapping all-filter fan-out, stable duplicate ordinals and durable any-winner fencing; preserve ordered output and serial FIFO foreach/until behavior in actual-engine conformance cases.",
-          "Implement bounded delivery coordination, renewal and new-owner whole-task reconstruction without idle JDBC connections; enforce pinned bindings/predicates/correlation and prove receipt-before-registration plus a stable occurrence of a listen in loops and parallel branches after a restart, also after a timeout.",
-          "Extend current short-transaction callback/checkpoint and post-ACK checks to every later continuation, governed effect and cleanup; prove live old-owner/lease loss, actual process death and partition windows, including committed cancellation before engine invocation.",
+          "Connect the group records (V71, V72) for listens with foreach or until, and for several events of one type at once: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.",
+          "Prove the delivery with several replicas: an old owner that is alive but lost its lease, an event received by another replica, and network partitions. Extend the checks after a checkpoint to every later step, governed effect and cleanup. This needs the owner lease of WP-109.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
-          "Complete event-triggered starts through integrated and tested lifecycle APIs, idempotent start recovery, retention/tombstones and terminal audit/metrics/tracing. Manual changes require verified oa.recover OPERATION policy.",
-          "Automate complete T13 including late/duplicate events, cancellation races and failed compensation. Actual SDK receipt/ACK/component restart evidence does not replace full group/distributed recovery acceptance."
+          "Let events start workflows through integrated and tested lifecycle APIs, with idempotent recovery of the start.",
+          "Let operators find the events that no step used, and resolve them with a verified oa.recover OPERATION policy. Define how long the content of used events is kept. Today it is never removed.",
+          "Automate the complete T13. Duplicate and late events and the cancellation race have end-to-end tests. The failed compensation is missing.",
+          "Have the product owner confirm rules 1, 2 and 8 of ADR 0031."
         ],
         "evidence": [
+          "docs/lifecycle.md",
+          "docs/adr/0031-answer-listens-for-approved-producers-only-from-the-inbox.md",
+          "docs/handoffs/claude/WP-107-event-delivery.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/event/ExternalEventWorkflowTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/event/ExternalEventRestartTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/TakenEventsTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/event/InboxCheckpointFinalizerTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/GovernedListensTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/WaitingStepsTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/WaitingLoopTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/SharedValuesTest.java",
-          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/WriteOnceHashFactoryTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/RepeatedStepsRestoreTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/StepHistoryTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/event/JdbcEventInboxTransactionTest.java",
           "docs/handoffs/gpt/WP-107.md",
-          "docs/lifecycle.md",
           "docs/handoffs/gpt/INTEGRATION-2026-10-20.md",
           "docs/handoffs/gpt/WP-107-owned-dispatch.md",
           "docs/handoffs/gpt/WP-107-groups.md",
@@ -2789,9 +2808,10 @@
     },
     "M06": {
       "status": "partial",
-      "summary": "Transactional outbox and idempotent lifecycle requests exist; business-effect ledger, inbox and compensation remain open.",
+      "summary": "Transactional outbox, idempotent lifecycle requests and the event inbox with delivery to running workflows exist; business-effect ledger, event-triggered starts and compensation remain open.",
       "implemented_by": [
-        "WP-105"
+        "WP-105",
+        "WP-107"
       ],
       "evidence": [
         "docs/lifecycle.md"

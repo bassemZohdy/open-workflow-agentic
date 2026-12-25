@@ -5,6 +5,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.event.*;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.HumanDecision;
 import io.serverlessworkflow.impl.events.TypeEventRegistration;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
@@ -35,12 +36,12 @@ public final class HumanWakeDispatcher {
     }
     /** Uses a revocable local SDK capture; identity and live claim still require durable checks. */
     public Result dispatch(HumanDecision decision,InboxWait wait,InboxTaskClaim claim,InboxListenGroup group,
-                           String snapshot,HumanWakeRegistrations.Handle handle) {
-        Objects.requireNonNull(handle);
-        return dispatch(decision,wait,claim,group,snapshot,handle.registration(),handle);
+                           String snapshot,WaitingStep step) {
+        Objects.requireNonNull(step);
+        return dispatch(decision,wait,claim,group,snapshot,step.filters().getFirst(),step);
     }
     private Result dispatch(HumanDecision decision,InboxWait wait,InboxTaskClaim claim,InboxListenGroup group,
-                           String snapshot,TypeEventRegistration registration,HumanWakeRegistrations.Handle handle) {
+                           String snapshot,TypeEventRegistration registration,WaitingStep step) {
         Objects.requireNonNull(decision);Objects.requireNonNull(wait);Objects.requireNonNull(claim);
         Objects.requireNonNull(group);Objects.requireNonNull(snapshot);Objects.requireNonNull(registration);
         if(!claim.task().equals(wait.task())||!group.task().equals(wait.task()))
@@ -49,31 +50,33 @@ public final class HumanWakeDispatcher {
         var token=new Object();
         if(active.putIfAbsent(wait.task(),token)!=null){capacity.release();return Result.BUSY;}
         try {
-            requireCurrent(handle);
+            requireCurrent(step);
             var message=HumanDecisionWake.message(decision,wait);
             if(HumanWakeSelection.select(decision,wait,group,snapshot,message).isEmpty())
                 throw new IllegalArgumentException("human wake does not match the retained filter");
             var event=StoredCloudEventDecoder.decode(message);
             requireRegistration(registration,wait,event);
-            requireCurrent(handle);
+            requireCurrent(step);
             stage.stage(decision,wait,claim,group,snapshot);
-            requireCurrent(handle);
+            requireCurrent(step);
             var reserved=owned.reserve(claim,wait);
             if(reserved.isEmpty())return Result.NOT_RESERVED;
             if(!message.equals(reserved.get().receipt()))throw new IllegalStateException("reserved human wake changed");
-            InboxCheckpointMarker.install(registration.workflow(),registration.task(),reserved.get(),claim);
+            InboxCheckpointMarker.clear(registration.workflow(),registration.task());
+            InboxCheckpointMarker.install(registration.workflow(),registration.task(),reserved.get(),claim,
+                    step==null?Optional.empty():step.checkpointLimit());
             // Both audit and predicate code can block. A stale lease cannot authorize a new callback.
             requireRegistration(registration,wait,event);
             leases.requireLive(claim);
-            requireCurrent(handle);
-            if(handle!=null&&!handle.begin())throw new IllegalStateException("human SDK registration cannot start another callback");
+            requireCurrent(step);
+            if(step!=null&&!step.begin())throw new IllegalStateException("human SDK registration cannot start another callback");
             try {registration.consumer().accept(event);}
-            finally {if(handle!=null)handle.end();}
+            finally {if(step!=null)step.end();}
             return Result.DISPATCHED;
         } finally {active.remove(wait.task(),token);capacity.release();}
     }
-    private static void requireCurrent(HumanWakeRegistrations.Handle handle) {
-        if(handle!=null&&!handle.isCurrent())throw new IllegalStateException("human SDK registration is no longer current");
+    private static void requireCurrent(WaitingStep step) {
+        if(step!=null&&!step.isCurrent())throw new IllegalStateException("human SDK registration is no longer current");
     }
 
     private static void requireRegistration(TypeEventRegistration registration,InboxWait wait,CloudEvent event) {

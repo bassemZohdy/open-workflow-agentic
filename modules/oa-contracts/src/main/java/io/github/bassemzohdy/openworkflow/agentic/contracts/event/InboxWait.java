@@ -34,6 +34,11 @@ public record InboxWait(String tenant, Ulid instanceId, String applicationId, St
         }
     }
 
+    /** Whether a wait can have this route, and a producer can therefore address it. */
+    public static boolean isRoute(String name) {
+        return name != null && ROUTE.matcher(name).matches();
+    }
+
     public String digest() {
         return CanonicalEncoder.sha256Hex(new CanonicalEncoder("oa.inbox.wait.v1")
                 .text(tenant).text(instanceId.value()).text(applicationId).text(engineInstanceId)

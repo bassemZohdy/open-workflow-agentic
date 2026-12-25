@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.cloudevents.CloudEvent;
@@ -45,6 +46,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -52,6 +54,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -61,6 +64,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Many workflows receive their event at the same time: the real SDK, JPA writer and PostgreSQL. Finalizing a checkpoint
@@ -154,6 +159,11 @@ class InboxCheckpointFinalizerTest {
 
         /** Starts a workflow, waits for its listen, and prepares the one event that it is allowed to receive. */
         Decided waiting() throws Exception {
+            return waiting(Optional.empty());
+        }
+
+        /** The same for a step with a time limit. */
+        Decided waiting(Optional<InboxCheckpointMarker.TimeLimit> limit) throws Exception {
             broker.next = new CompletableFuture<>();
             var instance = application.workflowDefinition(
                     WorkflowReader.readWorkflowFromClasspath("event/atomic-receipt.yaml")).instance(Map.of());
@@ -178,12 +188,20 @@ class InboxCheckpointFinalizerTest {
                     .claim();
             owned.match(claim, wait, message);
             var reserved = owned.reserve(claim, wait).orElseThrow();
-            InboxCheckpointMarker.install(listening.workflow(), listening.task(), reserved, claim);
+            InboxCheckpointMarker.install(listening.workflow(), listening.task(), reserved, claim, limit);
             CloudEvent event = CloudEventBuilder.v1().withId(message.eventId()).withSource(URI.create(message.source()))
                     .withType(TYPE).withData("application/json", "{}".getBytes(StandardCharsets.UTF_8)).build();
             Decided one = new Decided(instance.id(), wait, message, claim, () -> listening.callback().accept(event));
             decided.add(one);
             return one;
+        }
+
+        void awaitStop() throws InterruptedException {
+            long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (gate.status().healthy()) {
+                assertTrue(System.nanoTime() < limit, "the process goes on");
+                Thread.sleep(5);
+            }
         }
 
         @Override
@@ -246,6 +264,63 @@ class InboxCheckpointFinalizerTest {
             assertTrue(fixture.gate.status().healthy(), () -> "the burst stopped every workflow: " + fixture.gate.status());
         } finally {
             audited.complete(null);
+        }
+    }
+
+    /** As the next run of a step does when it takes the event over. */
+    private void takeOver(InboxWait wait) throws SQLException {
+        try (var connection = dataSource.getConnection(); var update = connection.prepareStatement(
+                "update inbox.delivery set state = 'EXPIRED' where tenant = ? and instance_id = ? and wait_key = ?")) {
+            update.setString(1, wait.tenant());
+            update.setString(2, wait.instanceId().value());
+            update.setString(3, wait.key());
+            assertEquals(1, update.executeUpdate());
+        }
+    }
+
+    /** The step is not completed then, and its event is not used up. Nothing else is disturbed. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCheckpointThatComesTooLateForTheTimeLimitIsRolledBack(boolean takenOver) throws Exception {
+        try (Fixture fixture = new Fixture(owned)) {
+            Decided late = fixture.waiting(Optional.of(new InboxCheckpointMarker.TimeLimit(now(), now().plusSeconds(5))));
+            if (takenOver) {
+                takeOver(late.occurrence());
+            }
+            late.deliver().run();
+            Decided other = fixture.waiting(Optional.of(
+                    new InboxCheckpointMarker.TimeLimit(now().plusSeconds(20), now().plusSeconds(25))));
+            other.deliver().run();
+            fixture.continued(other.engineId()).get(10, TimeUnit.SECONDS);
+            assertTrue(fixture.gate.status().healthy());
+            assertEquals(1, fixture.gate.status().heldCalls());
+            assertFalse(proof.consumed(late.occurrence(), late.message()));
+            assertFalse(fixture.continued.containsKey(late.engineId()));
+        }
+    }
+
+    @Test
+    void aCheckpointThatLostItsEventInTimeStopsTheProcess() throws Exception {
+        try (Fixture fixture = new Fixture(owned)) {
+            Decided one = fixture.waiting(Optional.of(
+                    new InboxCheckpointMarker.TimeLimit(now().plusSeconds(20), now().plusSeconds(25))));
+            takeOver(one.occurrence());
+            one.deliver().run();
+            fixture.awaitStop();
+            assertFalse(proof.consumed(one.occurrence(), one.message()));
+            assertTrue(fixture.continued.isEmpty());
+        }
+    }
+
+    /** The engine may have gone on without the event already, so only a restart from the records is safe. */
+    @Test
+    void aTimeLimitThatPassesAfterTheCommitStopsTheProcess() throws Exception {
+        try (Fixture fixture = new Fixture(owned)) {
+            Decided one = fixture.waiting(Optional.of(new InboxCheckpointMarker.TimeLimit(now().plusSeconds(20), now())));
+            one.deliver().run();
+            fixture.awaitStop();
+            assertTrue(proof.consumed(one.occurrence(), one.message()));
+            assertTrue(fixture.continued.isEmpty());
         }
     }
 

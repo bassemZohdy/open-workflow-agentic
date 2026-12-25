@@ -8,6 +8,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PersistenceCommitGateTest {
     private static PersistenceCommitGate gate() { return new PersistenceCommitGate(Duration.ofSeconds(5), Clock.systemUTC()); }
@@ -114,12 +116,15 @@ class PersistenceCommitGateTest {
         }
     }
 
-    /** The registry records a cancellation before the SDK hears of it, so the refusal itself has to say so. */
-    @Test
-    void aCheckpointRefusedByARecordedCancellationHoldsOnlyItsOwnStage() {
+    /** The registry records a cancellation before the SDK hears of it, and the SDK ends a step by its time limit only later. */
+    @ParameterizedTest
+    @ValueSource(classes = {CancelledCheckpointException.class, OverdueCheckpointException.class})
+    void aCheckpointThatIsRefusedAsObsoleteHoldsOnlyItsOwnStage(Class<? extends ObsoleteCheckpointException> kind)
+            throws Exception {
+        ObsoleteCheckpointException obsolete = kind.getConstructor().newInstance();
         Supplier<CompletableFuture<Void>> late = () -> CompletableFuture.failedFuture(
-                new CompletionException(new IllegalStateException("rolled back", new CancelledCheckpointException())));
-        Supplier<CompletableFuture<Void>> immediate = () -> { throw new CancelledCheckpointException(); };
+                new CompletionException(new IllegalStateException("rolled back", obsolete)));
+        Supplier<CompletableFuture<Void>> immediate = () -> { throw obsolete; };
         try (var gate = gate()) {
             for (var refused : java.util.List.of(late, immediate)) {
                 long held = gate.status().heldCalls();

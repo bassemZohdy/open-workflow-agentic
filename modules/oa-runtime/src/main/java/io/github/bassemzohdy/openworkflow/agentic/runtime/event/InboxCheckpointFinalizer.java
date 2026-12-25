@@ -40,7 +40,7 @@ public class InboxCheckpointFinalizer implements CheckpointFinalizer,AutoCloseab
                     throw new IllegalStateException("committed inbox checkpoint lacks authoritative receipt ACK");
             }
             for(var claim:claims) leases.requireLive(claim); // AFTER all blocking proof/audit/ACK work.
-        },executor).thenRunAsync(()->{},engine);
+        },executor).thenRunAsync(()->markers.forEach(InboxCheckpointMarker::requireTimeToGoOn),engine);
     }
 
     @Override @PreDestroy public void close() { executor.shutdownNow(); }

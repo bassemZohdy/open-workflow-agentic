@@ -192,3 +192,7 @@ producer binding (tenant, subject kind, subject, source, type, correlation, defi
 cannot be loosened by policy. Policy therefore cannot express per-source or per-type rules (the resource is a hash). If that is
 wanted, request a typed route resource (`docs/handoffs/claude/WP-107.md`). `DATA_ACCESS` never uses safe recovery, so an
 unavailable engine or audit sink refuses receipt (503).
+
+The binding has a second effect: only the events of approved producers can then answer the listens of its definitions for its types
+([lifecycle, 12.2](lifecycle.md)). At the delivery the policy is not asked again. The binding is checked again, so an event of a
+producer that is no longer approved is not delivered.

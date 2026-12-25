@@ -46,9 +46,8 @@ class SdkInboxSelectionTest {
         var row=instance(); var wait=wait(row,"/do/0/wait");
         var early=message(row,"urn:test:approved","{\"ok\":true}"); receive(early);
         assertNotEquals(wait.key(),early.correlationKey(),"a producer never needs the SDK task identity");
-        dispatch.register(wait);
-        assertTrue(inbox.matchCandidate(wait,early).isEmpty(),"a snapshot cannot wake a running instance");
-        move(row,InstanceStatus.WAITING,null);
+        assertThrows(IllegalStateException.class,()->inbox.matchCandidate(wait,early),"only a registered occurrence gets an event");
+        dispatch.register(wait); move(row,InstanceStatus.WAITING,null);
         var restarted=new JdbcEventInbox(dataSource);
         assertEquals(early,restarted.candidates(wait,0,16).getFirst().message());
         assertEquals(Optional.of(early),restarted.matchCandidate(wait,early));

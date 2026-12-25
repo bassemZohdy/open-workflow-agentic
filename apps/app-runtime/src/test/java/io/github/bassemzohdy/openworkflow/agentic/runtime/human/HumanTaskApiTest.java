@@ -10,11 +10,8 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.ListenGroupSnapshots;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.DelegationGrants;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleSettings;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
@@ -30,12 +27,10 @@ import io.serverlessworkflow.impl.WorkflowApplication;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -71,8 +66,6 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
         }
     }
 
-    private static final Subject BOB = new Subject(SubjectKind.USER, "bob");
-    private static final Subject AGENT = new Subject(SubjectKind.AGENT, "research-agent");
     private static final String DECIDE = "human-task:decide";
     private static final String ROUTE = "human-task:route";
     private static final String CANCEL = "human-task:cancel";
@@ -83,9 +76,6 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
 
     @Inject
     HumanTaskLifecycle lifecycle;
-
-    @Inject
-    DelegationGrants grants;
 
     @Inject
     HumanDecisionDelivery delivery;
@@ -149,8 +139,7 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
     /** Bob starts the workflow of this step's tenant for his agent. When it comes to the step, the platform opens its task. */
     private Asked waiting(String step) throws Exception {
         String tenant = tenant(step);
-        String instance = start(tenant, APPROVAL, Map.of(), grants.grant(tenant, BOB, BOB, AGENT, Set.of("cases:read"),
-                Instant.now().plusSeconds(3_600), null).id());
+        String instance = start(tenant, APPROVAL, Map.of(), grant(tenant));
         String router = token("dave", tenant, ROUTE);
         String task = until("the task of " + instance, () -> as(router).get("/human-tasks?limit=200").then()
                 .statusCode(200).extract().<List<Map<String, Object>>>path("items").stream()

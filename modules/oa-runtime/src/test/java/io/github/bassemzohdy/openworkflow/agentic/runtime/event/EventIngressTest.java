@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxMessage;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.HumanDecisionWake;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.*;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.*;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.port.PolicyDecisionPoint;
@@ -25,6 +26,7 @@ class EventIngressTest {
     static final Subject ALICE = new Subject(SubjectKind.USER, "alice");
     final List<AuditEvent> audit = new ArrayList<>();
     final List<AuthorizationRequest> decisions = new ArrayList<>();
+    final List<Ulid> stored = new ArrayList<>();
     final java.util.concurrent.atomic.AtomicInteger targetReads = new java.util.concurrent.atomic.AtomicInteger();
     final InstanceRecord row = InstanceRecord.starting(UlidGenerator.shared().next(), new StartRequest("tenant", ALICE,
             new DefinitionRef("agentic/orders", "1"), Map.of(), "one"), Instant.now());
@@ -51,6 +53,7 @@ class EventIngressTest {
         return new EventIngressSettings() {
             public Duration retention() { return Duration.ofHours(1); }
             public String policyFolder() { return "policy/events"; }
+            public Duration deliveryInterval() { return Duration.ofSeconds(2); }
             public Map<String, Producer> producers() { return Map.of("orders", new Producer() {
                 public String tenant() { return "tenant"; } public SubjectKind kind() { return SubjectKind.USER; }
                 public String subject() { return "alice"; } public String source() { return "urn:test:orders"; }
@@ -79,7 +82,7 @@ class EventIngressTest {
     }
     EventIngress ingress(Inbox inbox, DecisionOutcome outcome, AuditSink sink) {
         PolicyDecisionPoint pdp = request -> { decisions.add(request); return new Decision("test", outcome, "test", PolicyRef.FAIL_CLOSED, Instant.now()); };
-        return new EventIngress(inbox, store, new Pep(pdp, audit::add), sink, settings(), Clock.systemUTC());
+        return new EventIngress(inbox, store, new Pep(pdp, audit::add), sink, settings(), Clock.systemUTC(), stored::add);
     }
 
     @Test void expiresDuringAttemptAuditOrReceiptLockBeforeCommitting() {
@@ -94,7 +97,7 @@ class EventIngressTest {
             PolicyDecisionPoint pdp = request -> new Decision("test", DecisionOutcome.ALLOW, "test", PolicyRef.FAIL_CLOSED, clock.instant());
             var ingress = new EventIngress(inbox, store, new Pep(pdp, e -> {}, Duration.ofSeconds(3), clock), e -> {
                 if (!duringReceipt && e.action().equals("event.receive.attempt")) clock.advance();
-            }, settings(), clock);
+            }, settings(), clock, stored::add);
             assertEquals(401, assertThrows(WebApplicationException.class,
                     () -> ingress.receive(authority, row.id(), "wait-1", event())).getResponse().getStatus());
             assertFalse(inbox.committed);
@@ -106,7 +109,7 @@ class EventIngressTest {
         PolicyDecisionPoint pdp = request -> new Decision("test", DecisionOutcome.ALLOW, "test", PolicyRef.FAIL_CLOSED, clock.instant());
         var ingress = new EventIngress(inbox, store, new Pep(pdp, e -> {}, Duration.ofSeconds(3), clock), e -> {
             if (e.action().equals("event.received")) clock.advance();
-        }, settings(), clock);
+        }, settings(), clock, stored::add);
         assertEquals(401, assertThrows(WebApplicationException.class,
                 () -> ingress.receive(authority, row.id(), "wait-1", event())).getResponse().getStatus());
         assertTrue(inbox.committed);
@@ -124,15 +127,20 @@ class EventIngressTest {
 
     @Test
     void validatesDeploymentSettingsWithoutInitializingNativePolicyForUnusedIngress() {
-        for (Duration retention : List.of(Duration.ofHours(1), Duration.ZERO)) {
+        record Case(Duration retention, Duration deliveryInterval, boolean valid) { }
+        Duration hour = Duration.ofHours(1), second = Duration.ofSeconds(1);
+        for (Case given : List.of(new Case(hour, second, true), new Case(Duration.ZERO, second, false),
+                new Case(hour, Duration.ofMillis(100), true), new Case(hour, Duration.ofMillis(99), false),
+                new Case(hour, Duration.ofMinutes(1), true), new Case(hour, Duration.ofMillis(60_001), false))) {
             EventIngressSettings empty = new EventIngressSettings() {
-                public Duration retention() { return retention; }
+                public Duration retention() { return given.retention(); }
+                public Duration deliveryInterval() { return given.deliveryInterval(); }
                 public Map<String, Producer> producers() { return Map.of(); }
                 public String policyFolder() { throw new AssertionError("startup binding validation must not load policy"); }
             };
-            if (retention.isZero()) assertThrows(IllegalArgumentException.class,
-                    () -> new EventPolicyProducer().validateBindings(null, empty));
-            else new EventPolicyProducer().validateBindings(null, empty);
+            if (given.valid()) new EventPolicyProducer().validateBindings(null, empty);
+            else assertThrows(IllegalArgumentException.class,
+                    () -> new EventPolicyProducer().validateBindings(null, empty), given.toString());
         }
     }
 
@@ -140,7 +148,7 @@ class EventIngressTest {
     void theSourceAndTypeOfHumanDecisionsCannotBeConfiguredOrReceivedExternally() {
         for (var reserved : List.of(producer(HumanDecisionWake.SOURCE, Set.of("order.ready")),
                 producer("urn:test:orders", Set.of("order.ready", HumanDecisionWake.TYPE)))) {
-            assertThrows(IllegalArgumentException.class, () -> EventIngress.validateSettings(reserved));
+            assertThrows(IllegalArgumentException.class, () -> new ProducerBindings(reserved));
         }
         Inbox inbox = new Inbox();
         var ingress = ingress(inbox, DecisionOutcome.ALLOW, audit::add);
@@ -160,6 +168,7 @@ class EventIngressTest {
         return new EventIngressSettings() {
             public Duration retention() { return Duration.ofHours(1); }
             public String policyFolder() { return "policy/events"; }
+            public Duration deliveryInterval() { return Duration.ofSeconds(2); }
             public Map<String, Producer> producers() { return Map.of("reserved", new Producer() {
                 public String tenant() { return original.tenant(); }
                 public SubjectKind kind() { return original.kind(); }
@@ -184,6 +193,7 @@ class EventIngressTest {
         assertEquals(ActionKind.DATA_ACCESS, decisions.getFirst().action()); assertEquals(row.id(), decisions.getFirst().taskId());
         assertEquals(Set.of("oa.events.receive"), decisions.getFirst().context().scopes());
         assertEquals(List.of("policy.decision", "event.receive.attempt", "event.received"), audit.stream().map(AuditEvent::action).toList());
+        assertEquals(List.of(row.id()), stored, "its workflow can go on");
     }
 
     @Test
@@ -197,7 +207,23 @@ class EventIngressTest {
                     assertThrows(ProblemException.class, () -> denied.receive(caller(), row.id(), "wait-1", event())).getResponse().getStatus());
         }
         assertEquals(0, inbox.calls);
+        assertEquals(List.of(), stored);
         assertEquals(0, targetReads.get(), "unverified, unbound or policy-denied callers must not probe targets");
+    }
+
+    @Test
+    void anEventForAWorkflowThatHasEndedIsRefusedForGood() {
+        Inbox ended = new Inbox() {
+            @Override public Received receive(InboxMessage message, Instant until, Runnable beforeCommit) {
+                throw new LateEventException();
+            }
+        };
+        var ingress = ingress(ended, DecisionOutcome.ALLOW, audit::add);
+        assertEquals(410, assertThrows(ProblemException.class,
+                () -> ingress.receive(caller(), row.id(), "wait-1", event())).getResponse().getStatus());
+        assertEquals(List.of("policy.decision", "event.receive.attempt", "event.receive.late"),
+                audit.stream().map(AuditEvent::action).toList());
+        assertEquals(List.of(), stored);
     }
 
     @Test
@@ -208,6 +234,8 @@ class EventIngressTest {
         var lostAck = ingress(inbox, DecisionOutcome.ALLOW, e -> { if (e.action().equals("event.received")) throw new IllegalStateException("offline"); });
         assertEquals(503, assertThrows(ProblemException.class, () -> lostAck.receive(caller(), row.id(), "wait-1", event())).getResponse().getStatus());
         assertTrue(inbox.committed);
+        assertEquals(List.of(row.id()), stored, "the event counts, although the producer does not know it yet");
         assertFalse(ingress(inbox, DecisionOutcome.ALLOW, audit::add).receive(caller(), row.id(), "wait-1", event()).created());
+        assertEquals(1, stored.size(), "a repeated event changes nothing");
     }
 }

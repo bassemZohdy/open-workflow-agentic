@@ -487,6 +487,7 @@ Each returns counts. The operator's identity is not recorded by these methods; 1
 6. **The window between the engine id and `start()` cannot be repaired by re-preparing.** The engine id is fixed once recorded, and the prepared object is in memory only. The row fails after the attempt limit.
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
 8. **Dev switches.** `agentic.dev.fault.crash-at` and `agentic.dev.lifecycle-probes` exist for tests. They are off by default and must never be set in a deployment.
+9. **The time limit of a group does not stop the steps inside it.** If a step with inner steps runs out of time and a `catch` lets the workflow go on, the pinned engine still runs the inner steps that have not started yet. The same holds for an attempt of a `try` that is given up because of its `duration`. So an effect can come after its time limit. If the workflow ends instead, no further step starts.
 
 ### 9.10 Verification
 
@@ -541,7 +542,7 @@ After a restart:
 
 Limits:
 
-- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one. A step that asks a person is the exception: its registered waits show how often it ran, so an old answer cannot reach a later question.
+- A step that failed or timed out leaves no record. If the workflow stopped while it handled the failure in the `catch`, the failed step runs again. If it fails again, the handling goes on where it was. For the same reason a later attempt can get the number of the failed one. Steps that got a human task or an event from the inbox are the exception: their recorded waits show how often they ran. So an old answer cannot reach a later question, and a step finds the event again that an earlier run took.
 - A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
@@ -811,10 +812,11 @@ Run after the last code change, with `DB_URL=jdbc:postgresql://localhost:5432/wp
 - `AcceptanceStatus --check`: `annotated test methods observed: 0 (passing: 0); markers whose class has no entry in any surefire or failsafe report: 0`, `test-status.json is consistent with the build`, exit 0. No test is annotated, so T16 is not recorded as passing.
 
 
-## 12. External CloudEvents receipt (WP-107, partial)
+## 12. External events (WP-107, partial)
 
 `POST /instances/{id}/events/{correlation}` receives a structured CloudEvents 1.0
-JSON envelope (`application/cloudevents+json`, maximum 64 KiB). The caller must
+JSON envelope (`application/cloudevents+json`, maximum 64 KiB). `{correlation}` is
+the name of the step that waits for the event (12.2). The caller must
 have a verified bearer token and `oa.events.receive`, pass the dedicated event
 PEP, and match an explicit `agentic.events.producers.<name>` deployment binding
 for tenant, subject kind/id, source, event type, target definition and correlation
@@ -834,6 +836,8 @@ remained current throughout a blocked database commit.
 
 The complete envelope is persisted before any listener wake. A new receipt is
 202, an identical source/id retry is 200, and changed content or routing is 409.
+A new event for a workflow that has ended, is being cancelled or is past its wait
+deadline is 410: nothing is stored, and sending it again does not help.
 Tenant/target metadata in the event is untrusted. Missing authentication is 401,
 denial is 403, an absent/other-tenant/definition-denied target is 404, invalid input is 400/413/415,
 and unavailable policy, database or audit is 503. Retry the same event id after
@@ -841,13 +845,9 @@ an uncertain response. Retention defaults to 24 hours and is bounded to 30 days;
 a duplicate never extends its original retention. Audit and fixed-label receipt
 metrics are emitted; raw payloads and bearer tokens are not logged.
 
-A successful response confirms durable receipt, not workflow consumption. The
-inbox matcher persists one wake signal for a stable logical wait under the
-instance lock. Early and out-of-order occurrences wait for their matching route;
-committed cancellation, terminal status and expired waits prevent new matching.
-The durable Flow adapter, restart delivery acknowledgement and complete T13
-remain open. See [the WP-107 contract and verification](handoffs/gpt/WP-107.md).
-
+A successful response confirms that the event is stored, not that the workflow has
+used it. Section 12.2 describes how it gets there. The contract of the receipt is in
+the [first WP-107 handoff](handoffs/gpt/WP-107.md).
 
 ### 12.1 Required checkpoint commit gate
 
@@ -857,7 +857,7 @@ remain in the existing Quarkus Flow customizer; restore reads are described in
 9.13. A success
 observer receives immutable engine/definition/task-position/iteration identity
 only after the actual writer future succeeds. It is an internal acknowledgement
-seam. So far only the decisions of human tasks go through it.
+seam, through which the events and human decisions of waiting steps go.
 
 The SDK logs and swallows exceptional lifecycle futures. Returning a failed
 future would therefore allow progress without the required checkpoint. On a
@@ -875,13 +875,17 @@ storage recovers; an uncertain in-flight commit needs that same recovery path.
 The gate does not cancel a database operation already executing. Health exposes
 operation/error class/time and counts, never workflow data or credentials.
 
-One refusal does not stop the process: the checkpoint of a workflow whose
-cancellation the registry already records. That workflow must never continue, so
-its checkpoint is obsolete, not lost. The gate holds only this workflow, the
-cancellation removes its engine rows, and all others run on. The refusal counts
-only if the registry row was read under the lock that also orders the
-cancellation. A timeout, a lost or expired lease, a completed or failed instance
-and every storage failure still stop the process.
+Two refusals do not stop the process, because the checkpoint is obsolete, not lost:
+
+- It comes too late for the time limit of its step (12.3). The gate holds only this
+  run of the step.
+- The registry already records the cancellation of the workflow, which must never
+  continue. The gate holds only this workflow, and the cancellation removes its engine
+  rows. This counts only if the registry row was read under the lock that also orders
+  the cancellation.
+
+All other workflows run on. A timeout of the gate, a lost or expired lease, a completed
+or failed instance and every storage failure still stop the process.
 
 Two threads acknowledge the receipts of consumed events after a checkpoint. If
 more work arrives than they and their queue of 16 can take, the threads that wrote
@@ -894,28 +898,175 @@ once (`hashmappinginfoentity`), and the records of the steps refer to it. The
 pinned module could insert it twice, and the duplicate key failed the
 checkpoint. That happened whenever a step exported its own output as the context,
 and sometimes when two parallel steps with the same value ended at the same time.
-`WriteOnceHashFactory` inserts a value only if the workflow does not have it yet.
-It looks in the writer's transaction, which holds the lock of the workflow.
+`WriteOnceHashFactory` inserts a value only if the workflow does not have it yet,
+in the writer's transaction, which holds the lock of the workflow. It does not use
+the entity manager for this. The entity manager would take another connection just
+before the commit and keep it, and the pool would log "Closing 1 open connection(s)
+prior to commit" for each checkpoint with such a value. If the insert fails, the
+checkpoint is rolled back.
 
-Human decisions reach their workflow through the inbox and this gate, also after
-a restart ([human tasks](human-tasks.md), section 8). For external events this is
-partial WP-107 infrastructure: their delivery to the engine and T13 still require
-implementation and process-level proof.
 Repeated steps keep their identity across a restart, except after a failed or
 timed-out one (9.13).
 
-
-CheckpointLifecycleTest also exercises the real pinned SDK event/listen/lifecycle
+`CheckpointLifecycleTest` also exercises the real pinned SDK event/listen/lifecycle
 path: its negative control advances after a failed writer future; the guarded
 case holds the delivered wait before the next task, with no consumption observer
 and unhealthy readiness. This is a regression of the barrier only. In particular,
-TASK_STARTED is a no-op in the JPA writer and cannot establish consumption. Actual
-inbox ACK/replay still requires end-to-end proof, also for a listen in a loop or a
-parallel branch.
-
+TASK_STARTED is a no-op in the JPA writer and cannot establish consumption. The
+tests of the whole way of an event are in 12.5.
 
 Outbox observation health/age and unavailable-sample semantics, candidate
 monitoring configuration and operator runbooks are specified in
 [operational observations](operations-observability.md). Queue counts are repeated
 database-wide observations per replica; never sum them or coerce missing data
 to a healthy zero. Deployment/SLO and full end-to-end tracing gates remain open.
+
+### 12.2 From the inbox to the waiting step
+
+A step waits for an event with `listen`, and the producer addresses the step by its
+name:
+
+```yaml
+- payment:
+    listen:
+      to:
+        one:
+          with:
+            type: order.paid
+          correlate:
+            order:
+              from: ${ .data.order }
+              expect: ${ .order }
+    timeout:
+      after:
+        hours: 4
+```
+
+This step gets the events that are sent to `POST /instances/{id}/events/payment`.
+`correlate` is optional, because the instance and the name already say where an event
+belongs.
+
+**Which steps.** The deployment approves producers for definitions and event types.
+For such a definition and type, only the inbox answers a `listen`. An event of the
+engine's own transport can no longer wake it, whoever sent it. The tenant does not
+matter for this: in a tenant without an approved producer nothing answers the step,
+and the log says so. All other listens work as before. The approvals are read once, at
+the start of the process.
+
+**Which event.** A step takes the first event, in the order of receipt, that has its
+name and type and matches its filter. The event can come before the step waits. Each
+run of the step, for example in a loop, takes the next one. Steps that wait at the same
+time for the same type need different names.
+
+| The step listens to | It goes on with |
+|---|---|
+| `one` | The first event that matches |
+| `any`, without `until` | The one that was received first |
+| `all`, with different types | One event for each type, in the order of receipt |
+
+A step that listens in another way fails when it begins to wait, because the platform
+could not keep these promises. That is a step
+
+- with `foreach` or `until`,
+- with `all` and two filters for the same type, or with the same filter twice,
+- with `correlate` that does not say what it expects (`expect`),
+- that waits for events of approved producers together with other events or people,
+- with more than 128 filters,
+- whose name has more than 96 characters, or others than letters, digits and `. _ : -`.
+
+**Once.** A step takes an event by recording it in the inbox. From then on the event
+belongs to this step, also after a restart, and does not expire any more. The engine's
+record of the completed step commits together with the proof that the event is used
+(12.1). So the workflow goes on once with each event, wherever the process stops. If a
+run of the step ends without having used its event, for example because its time is
+over, the next run of the same step takes it over.
+
+This does not cover what later steps do outside the platform. A plain `call: http` can
+be repeated if the process stops before the call is recorded.
+
+**What is not used.** The producer has got 202 for these events, and they stay in the
+inbox until their retention ends:
+
+- no filter of the step accepts the event;
+- the step has gone on without it and does not run again;
+- the step cannot read it, because it came as `data_base64` and is not JSON. A step with
+  `read: envelope` takes any data;
+- the approval of the producer was withdrawn after the receipt. This also holds for an
+  event that a step had taken but not used.
+
+**After a restart** the workflow waits again and goes on with the events that its step
+had taken. If the process died while it delivered one, this takes about half a minute,
+until the lease of that attempt has ended.
+
+**When.** The process that receives an event delivers it at once if it also runs the
+workflow. Another process that runs the workflow finds it within
+`agentic.events.delivery-interval` (2 seconds; 100 milliseconds to 1 minute). An
+attempt that fails is repeated after 30 seconds. An event waits while its workflow may
+not go on, for example because its delegation grant has ended.
+
+**How long.** A workflow waits for `agentic.reconciler.wait-deadline` at most (9.5), which
+is 24 hours by default, also if the time limit of its step is longer. After that it is
+cancelled. An event that a step has taken has 30 days to reach it.
+
+One thread per process delivers the events, one after the other. In a single
+measurement, with the sender, the application and PostgreSQL on one machine with 4 CPUs,
+it delivered 59 events per second to 400 workflows that each waited for one, and 14 to
+33 per second to one workflow that takes them in a loop.
+
+### 12.3 Time limits of waiting steps
+
+For the engine the checkpoint belongs to the step. If the time limit of the step passes
+during the checkpoint, the workflow goes on as if nothing had come, although the
+checkpoint is committed. The event would then be used up without effect. The platform
+therefore keeps the end of each limit free:
+
+| Time limit of the step | Last delivery, before the end | Last commit, before the end |
+|---|---|---|
+| Up to 10 seconds | 1 second | 0.5 seconds |
+| Longer | A tenth of the limit, but not more than `agentic.persistence.commit-timeout` | Half of that |
+
+- A checkpoint that comes later is rolled back. The step ends by its time limit, and its
+  next run takes the event. Nothing else is held.
+- If the checkpoint is committed in time but the workflow cannot go on before the limit,
+  nobody knows which way it goes. This stops the process like a lost checkpoint (12.1),
+  and the next start continues behind the step.
+- The limits of the steps around it count in the same way. In a `try` that limits the
+  time of its attempts, such a step is refused, because the engine would leave it without
+  telling anyone.
+
+So give a waiting step a limit of several seconds at least, better a minute. With one
+second or less it never gets an event. After a restart the time limit starts again.
+
+Steps that wait for people keep the whole `agentic.persistence.commit-timeout` free.
+
+### 12.4 Signals
+
+| Signal | Name | Labels |
+|---|---|---|
+| Counter | `agentic.events.receipts` | `outcome`: `received`, `duplicate`, `late`, `denied`, `unavailable` |
+| Counter | `agentic.events.deliveries` | `outcome`: `delivered`; `held`, when the workflow may not go on yet or an earlier attempt still owns the step; `error`; `unusable`, when a step cannot read an event |
+| Span | `oa.event.delivery` | `oa.event.schema`, `oa.event.outcome` |
+
+None of them names an event, a producer, a tenant or a workflow. The audit trail has
+these: `event.receive.attempt`, then `event.received`, `event.receive.duplicate`,
+`event.receive.late` or `event.receive.denied`; for a delivery `event.task.claimed`,
+`event.dispatch.attempt` and `event.checkpoint.observed`.
+
+### 12.5 Tests
+
+| Test | Proves |
+|---|---|
+| `ExternalEventWorkflowTest` (app-runtime) | Real workflows over HTTP: early, repeated, late, unreadable and foreign events; `one`, `any` and `all`; loops, parallel branches, a function, steps that gave up; a delegation grant that has ended; events that meet a cancellation or a time limit |
+| `ExternalEventRestartTest` (app-runtime) | The application is stopped at five points between the receipt of an event and the next step, and in the middle of 24 more events. The next start continues each workflow once |
+| `TakenEventsTest` (app-runtime) | Taking, taking over and giving back an event, also at the same time, against PostgreSQL |
+| `InboxCheckpointFinalizerTest` (app-runtime) | Checkpoints that come too late, with and without a next run that has the event already |
+| `GovernedListensTest`, `WaitingStepsTest`, `WaitingLoopTest` | Which listens the platform answers or refuses, time limits, the passes, with the real engine |
+| `JdbcEventInboxTest`, `EventIngressTest`, `EventIngressApiTest` | The receipt, also of late events |
+
+### 12.6 Not built
+
+- `foreach`, `until`, and `all` with several events of the same type.
+- Events that start a workflow.
+- Resolving an event by hand, with the scope `oa.recover`.
+- Removing the content of used events: only events that no step took are redacted.
+- The compensation part of T13. The scenario stays `planned`.

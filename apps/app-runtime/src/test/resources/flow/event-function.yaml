@@ -1,0 +1,27 @@
+# Waits for goods twice, with a function.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: function
+  version: '1.0.0'
+use:
+  functions:
+    waitForGoods:
+      listen:
+        to:
+          one:
+            with:
+              type: goods.received
+do:
+  - goods:
+      call: waitForGoods
+  - moreGoods:
+      call: waitForGoods
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ .[0].name }
