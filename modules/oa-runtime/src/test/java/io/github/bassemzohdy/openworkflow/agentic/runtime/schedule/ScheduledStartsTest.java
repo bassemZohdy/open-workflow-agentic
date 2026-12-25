@@ -133,11 +133,11 @@ class ScheduledStartsTest {
         }
 
         @Override
-        void checked(Key schedule, Instant until) {
+        void checked(Key schedule, Instant since, Instant until) {
             if (unwritable) {
                 throw new StoreUnavailableException("not now", null);
             }
-            checked.put(schedule, until.plusNanos(500).truncatedTo(ChronoUnit.MICROS));
+            checked.replace(schedule, since, until.plusNanos(500).truncatedTo(ChronoUnit.MICROS));
         }
 
         @Override

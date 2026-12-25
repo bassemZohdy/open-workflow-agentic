@@ -1,6 +1,8 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.quarkiverse.flow.recorders.WorkflowApplicationBuilderCustomizer;
 import io.quarkus.arc.Unremovable;
+import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowContextData;
 import io.serverlessworkflow.impl.lifecycle.TaskCompletedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskFailedEvent;
@@ -20,13 +22,24 @@ import java.util.concurrent.TimeUnit;
  * listeners read and write in the database. As long as that takes, no other time limit ends and no other attempt begins,
  * whatever the workflow. The engine goes on in the thread in which its listeners answer, so this one answers in a thread of
  * the application. It hears of whatever the engine does first after a time limit or a delay.
+ *
+ * <p>The thread also passes its class loader on to the threads that go on with the work. It has the one of the thread that
+ * needed it first, which can be a wrong one. A library that looks for its parts there for the first time does not find them,
+ * and then does not work until the end of the process. So the thread gets the class loader of the application.
  */
 @ApplicationScoped
 @Unremovable
-public class TimerThreadGuard implements WorkflowExecutionCompletableListener {
+public class TimerThreadGuard implements WorkflowExecutionCompletableListener, WorkflowApplicationBuilderCustomizer {
 
     /** The name that the JDK gives to this thread. */
     private static final String TIMER = "CompletableFutureDelayScheduler";
+
+    /** Before the engine exists, so that no workflow is earlier. */
+    @Override
+    public void customize(WorkflowApplication.Builder builder) {
+        CompletableFuture.runAsync(() -> Thread.currentThread().setContextClassLoader(TimerThreadGuard.class.getClassLoader()),
+                CompletableFuture.delayedExecutor(0, TimeUnit.NANOSECONDS, Runnable::run)).join();
+    }
 
     /** Before the listeners that take their time. */
     @Override

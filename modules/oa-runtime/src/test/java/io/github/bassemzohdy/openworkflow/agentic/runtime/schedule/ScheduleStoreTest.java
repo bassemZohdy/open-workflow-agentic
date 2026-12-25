@@ -57,7 +57,7 @@ class ScheduleStoreTest {
 
     @Test
     void onlyTheScheduleThatIsNamedAndUnchangedIsForgotten() {
-        store.checked(REPORT, LATE);
+        store.checked(REPORT, EARLY, LATE);
         store.forget(REPORT, EARLY); // Another process has looked at it meanwhile.
         store.forget(REPORT, LATE.plusSeconds(60));
         assertEquals(Map.of(REPORT, LATE, SAME_NAME, EARLY, OTHER_NAME, EARLY), store.checkedUntil());
@@ -66,9 +66,18 @@ class ScheduleStoreTest {
     }
 
     @Test
+    void aCheckMovesOnOnlyTheNoteThatItHasRead() {
+        store.checked(REPORT, EARLY.plusSeconds(60), LATE); // It has read another one than there is now.
+        assertEquals(Map.of(REPORT, EARLY, SAME_NAME, EARLY, OTHER_NAME, EARLY), store.checkedUntil());
+        store.checked(REPORT, EARLY, LATE);
+        store.checked(REPORT, EARLY, LATE.plusSeconds(60));
+        assertEquals(Map.of(REPORT, LATE, SAME_NAME, EARLY, OTHER_NAME, EARLY), store.checkedUntil());
+    }
+
+    @Test
     void aKnownScheduleKeepsWhatItHasMissed() {
         store.begin(REPORT, LATE);
-        store.checked(OTHER_NAME, LATE);
+        store.checked(OTHER_NAME, EARLY, LATE);
         assertEquals(Map.of(REPORT, EARLY, SAME_NAME, EARLY, OTHER_NAME, LATE), store.checkedUntil());
     }
 }

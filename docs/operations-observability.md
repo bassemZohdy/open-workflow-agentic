@@ -149,6 +149,36 @@ the most recent value, while step history retains numeric status. Unknown age
 can appear as an empty curve. Those local replay checks do not certify a deployed
 receiver, private production access or alert delivery.
 Until peer/current PR review and rollout checks pass, all of this is preparation.
-Full structured logs/correlated asynchronous/restart/outbound traces, approved
+Full structured logs, approved
 SLIs/SLOs, collector/sampling/redaction/retention and production dashboard/alert
 verification remain open. No package or acceptance status is promoted.
+
+## Traces of workflows
+
+With tracing on (`quarkus.otel.sdk.disabled=false`, off by default) each workflow that is chosen by the sampler has one trace. Whatever
+later processes do with the workflow belongs to it too, because the start is stored with the instance (`task.instance_trace`).
+
+| Span | What it covers |
+|---|---|
+| `oa.workflow.start` | Accepting and starting the workflow. The other spans are below it |
+| `oa.workflow.step` | One run of a step. The steps of a group are below the group. Effects, models and agents that run inside a step are below the step |
+| `oa.workflow.run` | The whole time from the start to the end, written at the end |
+
+| Attribute | |
+|---|---|
+| `oa.workflow.instance`, `oa.workflow.definition`, `oa.workflow.definition.version` | Which workflow it is |
+| `oa.correlation.id` | The `X-Correlation-ID` of the start request, which the logs of that request contain too |
+| `oa.workflow.step`, `oa.workflow.step.iteration`, `oa.workflow.step.retry` | The place in the definition, and which run of it |
+| `oa.workflow.outcome` | `completed`, `failed`, `cancelled`, or `abandoned` for a step that was still open when its workflow ended |
+| `oa.workflow.error` | The kind of error of the specification, such as `communication`. Other kinds are `other` |
+
+- **No data of the workflow is in the spans:** no input, output, address, tenant, caller or error text. Names from definitions are, and
+  so is the correlation ID, which the caller chooses. Callers should not put personal data in it.
+- **A process that crashes** loses the spans of the steps that run at that moment, and those that it has not sent yet. The steps run
+  again in the next process and get new spans there.
+- **Other services** get the header `traceparent` only if they are named in `agentic.calls.send-traceparent-to`, for example
+  `https://agents.example.com`. The agent interface of this platform continues such a trace if
+  `agentic.observability.accept-agent-traceparent` is on.
+- **Cost:** with tracing on, one row for each sampled workflow, and one database query for each workflow in each process that runs it.
+
+Tests: `WorkflowTracingTest`, `TracingRestartTest`. A real collector has not been tried.

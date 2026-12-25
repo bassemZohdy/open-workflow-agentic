@@ -45,5 +45,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0035](0035-record-a-failure-before-the-workflow-handles-it.md) | Record a failure before the workflow handles it | Proposed; implemented |
 | [0036](0036-call-services-from-workflow-steps-through-the-effect-ledger.md) | Call services from workflow steps through the effect ledger | Proposed; implemented for `call: http` |
 | [0037](0037-bound-the-calls-to-each-service-and-let-the-others-wait.md) | Bound the calls to each service, and let the others wait | Proposed; implemented for `call: http` and `call: openapi` |
+| [0038](0038-limit-the-requests-of-each-caller-and-tenant.md) | Limit the requests of each caller and tenant | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

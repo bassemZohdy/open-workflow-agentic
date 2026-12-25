@@ -30,7 +30,7 @@ jobs:
   java-interop:
     name: keycloak-${{ matrix.profile }}-${{ matrix.evidence }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60 # It runs all other tests as well, which took more than 20 minutes in December 2026.
     strategy:
       fail-fast: false
       matrix:

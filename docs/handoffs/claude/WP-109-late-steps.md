@@ -25,7 +25,10 @@ The build also showed the shared circuit breaker of the HTTP client ([lifecycle,
   can change the context.
 - `CancellationAwareJpaOperations` and `CheckpointingWriter` refuse the record of a step whose workflow has ended (`LateStepException`).
   This is for the short time in which the limit ends while the checkpoint waits. The gate then holds this step only.
-- `TimerThreadGuard` lets a workflow leave the timer thread at the first event after it.
+- `TimerThreadGuard` lets a workflow leave the timer thread at the first event after it. When the engine is built it also gives that
+  thread the class loader of the application. A full build had shown why: the thread still had the class loader of an earlier test
+  application, the first HTTP call after a time limit loaded a part of the fault tolerance library with it, and from then on every call
+  of the process failed. In a deployment this needs a first time limit from a thread with a wrong class loader, which nobody has seen.
 
 ## For whoever upgrades the engine
 

@@ -1,0 +1,16 @@
+# A call with a time limit that no test reaches. The engine reports its cancellation as a timeout.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: patient
+  version: '1.0.0'
+do:
+  - ask:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "ask" }
+        body: {}
+      timeout:
+        after: { minutes: 5 }

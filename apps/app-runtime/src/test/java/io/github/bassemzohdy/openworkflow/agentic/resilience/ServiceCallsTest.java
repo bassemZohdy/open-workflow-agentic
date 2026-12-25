@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Calls that wait for their turn, and answers that are not JSON. */
 @QuarkusTest
@@ -203,6 +204,95 @@ class ServiceCallsTest extends WorkflowApiSupport {
         service.plan("a/ask", new Answer(503, null, ""));
         assertEquals(InstanceStatus.COMPLETED, end(tenant, start("caught", "a")));
         assertEquals("{\"status\":503,\"kind\":\"communication\"}", service.body("a/tell").replace(" ", ""));
+    }
+
+    private double slowed() {
+        return metrics.get("agentic.calls.slowed.services").gauge().value();
+    }
+
+    /** Runs a workflow that handles the error of its first call, and returns what it got. */
+    private String caught(String order, SlowService other) throws Exception {
+        String instance = start(tenant, "load-test/caught", Map.of("service", service.address(order), "other", other.address(order)));
+        assertEquals(InstanceStatus.COMPLETED, end(tenant, instance));
+        return other.body(order + "/tell").replace(" ", "");
+    }
+
+    @Test
+    void aServiceThatIsNotThereGetsOneCallAtATimeUntilItIsBack() throws Exception {
+        int port = service.port();
+        service.close();
+        try (var other = new SlowService()) {
+            for (int i = 0; i < 4; i++) {
+                assertEquals("{\"status\":500,\"kind\":\"communication\"}", caught("a" + i, other));
+            }
+            assertEquals(0, slowed());
+            caught("a4", other);
+            assertEquals(1, slowed());
+
+            service = new SlowService(port);
+            List<String> instances = occupyOne();
+            assertEquals(1, service.requests().size(), "the service gets one call, although it could have two");
+            assertEquals(1, waiting());
+            service.answer();
+            for (String instance : instances) {
+                assertEquals(InstanceStatus.COMPLETED, end(tenant, instance));
+            }
+            assertEquals(0, slowed());
+        }
+    }
+
+    /** Two workflows, one of which waits for the other. */
+    private List<String> occupyOne() throws Exception {
+        service.stopAnswering();
+        List<String> instances = List.of(start("three-calls", "a"), start("three-calls", "b"));
+        until("a call", () -> service.requests().size() == 1 && waiting() == 1);
+        return instances;
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {429, 502, 503, 504})
+    void aServiceThatSaysItDoesNotWorkIsSlowedDown(int status) throws Exception {
+        try (var other = new SlowService()) {
+            for (int i = 0; i < 5; i++) {
+                assertEquals(0, slowed());
+                service.plan("a" + i + "/ask", new Answer(status, "application/json", "{}"));
+                assertEquals("{\"status\":" + status + ",\"kind\":\"communication\"}", caught("a" + i, other));
+            }
+            assertEquals(1, slowed());
+            assertEquals(InstanceStatus.COMPLETED, end(tenant, start("three-calls", "b")));
+            assertEquals(0, slowed(), "it works again");
+        }
+    }
+
+    @Test
+    void anErrorOfTheRequestDoesNotSlowDownTheService() throws Exception {
+        try (var other = new SlowService()) {
+            for (int i = 0; i < 6; i++) {
+                service.plan("a" + i + "/ask", new Answer(i % 2 == 0 ? 500 : 404, "application/json", "{}"));
+                caught("a" + i, other);
+            }
+            assertEquals(0, slowed());
+        }
+    }
+
+    @Test
+    void aServiceIsLeftAloneForAsLongAsItSays() throws Exception {
+        service.plan("a/ask", new Answer(429, "application/json", "{}"));
+        service.planPause("a/ask", "3");
+        try (var other = new SlowService()) {
+            long asked = System.nanoTime();
+            assertEquals("{\"status\":429,\"kind\":\"communication\"}", caught("a", other), "the error itself is not hidden");
+            long begin = System.nanoTime();
+            List<String> instances = List.of(start("three-calls", "b"), start("three-calls", "c"));
+            until("the end of the pause", () -> service.requests().size() > 1);
+            long now = System.nanoTime();
+            assertTrue(now - asked > 3_000_000_000L, "too early: " + (now - asked));
+            assertTrue(now - begin < 4_500_000_000L, "right after the pause, not only with the next sweep: " + (now - begin));
+            for (String instance : instances) {
+                assertEquals(InstanceStatus.COMPLETED, end(tenant, instance));
+            }
+            assertEquals(7, service.requests().size());
+        }
     }
 
     @Test

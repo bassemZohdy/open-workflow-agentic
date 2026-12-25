@@ -41,22 +41,27 @@ class ScheduleStore {
 
     /** The planned times of a new schedule count from now on. A schedule that is known keeps what it has missed. */
     void begin(Key schedule, Instant now) {
-        write(schedule, now, "nothing");
-    }
-
-    /** All planned times up to this one are done with. */
-    void checked(Key schedule, Instant until) {
-        write(schedule, until, "update set checked_until = excluded.checked_until");
-    }
-
-    private void write(Key schedule, Instant until, String ifKnown) {
         Transactions.inTransaction(dataSource, connection -> {
             try (var insert = connection.prepareStatement("insert into task.schedule (tenant, name, checked_until) values (?, ?, ?) "
-                    + "on conflict (tenant, name) do " + ifKnown)) {
+                    + "on conflict (tenant, name) do nothing")) {
                 insert.setString(1, schedule.tenant());
                 insert.setString(2, schedule.name());
-                insert.setTimestamp(3, Timestamp.from(until));
+                insert.setTimestamp(3, Timestamp.from(now));
                 return insert.executeUpdate();
+            }
+        });
+    }
+
+    /** All planned times between these are done with. Nothing happens if somebody else has changed the note meanwhile. */
+    void checked(Key schedule, Instant since, Instant until) {
+        Transactions.inTransaction(dataSource, connection -> {
+            try (var update = connection.prepareStatement(
+                    "update task.schedule set checked_until = ? where tenant = ? and name = ? and checked_until = ?")) {
+                update.setTimestamp(1, Timestamp.from(until));
+                update.setString(2, schedule.tenant());
+                update.setString(3, schedule.name());
+                update.setTimestamp(4, Timestamp.from(since));
+                return update.executeUpdate();
             }
         });
     }

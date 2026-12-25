@@ -85,9 +85,13 @@ public class ScheduledStarts {
         for (Schedules.Schedule schedule : schedules.all()) {
             Instant checkedUntil = rows.remove(schedule.key());
             try {
-                startDue(schedule, checkedUntil == null ? now : checkedUntil, now);
+                if (checkedUntil == null) {
+                    store.begin(schedule.key(), now);
+                    continue;
+                }
+                startDue(schedule, checkedUntil, now);
                 // If the clock was ahead, the times until then come once more. Those that started a workflow do not again.
-                store.checked(schedule.key(), now);
+                store.checked(schedule.key(), checkedUntil, now);
             } catch (RuntimeException failure) {
                 count("failed", 1);
                 boolean known = failure instanceof DefinitionNotFoundException || failure instanceof StartCapacityException;

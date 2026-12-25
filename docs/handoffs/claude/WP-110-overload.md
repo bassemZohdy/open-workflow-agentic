@@ -66,9 +66,38 @@ What this found, and what changed:
 
 The liveness check matters only where a platform watches it. In production, it should restart the process after a few failures.
 
+## Services that fail
+
+A service that fails five times in a row gets one call at a time, and more again with each good answer. `Retry-After` is obeyed for at most
+five minutes. No call is refused for that. `CallQueue` decides, and `ServiceCalls` tells it about each answer and each call without one.
+
+| Test | What it shows |
+|---|---|
+| `CallQueueTest` | When a service is slowed down, left alone, used fully again and forgotten. Random sequences with failures and pauses: no place is lost and no call forgotten |
+| `ServiceCallsTest` | A service that is not there and comes back, the four statuses, errors that do not count, and a pause after which the waiting calls go on at once |
+| `RetryAfterTest` | Seconds, dates and unreadable values |
+
+18 faults were put into copies of the code, one in each. The tests noticed 16 of them at first, and one more after a test was sharpened (a
+good answer that does not end a row of failures). The other one takes away the
+check every five seconds for calls that can go on. It is needed only if the pause of a service begins while its calls wait for a place that
+other services hold, which only an approved call can cause. `CallQueueTest` covers the queue in that case. No test covers the check itself.
+
+## Too many requests
+
+`RequestLimits` gives each caller and each tenant a share ([ADR 0038](../../adr/0038-limit-the-requests-of-each-caller-and-tenant.md)). `CallerContextResolver` asks it after the token has been checked.
+
+| Test | What it shows |
+|---|---|
+| `RequestLimitsTest` | Shares fill up and do not mix, refused requests do not count, 0 means no limit, old callers are forgotten |
+| `RequestLimitsApiTest` | 429 with `Retry-After` and a problem document, no workflow started, the same request works after the pause, other callers and tenants are not affected, requests without a valid token use up nothing |
+
+Eight faults were put into copies of the code. The tests noticed seven at first, and the eighth (a share that grows for ever) after a test
+was extended.
+
 ## Not done
 
 - Limits for each caller or tenant (rate limits). One caller can still fill the queue for all.
-- Circuit breakers for each service, retry budgets that several workflows share, and an answer to `429` with `Retry-After`.
+- Approved calls (`agentic.effects.calls`) do not obey `Retry-After`. They repeat after 1 second, 2 seconds and so on.
+- Budgets for the repetitions of model and agent calls that several workflows share.
 - Overload and outages with several replicas.
 - An answer in another format than JSON or text still fails the step.

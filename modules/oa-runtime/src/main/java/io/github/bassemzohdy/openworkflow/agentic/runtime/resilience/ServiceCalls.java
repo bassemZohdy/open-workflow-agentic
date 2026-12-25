@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import io.quarkiverse.flow.providers.FaultToleranceProvider;
 import io.quarkiverse.flow.providers.HttpClientProvider;
@@ -29,18 +30,28 @@ import io.serverlessworkflow.impl.executors.http.HttpClientResolver;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.client.Client;
+import jakarta.ws.rs.client.ClientRequestContext;
+import jakarta.ws.rs.client.ClientRequestFilter;
+import jakarta.ws.rs.client.ClientResponseContext;
+import jakarta.ws.rs.client.ClientResponseFilter;
+import jakarta.ws.rs.core.HttpHeaders;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
@@ -70,15 +81,19 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     private final Timer waited;
     private final Counter refused;
     private final AtomicBoolean sweeping = new AtomicBoolean();
+    private final Set<String> pausing = ConcurrentHashMap.newKeySet();
+    private final Set<String> traced;
     private final AtomicLong lastWarning = new AtomicLong(System.nanoTime() - NOT_AGAIN_BEFORE);
     private final Set<Client> prepared = Collections.newSetFromMap(new WeakHashMap<>());
 
     @Inject
     public ServiceCalls(ServiceCallSettings settings, EffectCalls ledger, TimeLimitGuard limits, HttpClientProvider clients,
                         FaultToleranceProvider guards, MeterRegistry metrics) {
-        this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent());
+        this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent(), System::nanoTime);
         this.maxConcurrent = settings.maxConcurrent();
         this.maxWaiting = settings.maxWaiting();
+        this.traced = settings.sendTraceparentTo().orElse(List.of()).stream().map(ServiceCalls::service)
+                .collect(Collectors.toUnmodifiableSet());
         if (maxWaiting < 1) {
             throw new IllegalArgumentException("agentic.calls.max-waiting must be at least 1");
         }
@@ -90,6 +105,8 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
                 .description("Calls to outside services that are being made").register(metrics);
         Gauge.builder("agentic.calls.waiting", queue, CallQueue::waiting)
                 .description("Calls to outside services that wait for their turn").register(metrics);
+        Gauge.builder("agentic.calls.slowed.services", queue, CallQueue::slowed)
+                .description("Services that get fewer calls than usual, because they fail").register(metrics);
         this.waited = Timer.builder("agentic.calls.waited")
                 .description("How long calls to outside services had to wait for their turn").register(metrics);
         this.refused = Counter.builder("agentic.calls.refused.starts")
@@ -99,6 +116,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     /** For the container's proxy. */
     protected ServiceCalls() {
         queue = null;
+        traced = null;
         maxConcurrent = 0;
         maxWaiting = 0;
         ledger = null;
@@ -155,6 +173,10 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         synchronized (prepared) {
             if (prepared.add(client)) {
                 client.register(new ReadableAnswers());
+                client.register((ClientResponseFilter) this::observe);
+                if (!traced.isEmpty()) {
+                    client.register((ClientRequestFilter) this::sendTraceparent);
+                }
             }
             return client;
         }
@@ -164,11 +186,44 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         Endpoint endpoint = step.task() instanceof CallHTTP http ? http.getWith().getEndpoint()
                 : ((CallOpenAPI) step.task()).getWith().getDocument().getEndpoint();
         try {
-            URI address = workflow.definition().resourceLoader().uriSupplier(endpoint).apply(workflow, step, input);
-            return address.getScheme() + "://" + address.getHost() + ":" + address.getPort();
+            return service(workflow.definition().resourceLoader().uriSupplier(endpoint).apply(workflow, step, input));
         } catch (RuntimeException unknown) {
             return "unknown"; // The engine finds that out as well, and says what is wrong.
         }
+    }
+
+    private static String service(URI address) {
+        return address.getScheme() + "://" + address.getHost() + ":" + address.getPort();
+    }
+
+    private void sendTraceparent(ClientRequestContext request) {
+        if (traced.contains(service(request.getUri()))) {
+            W3CTraceContextPropagator.getInstance().inject(Context.current(), request, (to, name, value) -> {
+                if ("traceparent".equals(name)) {
+                    to.getHeaders().putSingle(name, value);
+                }
+            });
+        }
+    }
+
+    /** Sees each answer, also those to approved steps. */
+    private void observe(ClientRequestContext request, ClientResponseContext response) {
+        String service = service(request.getUri());
+        switch (response.getStatus()) {
+            case 429, 502, 503, 504 -> {
+                Duration pause = response.getStatus() == 429 || response.getStatus() == 503
+                        ? RetryAfter.of(response.getHeaderString(HttpHeaders.RETRY_AFTER), Clock.systemUTC()) : Duration.ZERO;
+                if (queue.failed(service, pause)) {
+                    slowed(service, "its latest answer has the status " + response.getStatus());
+                }
+            }
+            case 0 -> { } // There was no answer. The call finds out why.
+            default -> queue.answered(service);
+        }
+    }
+
+    private static void slowed(String service, String reason) {
+        LOG.warnf("%s does not work now, so it gets one call at a time until it does: %s", service, reason);
     }
 
     private CompletableFuture<WorkflowModel> begin(Call call) {
@@ -176,13 +231,30 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
             call.make();
         } else {
             sweepLater(call.executor());
+            continueAfterPause(call.service, call.executor());
         }
         return call.answer;
     }
 
     private void done(Call call) {
-        for (Call next : queue.done(call.service)) {
-            next.executor().execute(next.trace.wrap(next::make));
+        make(queue.done(call.service));
+        continueAfterPause(call.service, call.executor());
+    }
+
+    private void make(List<Call> calls) {
+        for (Call call : calls) {
+            call.executor().execute(call.trace.wrap(call::make));
+        }
+    }
+
+    private void continueAfterPause(String service, Executor executor) {
+        Duration pause = queue.pause(service);
+        if (!pause.isZero() && queue.waiting() > 0 && pausing.add(service)) {
+            CompletableFuture.delayedExecutor(pause.toMillis() + 1, TimeUnit.MILLISECONDS, executor).execute(() -> {
+                pausing.remove(service);
+                make(queue.next());
+                continueAfterPause(service, executor); // It can have asked for more time.
+            });
         }
     }
 
@@ -190,6 +262,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         if (sweeping.compareAndSet(false, true)) {
             CompletableFuture.delayedExecutor(SWEEP.toMillis(), TimeUnit.MILLISECONDS, executor).execute(() -> {
                 queue.removeObsolete();
+                make(queue.next());
                 sweeping.set(false);
                 if (queue.waiting() > 0) {
                     sweepLater(executor);
@@ -212,6 +285,15 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
                     queue.busiest());
         }
         return true;
+    }
+
+    private static boolean isWithoutAnswer(Throwable failure) {
+        for (int depth = 0; failure != null && depth < 16; depth++, failure = failure.getCause()) {
+            if (failure instanceof ProcessingException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** One call of a step. */
@@ -251,7 +333,8 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         }
 
         void make() {
-            waited.record(System.nanoTime() - since, TimeUnit.NANOSECONDS);
+            long begin = System.nanoTime();
+            waited.record(begin - since, TimeUnit.NANOSECONDS);
             CompletableFuture<WorkflowModel> result;
             try {
                 result = request.apply(workflow, step, input);
@@ -260,15 +343,25 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
             }
             result.whenComplete((model, failure) -> {
                 try {
-                    done(this);
-                } finally {
-                    if (failure == null) {
-                        answer.complete(model);
-                    } else {
-                        answer.completeExceptionally(failure);
+                    if (isWithoutAnswer(failure) && queue.unanswered(service, begin)) {
+                        slowed(service, "the latest calls got no answer");
                     }
+                } finally {
+                    release(model, failure);
                 }
             });
+        }
+
+        private void release(WorkflowModel model, Throwable failure) {
+            try {
+                done(this);
+            } finally {
+                if (failure == null) {
+                    answer.complete(model);
+                } else {
+                    answer.completeExceptionally(failure);
+                }
+            }
         }
     }
 }

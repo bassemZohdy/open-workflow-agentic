@@ -76,6 +76,7 @@ public class InstanceService {
     // Explicit non-CDI callers retain their supplied/test behavior; the application injects the identity gate.
     @Inject ResumeGate startAuthority = ResumeGate.ALLOW;
     @Inject Backpressure backpressure = () -> false;
+    @Inject WorkflowTracing tracing = WorkflowTracing.off();
     private final LifecycleSettings lifetimeSettings;
     private final DataSource launchLocks;
     private final StartAdmission admission;
@@ -278,7 +279,7 @@ public class InstanceService {
                 }
                 throw new StartCapacityException();
             }
-            try { return startAdmitted(request, reason, actor, onCreate, mine); }
+            try { return tracing.start(() -> startAdmitted(request, reason, actor, onCreate, mine)); }
             finally { admission.release(); }
         } catch (RuntimeException | Error failed) {
             mine.completeExceptionally(failed);
@@ -322,7 +323,8 @@ public class InstanceService {
             throw new DefinitionNotFoundException(request.definition());
         }
         InstanceRecord candidate = InstanceRecord.starting(ids.next(), request, now());
-        InstanceStore.Insertion insertion = store.insertIfAbsent(candidate, reason, actor, pinLifetime(candidate, onCreate));
+        InstanceStore.Insertion insertion = store.insertIfAbsent(candidate, reason, actor,
+                tracing.store(pinLifetime(candidate, onCreate)));
         InstanceRecord row = insertion.record();
         if (!insertion.created()) {
             requireSameStart(row, request);

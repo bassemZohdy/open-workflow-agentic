@@ -51,6 +51,10 @@ public class ProblemDetailMapper implements ExceptionMapper<Throwable> {
                 response.header(HttpHeaders.WWW_AUTHENTICATE, challenge);
             }
         }
+        if (problem.status() == 429 && error instanceof WebApplicationException web && web.getResponse() != null
+                && web.getResponse().getHeaderString(HttpHeaders.RETRY_AFTER) != null) {
+            response.header(HttpHeaders.RETRY_AFTER, web.getResponse().getHeaderString(HttpHeaders.RETRY_AFTER));
+        }
         return response.build();
     }
 

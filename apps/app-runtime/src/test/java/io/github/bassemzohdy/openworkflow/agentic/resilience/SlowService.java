@@ -25,9 +25,12 @@ final class SlowService implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, Answer> answers = new ConcurrentHashMap<>();
+    private final Map<String, String> pauses = new ConcurrentHashMap<>();
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private final List<String> keys = new CopyOnWriteArrayList<>();
     private final Map<String, String> bodies = new ConcurrentHashMap<>();
+    private final Map<String, String> traces = new ConcurrentHashMap<>();
+    private final Map<String, CountDownLatch> gates = new ConcurrentHashMap<>();
     private volatile CountDownLatch gate = new CountDownLatch(0);
 
     SlowService() throws IOException {
@@ -43,11 +46,15 @@ final class SlowService implements AutoCloseable {
                 bodies.put(request, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 requests.add(request);
                 Optional.ofNullable(exchange.getRequestHeaders().getFirst("Idempotency-Key")).ifPresent(keys::add);
-                gate.await(120, TimeUnit.SECONDS);
+                Optional.ofNullable(exchange.getRequestHeaders().getFirst("traceparent")).ifPresent(
+                        trace -> traces.put(request, trace));
+                gates.getOrDefault(request, gate).await(120, TimeUnit.SECONDS);
                 Answer answer = answers.getOrDefault(request, new Answer(200, "application/json", "{}"));
                 if (answer.type() != null) {
                     exchange.getResponseHeaders().add("Content-Type", answer.type());
                 }
+                Optional.ofNullable(pauses.get(request)).ifPresent(
+                        pause -> exchange.getResponseHeaders().add("Retry-After", pause));
                 byte[] body = answer.body().getBytes(
                         String.valueOf(answer.type()).contains("ISO-8859-1") ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(answer.status(), body.length == 0 ? -1 : body.length);
@@ -73,14 +80,25 @@ final class SlowService implements AutoCloseable {
         answers.put(request, answer);
     }
 
+    /** The answer to this request says how long the service wants to be left alone. */
+    void planPause(String request, String retryAfter) {
+        pauses.put(request, retryAfter);
+    }
+
     /** From now on nobody gets an answer. */
     void stopAnswering() {
         gate = new CountDownLatch(1);
     }
 
+    /** This request gets no answer. */
+    void stopAnswering(String request) {
+        gates.put(request, new CountDownLatch(1));
+    }
+
     /** Answers all who wait, and all others at once. */
     void answer() {
         gate.countDown();
+        gates.values().forEach(CountDownLatch::countDown);
     }
 
     /** In the order in which they came, as order/what. */
@@ -91,6 +109,11 @@ final class SlowService implements AutoCloseable {
     /** Those of the requests that had one. */
     List<String> keys() {
         return List.copyOf(keys);
+    }
+
+    /** Null if the request had none. */
+    String traceparent(String request) {
+        return traces.get(request);
     }
 
     String body(String request) {

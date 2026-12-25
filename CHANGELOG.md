@@ -1,5 +1,15 @@
 # Changelog
 
+- Fix: work that goes on after a time limit uses the class loader of the application. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart. (WP-109)
+
+- Trace workflows. With tracing on, the start, each step and the whole run of a workflow form one trace, also if another process goes on with it after a crash. The spans carry the instance, the place in the definition and the correlation ID, but no data of the workflow. Named services can continue the trace (`agentic.calls.send-traceparent-to`). Tracing stays off by default. (WP-112, M16, migration V77_21)
+
+- A check of the schedules no longer overwrites a note that has changed since the check read it. No planned time was lost by that, but a test that changed the note at that moment failed. (WP-109)
+
+- Limit the requests of one caller to 100 a second and those of one tenant to 300, with bursts of five seconds' worth. Above that the answer is 429 with `Retry-After`, and nothing has happened. `agentic.requests.*` changes the limits, and 0 turns one off. Clients that send more, for example event producers, need a higher limit. (WP-110, ADR 0038)
+
+- Give a failing service time to recover. After five failures in a row (no answer, or the status 429, 502, 503 or 504) one process makes one call at a time to it, and more again with each good answer. If the service sends `Retry-After`, it gets no call for that time, but for at most five minutes. No call fails because of this; it only waits longer. `agentic.calls.slowed.services` counts these services. (WP-110, M07)
+
 - Create the engine's HTTP client at the start of the application. The first service calls did it, and when two came at the same time, one could fail together with its workflow. (WP-110, M07)
 
 - Recover from a database outage. A process that lost a checkpoint has to be replaced, but only its readiness check said so. Now its liveness check fails as soon as the database works again, so that a platform restarts it, and not before. A database that is silent no longer blocks a process for good: a login may take 10 seconds and an answer 5 minutes. Requests get 503 instead of 500 while the database cannot be reached. Tests stop the process and the database while many workflows run: all of them complete. (WP-110, M07)

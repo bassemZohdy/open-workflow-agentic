@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.serverlessworkflow.api.WorkflowFormat;
@@ -14,13 +15,17 @@ import io.serverlessworkflow.impl.lifecycle.WorkflowCompletedEvent;
 import io.serverlessworkflow.impl.lifecycle.WorkflowExecutionCompletableListener;
 import io.serverlessworkflow.impl.lifecycle.WorkflowFailedEvent;
 import io.serverlessworkflow.impl.lifecycle.WorkflowStatusEvent;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -111,5 +116,30 @@ class TimerThreadGuardTest {
         }
         assertTrue(busy.heard.contains(next), next + " is not among " + busy.heard);
         assertEquals(List.of(), busy.blocking, "no time limit ended meanwhile; heard: " + busy.heard);
+    }
+
+    @Test
+    void workThatComesFromTheTimerFindsTheClassesOfTheApplication() throws Exception {
+        try (var ofAnother = new URLClassLoader(new URL[0], null)) {
+            inTimer(() -> {
+                Thread.currentThread().setContextClassLoader(ofAnother);
+                return null;
+            });
+            new TimerThreadGuard().customize(WorkflowApplication.builder());
+            assertSame(TimerThreadGuard.class.getClassLoader(), inTimer(() -> Thread.currentThread().getContextClassLoader()));
+        }
+    }
+
+    private static <T> T inTimer(Callable<T> work) throws Exception {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        CompletableFuture.delayedExecutor(0, TimeUnit.NANOSECONDS, Runnable::run).execute(() -> {
+            try {
+                assertEquals("CompletableFutureDelayScheduler", Thread.currentThread().getName());
+                result.complete(work.call());
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        });
+        return result.get(10, TimeUnit.SECONDS);
     }
 }

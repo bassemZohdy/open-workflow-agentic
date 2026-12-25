@@ -113,11 +113,24 @@ workflow was refused for 5 seconds, also to services that worked. It is now off.
 A service that did not answer was worse. Each call occupied a thread, and about 210 waiting workflows stopped the whole process until a
 restart. Now one process makes a limited number of calls at the same time, for each service and in all. The others wait without a thread,
 new starts are refused when too many wait, and a call ends after five minutes without an answer. T17 shows this with the delivered
-settings. WP-110 stays partial: rate limits for callers, circuit breakers for each service, retry budgets, and overload with several
-replicas are open. See [lifecycle, 9.19](lifecycle.md) and the [handoff](handoffs/claude/WP-110-overload.md).
+settings. See [lifecycle, 9.19](lifecycle.md) and the [handoff](handoffs/claude/WP-110-overload.md).
+
+A service that fails again and again gets one call at a time until it works, and if it says how long to wait (`Retry-After`), it is left
+alone for up to five minutes. No call fails because of that. One caller can send 100 requests a second to one process and one tenant 300;
+above that the answer is 429 with the time to wait ([lifecycle, 9.20](lifecycle.md),
+[ADR 0038](adr/0038-limit-the-requests-of-each-caller-and-tenant.md)). These numbers are defaults that the owner still has to confirm.
+
+WP-110 stays partial: shared retry budgets for models and agents, and overload with several replicas, are open.
 
 Tests also stop the process and the database while many workflows run, and all workflows complete. After a lost checkpoint a process must
 be replaced. Its liveness check asks for that as soon as the database works again. This helps only where a platform watches the check.
+
+## Traces of workflows (WP-112)
+
+If a deployment turns tracing on, each sampled workflow has one trace with its start, its steps and its end, also if another process goes
+on with it. The spans contain no data of the workflow. Services that the deployment names can continue the trace. Tracing stays off by
+default, and nobody has tried a real collector yet. See [observability](operations-observability.md) and the
+[handoff](handoffs/claude/WP-112-workflow-tracing.md).
 
 ## Faults that stopped the whole process
 
@@ -130,9 +143,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,908 tests, no failures, errors or skips (one test class was corrected and its part of the build repeated) |
-| By part | Contracts 240, runtime 1,329, test support 204, application 1,114, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,951 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,355, test support 204, application 1,131, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |

@@ -623,7 +623,7 @@ Flow waits for its listeners before it runs a step, and again when the step has 
 
 The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
 
-After a time limit, and after the delay of a retry, Flow goes on in the only timer thread of the JVM. While a listener worked there, for example on a checkpoint, no other time limit in the process could end. `TimerThreadGuard`, also among the first listeners, lets the workflow go on in a thread of the application.
+After a time limit, and after the delay of a retry, Flow goes on in the only timer thread of the JVM. While a listener worked there, for example on a checkpoint, no other time limit in the process could end. `TimerThreadGuard`, also among the first listeners, lets the workflow go on in a thread of the application. It also gives the timer thread the class loader of the application, because the work that comes from there keeps it. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart.
 
 Limits:
 
@@ -700,7 +700,8 @@ The engine occupies a thread for each call until the service has answered. `Serv
 
 - **A waiting call is no failure.** But the time counts for the `timeout` of the step. If that is over before its turn, the call is not made. The same holds for a workflow that has ended.
 - **After a restart** the waiting steps run again. Their service was not asked before.
-- **What to watch:** `agentic.calls.running`, `agentic.calls.waiting`, `agentic.calls.waited` (how long) and `agentic.calls.refused.starts`. When starts are refused, the log names the service that most calls wait for, at most once a minute.
+- **A service that fails gets fewer calls, and no call fails because of that.** After five failures in a row it gets one call at a time. Each good answer doubles that, up to the usual limit. A failure is no answer at all, or the status 429, 502, 503 or 504; other errors belong to the single request. If the answer 429 or 503 has `Retry-After`, the service gets no call for that time, but for at most 5 minutes. The step whose call failed gets the error as before, and its `try` can handle or repeat it. The repetition goes through the same queue.
+- **What to watch:** `agentic.calls.slowed.services`, `agentic.calls.running`, `agentic.calls.waiting`, `agentic.calls.waited` (how long) and `agentic.calls.refused.starts`. When starts are refused, the log names the service that most calls wait for, at most once a minute.
 
 **Answers that are not JSON.** If a service succeeds without content, for example with 204, the result of the step is `null`. A `text/*` answer is a string. Before, both failed the step although the service had done its work. Other formats still fail it.
 
@@ -710,7 +711,25 @@ The engine occupies a thread for each call until the service has answered. `Serv
 
 **The first calls.** The engine's HTTP client exists before the first workflow starts. Before, the first calls created it, and in one test run one of two simultaneous calls failed.
 
-Tests: `OverloadTest` (T17), `OverloadRestartTest`, `DatabaseOutageTest`, `SilentDatabaseTest`, `FirstCallTest`, `ServiceCallsTest`, `SilentServiceTest`, `CallQueueTest`.
+Tests: `OverloadTest` (T17), `OverloadRestartTest`, `DatabaseOutageTest`, `SilentDatabaseTest`, `FirstCallTest`, `ServiceCallsTest`, `SilentServiceTest`, `CallQueueTest`, `RetryAfterTest`.
+
+### 9.20 Too many requests
+
+One caller, or one tenant, cannot take all the time of the application ([ADR 0038](adr/0038-limit-the-requests-of-each-caller-and-tenant.md)). Who sends more than their share gets 429 with `Retry-After` in seconds, and nothing has happened. The same request can be sent again.
+
+| Setting | Default | |
+|---|---|---|
+| `agentic.requests.per-caller` | `100` | Requests a second from one caller of a tenant. `0` for no limit |
+| `agentic.requests.per-tenant` | `300` | The same for all callers of a tenant together. `0` for no limit |
+| `agentic.requests.burst-seconds` | `5` | After a quiet time so many seconds' worth can come at once, by default 500 and 1,500 requests |
+
+- **All interfaces that need a caller count together:** starts, reads, events, human tasks, operations, agents and the audit trail. Health checks and metrics have no limit.
+- **Only verified callers count.** A request without a valid token gets 401 and uses up nobody's share. A flood of those has to be stopped before it reaches the application.
+- **Each process counts for itself.** Three replicas together take up to three times as many.
+- An operator shares the limit of the tenant with its other callers. If a tenant is over its limit, a cancellation can get 429 as well and has to be repeated.
+- **What to watch:** `agentic.requests.refused` with the tag `limit` (`caller` or `tenant`).
+
+Tests: `RequestLimitsTest`, `RequestLimitsApiTest`.
 
 ## 10. Outbox and projection (WP-105b)
 

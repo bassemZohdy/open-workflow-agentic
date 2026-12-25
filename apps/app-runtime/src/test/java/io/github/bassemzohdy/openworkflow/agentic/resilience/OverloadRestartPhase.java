@@ -44,6 +44,10 @@ class OverloadRestartPhase extends WorkflowApiSupport {
     public static class Service implements QuarkusTestResourceLifecycleManager {
         private static volatile SlowService service;
 
+        static SlowService service() {
+            return service;
+        }
+
         @Override
         public Map<String, String> start() {
             try {

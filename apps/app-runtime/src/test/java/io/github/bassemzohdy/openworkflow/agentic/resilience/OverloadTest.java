@@ -58,10 +58,11 @@ class OverloadTest extends WorkflowApiSupport {
                 starts.add(() -> {
                     for (;;) { // As the API asks for: the same key again, until it is accepted.
                         var answer = as("bob", tenant, "oa.operate").body(request).post("/instances");
-                        if (answer.statusCode() != 503) {
+                        if (answer.statusCode() == 503) {
+                            refused.incrementAndGet();
+                        } else if (answer.statusCode() != 429) { // So many requests of one caller are too many as well.
                             return answer.then().statusCode(202).extract().path("id");
                         }
-                        refused.incrementAndGet();
                         Thread.sleep(100);
                     }
                 });
