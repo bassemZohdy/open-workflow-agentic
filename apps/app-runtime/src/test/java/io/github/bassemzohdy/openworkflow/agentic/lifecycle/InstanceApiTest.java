@@ -190,6 +190,19 @@ class InstanceApiTest {
         assertEquals(0, engine.prepares());
     }
 
+    /** With such a key a caller could take the place of a start by a schedule or an event that is still to come. */
+    @Test
+    void aCallerCannotUseTheKeysOfThePlatform() {
+        String tenant = newTenant();
+        String hash = "0123456789abcdef".repeat(4);
+        for (String own : List.of("schedule-", "event-", "retry-")) {
+            post(tenant, standardBody(own + hash)).statusCode(400);
+        }
+        assertEquals(0, engine.prepares());
+        post(tenant, standardBody("schedule-" + hash.substring(1))).statusCode(202);
+        post(tenant, standardBody("my-schedule-" + hash)).statusCode(202);
+    }
+
     @Test
     void anotherTenantCannotReadTheInstanceAndTheIdDoesNotLeak() {
         String owner = newTenant();

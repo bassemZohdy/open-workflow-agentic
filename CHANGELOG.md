@@ -1,5 +1,13 @@
 # Changelog
 
+- Start workflows at fixed times. The deployment names the definition, the version, the timetable with its time zone, the input and the service in whose name the workflow runs (`agentic.schedule.starts`). Each planned time starts one workflow, also after a crash and with several processes. After an outage only the latest missed time does, and the audit trail names the others. No schedule is approved by default. Migration V77.18 adds the table `task.schedule`. See [docs/lifecycle.md](docs/lifecycle.md), section 13.
+
+- Run a timed job again within a minute of a crash. If a process died while it ran one, this job was blocked for 30 to 40 minutes, also for the other processes. That held for the sweep that closes and escalates human tasks, the expiry of grants, the clean-up of the event inbox and the check of the audit chains. `quarkus.db-scheduler.heartbeat-interval` is now 5 seconds.
+
+- Do not start with a workflow definition that has its own `schedule`. The engine ignored the times in it without a message, and an event in it started workflows past the registry, without owner, policy decision or audit. Approve the times or events in the settings instead.
+
+- Refuse a start over the API with a key that only the platform makes (`event-`, `retry-` or `schedule-` and 64 hexadecimal digits), with 400. With such a key somebody could take the place of a start that was still to come.
+
 - Let a step that ends after its time limit change nothing. If a service answered too late, its answer still counted: it could change the context of the workflow, and after a restart the workflow went on behind the step instead of in the `catch`. If the workflow had already ended, the late answer stopped all workflows of the process until a restart. Now a late result has no effect in the workflow, and the log names the step. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
 
 - Keep time limits exact while the database is slow. After a time limit or the delay of a retry, the engine went on in the only timer thread of the JVM. Until the next checkpoint was stored, no other time limit in the process could end.

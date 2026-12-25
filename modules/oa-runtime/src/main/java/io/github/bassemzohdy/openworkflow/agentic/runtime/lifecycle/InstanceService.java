@@ -21,6 +21,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Pattern;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -48,6 +49,9 @@ public class InstanceService {
 
     /** The actor of changes that the runtime makes by itself. */
     public static final Subject RUNTIME_ACTOR = new Subject(SubjectKind.SERVICE, "agentic-runtime");
+
+    /** Keys that the platform makes itself, for retries, events and planned times. */
+    private static final Pattern OWN_KEY = Pattern.compile("(retry|event|schedule)-[0-9a-f]{64}");
 
     static final String REASON_REQUESTED = "start.requested";
     static final String REASON_PREPARED = "engine.instance.prepared";
@@ -113,6 +117,24 @@ public class InstanceService {
         this.lifetimeSettings = Objects.requireNonNull(settings, "settings");
         this.launchLocks = launchLocks;
         this.admission = Objects.requireNonNull(admission, "admission");
+    }
+
+    /**
+     * The service in whose name a workflow runs that no caller of the API started.
+     *
+     * @throws IllegalArgumentException the id belongs to the platform, which owns no workflow
+     */
+    public static Subject serviceOwner(String id) {
+        Subject owner = new Subject(SubjectKind.SERVICE, id);
+        if (owner.equals(RUNTIME_ACTOR) || id.startsWith("system:")) {
+            throw new IllegalArgumentException("the platform itself owns no workflow");
+        }
+        return owner;
+    }
+
+    /** Whether only the platform uses such a key. With it a caller could take the place of a start that is still to come. */
+    public static boolean isOwnKey(String idempotencyKey) {
+        return OWN_KEY.matcher(idempotencyKey).matches();
     }
 
     private static DataSource locksFor(InstanceStore store) {

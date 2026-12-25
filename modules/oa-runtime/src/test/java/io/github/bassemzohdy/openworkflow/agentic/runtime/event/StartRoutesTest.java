@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.HumanDecisionWake;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
@@ -37,7 +38,10 @@ class StartRoutesTest {
     }
 
     private static void refused(EventIngressSettings settings, String what) {
-        assertThrows(IllegalArgumentException.class, () -> new EventPolicyProducer().validateBindings(null, settings), what);
+        var refused = assertThrows(IllegalArgumentException.class, () -> new EventPolicyProducer().validateBindings(null, settings),
+                what);
+        assertTrue(settings.starts().size() > 256 || refused.getMessage().startsWith("agentic.events.starts.start-"),
+                refused.getMessage());
     }
 
     @Test

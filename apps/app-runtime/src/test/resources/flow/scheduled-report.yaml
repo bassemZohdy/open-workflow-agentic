@@ -1,0 +1,15 @@
+# Writes the report of the time that it was planned for.
+document:
+  dsl: '1.0.0'
+  namespace: schedule-test
+  name: report
+  version: '1.0.0'
+do:
+  - write:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ "report of " + $workflow.input.plannedTime }

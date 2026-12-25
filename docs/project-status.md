@@ -60,6 +60,23 @@ registry now shows that the engine had not begun it, and the workflow is started
 This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
 before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
 
+## Starts at fixed times (WP-105)
+
+The deployment can now have workflows started at fixed times, with a time zone for each timetable. Each planned time starts one workflow,
+also after a crash. If the application was down, only the latest missed time does. A definition that brings its own `schedule` keeps the
+application from starting: the engine ignored the times in it without a message, and an event in it started workflows that nobody was
+responsible for. See [lifecycle, 13](lifecycle.md),
+[ADR 0034](adr/0034-start-workflows-at-fixed-times-only-from-approved-schedules.md) and the
+[handoff](handoffs/claude/WP-105-scheduled-starts.md).
+
+A timed job whose process dies now runs again within a minute. Before, it was blocked for 30 to 40 minutes, for example the sweep that
+escalates human tasks.
+
+With this, workflows start by API, event and schedule. WP-105 stays partial: the effect ledger is not yet used when unfinished work is
+repeated, and T16 is not automated. The owner still has to confirm rules 1 and 4 of ADR 0034.
+
+**Not active in the shipped configuration:** no schedule is approved.
+
 ## Time limits of steps and groups (WP-109)
 
 When a group of steps ran out of time and the workflow went another way, the engine still ran the rest of the group. After a retry

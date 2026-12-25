@@ -1,0 +1,4 @@
+document: { dsl: '1.0.0', namespace: unusable, name: own-schedule-after, version: '1.0.0' }
+schedule: { after: { minutes: 5 } }
+do:
+  - work: { set: { result: done } }

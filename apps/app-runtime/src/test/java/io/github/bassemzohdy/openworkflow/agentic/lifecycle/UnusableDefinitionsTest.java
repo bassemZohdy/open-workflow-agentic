@@ -20,6 +20,11 @@ class UnusableDefinitionsTest {
                 + "[unusable:started-by-a-person, unusable:started-by-a-person:1.0.0], "
                 + "java.lang.IllegalArgumentException: a listen for a human decision can only name the event type "
                 + "io.openworkflow.human.decision.v1 and the source urn:openworkflow:human-decision="
-                + "[unusable:other-human-decision, unusable:other-human-decision:1.0.0]}"), printed);
+                + "[unusable:other-human-decision, unusable:other-human-decision:1.0.0], "
+                + "remove its \"schedule\", and approve the times with agentic.schedule.starts or the events with agentic.events.starts="
+                + "[unusable:own-schedule-after, unusable:own-schedule-after:1.0.0, "
+                + "unusable:own-schedule-cron, unusable:own-schedule-cron:1.0.0, "
+                + "unusable:own-schedule-event, unusable:own-schedule-event:1.0.0, "
+                + "unusable:own-schedule-every, unusable:own-schedule-every:1.0.0]}"), printed);
     }
 }

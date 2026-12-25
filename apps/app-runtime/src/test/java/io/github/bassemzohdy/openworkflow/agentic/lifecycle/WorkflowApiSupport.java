@@ -51,7 +51,11 @@ public abstract class WorkflowApiSupport {
     }
 
     protected static <T> T until(String what, Callable<T> look) throws Exception {
-        long limit = System.nanoTime() + PATIENCE.toNanos();
+        return until(what, PATIENCE, look);
+    }
+
+    protected static <T> T until(String what, Duration patience, Callable<T> look) throws Exception {
+        long limit = System.nanoTime() + patience.toNanos();
         for (T found = look.call();; found = look.call()) {
             if (found != null && !Boolean.FALSE.equals(found)) {
                 return found;

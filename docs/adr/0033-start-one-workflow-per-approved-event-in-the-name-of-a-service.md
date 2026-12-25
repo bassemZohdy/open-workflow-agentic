@@ -50,4 +50,4 @@ The pinned engine can start a workflow by itself when an event comes, if the def
 
 For the product owner: confirm that a repeat is judged by its content only (rule 3), and that these workflows run in the name of a service, so that nobody is excluded from their human tasks as the initiator (rule 4).
 
-Not decided here: starts at fixed times, one workflow for several events, and what happens to definitions that have a `schedule`.
+Not decided here: one workflow for several events. Starts at fixed times, and what happens to definitions that have a `schedule`: [ADR 0034](0034-start-workflows-at-fixed-times-only-from-approved-schedules.md).

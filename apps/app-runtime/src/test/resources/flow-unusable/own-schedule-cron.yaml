@@ -1,0 +1,4 @@
+document: { dsl: '1.0.0', namespace: unusable, name: own-schedule-cron, version: '1.0.0' }
+schedule: { cron: '0 6 * * *' }
+do:
+  - work: { set: { result: done } }

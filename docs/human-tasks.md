@@ -198,7 +198,7 @@ In the last two cases the task is due a little earlier still, by a tenth of the 
 - **Nobody is notified.** The next person sees the task in their list.
 - The time is fixed when the task opens. Tasks that were opened without one, also those from before V77.16, are escalated by people only.
 
-**A scheduled sweep does both**, one run at a time across all replicas: it sets overdue tasks to `EXPIRED` and tasks that no workflow waits for to `CANCELLED`, and then escalates. If it is late, for example because the application was down:
+**A scheduled sweep does both**, one run at a time across all replicas: it sets overdue tasks to `EXPIRED` and tasks that no workflow waits for to `CANCELLED`, and then escalates. If it is late, for example because the application was down or stopped in the middle of a sweep:
 
 - Closing late does no harm, because such a task cannot be decided anyway.
 - An escalation comes later too, and one step at a time: the next person still has the full time. An overdue task is closed, not escalated.

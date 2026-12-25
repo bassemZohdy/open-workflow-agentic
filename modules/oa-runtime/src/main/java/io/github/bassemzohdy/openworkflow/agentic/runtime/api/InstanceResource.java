@@ -136,6 +136,9 @@ public class InstanceResource {
                     new DefinitionRef(body.definitionId(), body.definitionVersion()),
                     body.input() == null ? Map.of() : body.input(),
                     body.idempotencyKey());
+            if (InstanceService.isOwnKey(request.idempotencyKey())) {
+                throw new IllegalArgumentException("the idempotency key is reserved for the platform");
+            }
         } catch (IllegalArgumentException | NullPointerException e) {
             throw new WebApplicationException("the request is not valid: " + e.getMessage(),
                     Response.Status.BAD_REQUEST);

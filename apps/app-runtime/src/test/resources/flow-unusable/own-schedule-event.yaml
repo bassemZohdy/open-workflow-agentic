@@ -1,0 +1,4 @@
+document: { dsl: '1.0.0', namespace: unusable, name: own-schedule-event, version: '1.0.0' }
+schedule: { on: { one: { with: { type: order.created } } } }
+do:
+  - work: { set: { result: done } }

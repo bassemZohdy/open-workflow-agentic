@@ -284,7 +284,7 @@ A repair that fails does not keep the others from being done. It is logged, coun
 
 ### 9.4 Warm-up
 
-**The application starts only if it can use each of its workflow definitions.** Before anything else, `DefinitionCheck` loads them all. If one cannot be loaded, the application does not start, and the message names every such definition and the reason. Flow alone only logs a warning and serves the others. Then a start of this workflow gets 422, and its running workflows are not restored. If loading a definition needs something from the network, the application does not start until that is there.
+**The application starts only if it can use each of its workflow definitions.** Before anything else, `DefinitionCheck` loads them all. If one cannot be loaded, the application does not start, and the message names every such definition and the reason. Flow alone only logs a warning and serves the others. Then a start of this workflow gets 422, and its running workflows are not restored. If loading a definition needs something from the network, the application does not start until that is there. A definition with its own `schedule` is refused as well (section 13).
 
 No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
 
@@ -1188,11 +1188,8 @@ The content of the event is removed like that of other events that no step took,
 knows the event for `agentic.inbox.tombstone-retention` (90 days) longer. After that a
 repeat still finds its workflow, but gets 409 if another version is approved by then.
 
-A definition can also name events or times in its own `schedule`. Do not use it for now.
-With `on` the engine starts the workflow by itself, in memory only. Such a workflow has no
-row in the registry, no owner, no policy decision and no audit, and any workflow that emits
-a fitting event can start it. The times (`every`, `cron` and `after`) have no effect, and
-nothing says so.
+A definition cannot name these events itself, with `schedule`. The application does not
+start then (section 13).
 
 ### 12.7 Not built
 
@@ -1202,3 +1199,85 @@ nothing says so.
 - Resolving an event by hand, with the scope `oa.recover`.
 - Removing the content of used events: only events that no step took are redacted.
 - The compensation part of T13. The scenario stays `planned`.
+
+## 13. Starts at fixed times
+
+The deployment can have workflows started at fixed times:
+
+```properties
+agentic.schedule.starts.daily-report.tenant=tenant-1
+agentic.schedule.starts.daily-report.definition=agentic/daily-report
+agentic.schedule.starts.daily-report.version=1.0.0
+agentic.schedule.starts.daily-report.owner=reporting
+agentic.schedule.starts.daily-report.cron=0 0 6 ? * MON-FRI
+agentic.schedule.starts.daily-report.zone=Europe/Berlin
+agentic.schedule.starts.daily-report.input={"recipients":["finance"]}
+agentic.schedule.starts.daily-report.time-field=plannedTime
+```
+
+The workflow runs in the name of the service `owner`, without delegated rights, like one
+that an event starts (12.6). `input` is optional and has to be a JSON object. With
+`time-field` this field of the input gets the planned time, as `2026-12-25T05:00:00Z`. Use
+this time in the workflow instead of the present one, because a start can be late. The
+entries are read once, at the start of the process. If one of them cannot be used, the
+application does not start, and the message names the entry.
+
+**Timetable.** `cron` is a Quartz expression with six or seven fields, beginning with the
+seconds. The second has to be fixed, so a workflow starts at most once a minute. `zone` is
+the time zone of the expression, by default UTC. When the clock is put forward, a time of
+day that does not exist that day is left out. When it is put back, a time that is planned
+once a day counts once, and an hourly timetable counts both hours. There are no holidays.
+
+**When it starts.** `agentic.schedule.check-cron` says when the platform looks for times
+that have come, by default at the beginning of each minute. So the workflow of 06:00:30
+starts at 06:01. After a crash during such a check the next one can take up to 50 seconds
+longer ([ADR 0013](adr/0013-use-db-scheduler-for-time-based-triggers.md)).
+
+**Once.** The tenant, the name of the entry and the planned time identify a start. There is
+one workflow for it, however many processes look at it. The name is part of it: an entry
+with a new name is a new schedule.
+
+**After an outage** only the latest of the missed times starts a workflow, as soon as the
+application runs again. The others are not made up for. The log has a warning, and the
+audit record of the start has their number and the first of them. If the application was
+down for a week, the daily report is written once.
+
+**New and changed entries.** The times of a new entry count from the first start of the
+application with it. If an entry is changed, the times since the last check count by the new
+timetable. If it is removed for more than a day and then comes back, it counts as new.
+
+**If a start fails**, the time stays due, and every check tries again until a later time
+takes its place. That is the case if the definition is not deployed, if too many workflows
+are starting, or if database or audit are not available. Other schedules are not held up.
+A workflow that is stored but was interrupted is started by the reconciler (9.2, 9.15).
+
+A workflow is also started if the one of the time before still runs.
+
+**Definitions with their own `schedule`** are refused: the application does not start, and
+the message names them. The engine would ignore the times (`every`, `cron`, `after`)
+without a word. With `on` it would start the workflow by itself, in memory only, whenever
+another workflow emits a fitting event: without a row in the registry, an owner, a policy
+decision or audit. Remove the `schedule` and approve the times or events in the settings.
+
+A caller of the API cannot use a key that the platform makes itself (`schedule-`, `event-`
+or `retry-` and 64 hexadecimal digits). The start gets 400. Otherwise somebody could take
+the place of a start that is still to come.
+
+| Signal | Name | Labels |
+|---|---|---|
+| Counter | `agentic.schedule.starts` | `outcome`: `started`; `duplicate`, when the time had its workflow already; `missed`, once for each time that was not made up for; `failed`, once for each attempt |
+| Audit | `schedule.started` | The planned time, the workflow, whether it is new, the missed times and a hash of the entry |
+
+The start is in the history of the instance with the reason `start.schedule` and the
+service `system:schedule`.
+
+| Test | Proves |
+|---|---|
+| `TimetableTest` | Which expressions are accepted; the times when the clock changes, in several zones; each time is due once, whenever somebody looks |
+| `ScheduledStartsTest` | One start for each time, after an outage, a changed entry, a wrong clock, and a failure of each part; which entries are accepted |
+| `ScheduledWorkflowTest` (app-runtime) | The running application starts real workflows by itself and makes up for a missed time; a missing definition holds up nothing else |
+| `ScheduleRestartTest` (app-runtime) | The process is stopped after a start and before the time is noted, and another time passes while it is down: one workflow for each |
+| `UnusableDefinitionsTest` (app-runtime) | The application does not start with a definition that has its own `schedule`, whichever kind |
+
+Not built: skipping a time while the workflow before still runs, a latest time for a late
+start, calendars with holidays (requirement H14), and changing schedules without a restart.

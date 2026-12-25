@@ -3,7 +3,6 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.common.CanonicalEncoder;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
-import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.DefinitionRef;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceService;
 import java.net.URI;
@@ -37,25 +36,29 @@ final class StartRoutes {
             throw new IllegalArgumentException("too many events that start a workflow");
         }
         settings.starts().forEach((name, start) -> {
-            Event event = new Event(Checks.requireText("start tenant", start.tenant(), 256),
-                    new Subject(start.kind(), start.subject()),
-                    Checks.requireText("start source", start.source(), 1024), Checks.requireText("start type", start.type(), 256));
-            URI.create(event.source());
-            if (ProducerBindings.reserved(event.source(), Set.of(event.type()))) {
-                throw new IllegalArgumentException("a human decision cannot start a workflow: agentic.events.starts." + name);
-            }
-            Subject owner = new Subject(SubjectKind.SERVICE, start.owner());
-            if (owner.equals(InstanceService.RUNTIME_ACTOR) || owner.id().startsWith("system:")) {
-                throw new IllegalArgumentException("the platform itself owns no workflow: agentic.events.starts." + name);
-            }
-            if (routes.put(event, new Route(new DefinitionRef(start.definition(), start.version()), owner)) != null) {
-                throw new IllegalArgumentException("another entry starts a workflow with the same event: agentic.events.starts."
-                        + name);
+            try {
+                add(start);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException("agentic.events.starts." + name + ": " + invalid.getMessage(), invalid);
             }
         });
         var encoder = new CanonicalEncoder("oa.event.starts.v1").number(routes.size());
         routes.entrySet().stream().map(StartRoutes::fingerprint).sorted().forEach(encoder::text);
         hash = CanonicalEncoder.sha256Hex(encoder.toBytes());
+    }
+
+    private void add(EventIngressSettings.Start start) {
+        Event event = new Event(Checks.requireText("start tenant", start.tenant(), 256),
+                new Subject(start.kind(), start.subject()),
+                Checks.requireText("start source", start.source(), 1024), Checks.requireText("start type", start.type(), 256));
+        URI.create(event.source());
+        if (ProducerBindings.reserved(event.source(), Set.of(event.type()))) {
+            throw new IllegalArgumentException("a human decision cannot start a workflow");
+        }
+        Subject owner = InstanceService.serviceOwner(start.owner());
+        if (routes.put(event, new Route(new DefinitionRef(start.definition(), start.version()), owner)) != null) {
+            throw new IllegalArgumentException("another entry starts a workflow with the same event");
+        }
     }
 
     private static String fingerprint(Map.Entry<Event, Route> entry) {
