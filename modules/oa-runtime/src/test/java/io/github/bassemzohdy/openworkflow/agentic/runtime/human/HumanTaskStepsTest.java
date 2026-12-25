@@ -26,7 +26,7 @@ class HumanTaskStepsTest {
                              String policy, String assignee) {
         return new Step(tenant, "agentic/human-test", "1", position, title, instructions, risk,
                 SeparationObligation.INITIATOR_MUST_NOT_ACT, policy, "7", Optional.ofNullable(assignee), Optional.empty(),
-                Duration.ofHours(1), HumanTaskSettings.Rejection.STOP);
+                Optional.empty(), Duration.ofHours(1), HumanTaskSettings.Rejection.STOP);
     }
 
     private static String refusal(Step step) {
@@ -42,6 +42,8 @@ class HumanTaskStepsTest {
         assertDoesNotThrow(() -> HumanTaskSteps.of(Settings.of(GOOD.dueIn(Duration.ofSeconds(1)).escalatingTo(
                 IntStream.range(0, 16).mapToObj(i -> "person-" + i).toArray(String[]::new)))));
         assertDoesNotThrow(() -> HumanTaskSteps.of(Settings.of(GOOD.dueIn(Duration.ofDays(30)))));
+        assertDoesNotThrow(() -> HumanTaskSteps.of(Settings.of(GOOD.escalatingTo("bob")
+                .escalatingAfter(Duration.ofSeconds(1)).dueIn(Duration.ofMillis(1_001)))));
     }
 
     @Test
@@ -66,6 +68,15 @@ class HumanTaskStepsTest {
             refusal(bad);
         }
         assertTrue(refusal(GOOD.dueIn(Duration.ZERO)).contains("due-in"));
+        Step escalating = GOOD.escalatingTo("bob");
+        for (Step bad : List.of(
+                GOOD.escalatingAfter(Duration.ofMinutes(1)),
+                GOOD.escalatingTo().escalatingAfter(Duration.ofMinutes(1)),
+                escalating.escalatingAfter(Duration.ofMillis(999)),
+                escalating.escalatingAfter(Duration.ofDays(30).plusSeconds(1)).dueIn(Duration.ofDays(30)),
+                escalating.escalatingAfter(Duration.ofHours(1)))) {
+            assertTrue(refusal(bad).contains("escalate-after"));
+        }
     }
 
     @Test

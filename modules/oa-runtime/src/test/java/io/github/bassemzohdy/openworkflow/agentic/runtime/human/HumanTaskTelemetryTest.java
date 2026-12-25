@@ -109,6 +109,24 @@ class HumanTaskTelemetryTest {
         }
     }
 
+    /** What the platform does by itself has names of its own, so nobody takes it for the work of people. */
+    @Test
+    void anEscalationByThePlatformIsNotCountedAsOneByAPerson() throws Exception {
+        try (HumanTaskDatabase database = new HumanTaskDatabase()) {
+            Step step = Step.approved().assignedTo(ALICE).escalatingTo("carol").escalatingAfter(Duration.ofMinutes(1));
+            HumanTaskLifecycle lifecycle = new HumanTaskLifecycle(database.dataSource(), HumanTaskDatabase.Settings.of(step),
+                    telemetry);
+            RetainedHumanTask task = lifecycle.open(database.waiting(BOB));
+            database.age(task, Duration.ofMinutes(1));
+            assertEquals(1, lifecycle.escalateUndecided());
+            database.update("update inbox.delivery set state = 'CANCELLED' where instance_id = ?", task.instanceId().value());
+            assertEquals(1, lifecycle.closeEnded());
+        }
+        assertEquals(Map.of("agentic.human.actions action=open outcome=recorded", 1.0,
+                "agentic.human.actions action=auto_escalate outcome=recorded", 1.0,
+                "agentic.human.actions action=close outcome=recorded", 1.0), counted());
+    }
+
     @Test
     void brokenTelemetryChangesNothing() {
         SimpleMeterRegistry broken = new SimpleMeterRegistry() {

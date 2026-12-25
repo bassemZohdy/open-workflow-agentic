@@ -28,8 +28,9 @@ import javax.sql.DataSource;
 import org.jboss.logging.Logger;
 
 /**
- * What the platform itself does with human tasks: it opens the one that a workflow wait needs, and closes those that
- * ended (WP-106, docs/human-tasks.md). It has no endpoint. Opening a task gives nobody permission to act on it.
+ * What the platform itself does with human tasks: it opens the one that a workflow wait needs, escalates those that nobody
+ * decided in time, and closes those that ended (WP-106 and WP-109, docs/human-tasks.md). It has no endpoint. Getting a task
+ * from the platform gives nobody permission to act on it.
  */
 @ApplicationScoped
 @Transactional(Transactional.TxType.NOT_SUPPORTED)
@@ -94,10 +95,13 @@ public class HumanTaskLifecycle {
         Instant deadline = register(connection, wait);
         Instant now = now();
         Instant due = due(now, step.dueIn(), deadline);
+        if (step.escalateAfter() != null && !now.plus(step.escalateAfter()).isBefore(due)) {
+            LOG.warnf("human task %s is due before it would be escalated: the wait of its step is too short", id.value());
+        }
         RetainedHumanTask task = new RetainedHumanTask(wait.tenant(), id, wait.instanceId(), wait.key(),
                 wait.task().digest(), 0, HumanTaskStatus.OPEN, step.title(), step.instructions(), origin.initiator(),
-                origin.agent(), null, step.riskTier(), step.separation(), step.policy(), step.escalationPath(), 0, now,
-                due);
+                origin.agent(), null, step.riskTier(), step.separation(), step.policy(), step.escalationPath(), 0,
+                step.escalateAfter(), now, now, due);
         if (step.assignee() != null) {
             if (store.mayHold(connection, task, step.assignee())) {
                 task = task.heldBy(step.assignee());
@@ -106,7 +110,9 @@ public class HumanTaskLifecycle {
             }
         }
         store.insert(connection, task);
-        store.record(connection, transition(task, task.version(), Kind.OPENED, null, task.status(), null), task.instanceId());
+        store.record(connection, new HumanTaskTransition(task.tenant(), task.id(), task.version(), Kind.OPENED, null,
+                task.status(), null, task.assignee(), task.escalationLevel(), PLATFORM, null, null, null, null,
+                UlidGenerator.shared().next(), now), task.instanceId());
         return task;
     }
 
@@ -147,54 +153,91 @@ public class HumanTaskLifecycle {
      * @return how many tasks were closed
      */
     public int closeEnded() {
-        int closed = 0;
+        return sweep("close", "closed", store::ended, this::close);
+    }
+
+    /**
+     * Gives the tasks that somebody has had for too long to the next person on their approved path. Everyone who gets a task
+     * has the full time again, but never longer than until the due time. A task goes one step further only, however late this
+     * is. When nobody is left on the path, it stays where it is.
+     *
+     * @return how many tasks were escalated
+     */
+    public int escalateUndecided() {
+        return sweep("auto_escalate", "escalated", store::undecided, this::escalate);
+    }
+
+    /** Finds the next tasks that need a change, after this one. */
+    private interface Search {
+        List<HumanTaskStore.TaskKey> after(Connection connection, HumanTaskStore.TaskKey last, int limit)
+                throws SQLException;
+    }
+
+    /** Changes one task whose rows are locked, or finds that it does not need this any more. */
+    private interface Change {
+        boolean of(Connection connection, RetainedHumanTask task, Optional<HumanTaskStatus> end) throws SQLException;
+    }
+
+    /** One change in each transaction. A task that cannot be changed does not keep the others from it. */
+    private int sweep(String action, String done, Search search, Change change) {
+        int changed = 0;
         HumanTaskStore.TaskKey last = null;
         for (int batch = 0; batch < MAX_BATCHES; batch++) {
             HumanTaskStore.TaskKey after = last;
             List<HumanTaskStore.TaskKey> found = HumanTaskStore.read(dataSource,
-                    connection -> store.ended(connection, after, BATCH));
-            for (HumanTaskStore.TaskKey ended : found) {
-                closed += close(ended) ? 1 : 0;
+                    connection -> search.after(connection, after, BATCH));
+            for (HumanTaskStore.TaskKey task : found) {
+                try {
+                    changed += telemetry.observe(action, recorded -> recorded ? "recorded" : "unchanged",
+                            () -> HumanTaskStore.write(dataSource, connection -> locked(connection, task, change))) ? 1 : 0;
+                } catch (HumanTaskException failed) {
+                    LOG.warnf(failed, "human task %s could not be %s; the next sweep tries again", task.task().value(), done);
+                }
             }
             if (found.size() < BATCH) {
                 break;
             }
             last = found.getLast();
         }
-        return closed;
+        return changed;
     }
 
-    private boolean close(HumanTaskStore.TaskKey ended) {
-        try {
-            return telemetry.observe("close", done -> done ? "recorded" : "unchanged", () -> HumanTaskStore.write(
-                    dataSource, connection -> close(connection, ended)));
-        } catch (HumanTaskException failed) {
-            LOG.warnf(failed, "human task %s could not be closed; the next sweep tries again", ended.task().value());
-            return false;
-        }
-    }
-
-    private boolean close(Connection connection, HumanTaskStore.TaskKey ended) throws SQLException {
-        RetainedHumanTask seen = store.find(connection, ended.tenant(), ended.task()).orElseThrow();
+    private boolean locked(Connection connection, HumanTaskStore.TaskKey key, Change change) throws SQLException {
+        RetainedHumanTask seen = store.find(connection, key.tenant(), key.task()).orElseThrow();
         // The wait of a task never changes, so it can be locked first, in the inbox order.
         Optional<HumanTaskStatus> end = store.endOf(connection, seen);
-        RetainedHumanTask task = store.lock(connection, ended.tenant(), ended.task()).orElseThrow();
-        if (end.isEmpty() || !task.active()) {
+        RetainedHumanTask task = store.lock(connection, key.tenant(), key.task()).orElseThrow();
+        return task.active() && change.of(connection, task, end);
+    }
+
+    private boolean close(Connection connection, RetainedHumanTask task, Optional<HumanTaskStatus> end)
+            throws SQLException {
+        return end.isPresent() && advance(connection, task,
+                end.get() == HumanTaskStatus.EXPIRED ? Kind.EXPIRED : Kind.CANCELLED, end.get(), task.assignee(),
+                task.escalationLevel());
+    }
+
+    private boolean escalate(Connection connection, RetainedHumanTask task, Optional<HumanTaskStatus> end)
+            throws SQLException {
+        Instant at = task.escalatesAt();
+        if (end.isPresent() || at == null || !store.passed(connection, at)) {
             return false;
         }
-        Kind kind = end.get() == HumanTaskStatus.EXPIRED ? Kind.EXPIRED : Kind.CANCELLED;
-        HumanTaskTransition next = transition(task, task.version() + 1, kind, task.status(), end.get(), task.assignee());
+        Optional<HumanTaskStore.Escalation> next = store.escalation(connection, task);
+        return next.isPresent() && advance(connection, task, Kind.ESCALATED, HumanTaskStatus.IN_PROGRESS,
+                next.get().person(), next.get().level());
+    }
+
+    private boolean advance(Connection connection, RetainedHumanTask task, Kind kind, HumanTaskStatus to, Subject assignee,
+                            int level) throws SQLException {
+        HumanTaskTransition next = new HumanTaskTransition(task.tenant(), task.id(), task.version() + 1, kind,
+                task.status(), to, task.assignee(), assignee, level, PLATFORM, null, null, null, null,
+                UlidGenerator.shared().next(), now());
         if (!store.advance(connection, task, next)) {
             return false;
         }
         store.record(connection, next, task.instanceId());
         return true;
-    }
-
-    private HumanTaskTransition transition(RetainedHumanTask task, long version, Kind kind, HumanTaskStatus from,
-                                           HumanTaskStatus to, Subject fromAssignee) {
-        return new HumanTaskTransition(task.tenant(), task.id(), version, kind, from, to, fromAssignee, task.assignee(),
-                task.escalationLevel(), PLATFORM, null, null, null, null, UlidGenerator.shared().next(), now());
     }
 
     private Instant now() {

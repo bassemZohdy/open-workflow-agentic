@@ -51,6 +51,6 @@ New: `CancelRestartTest`, `RecordedEndTest`, `EndWithoutStartTest`, `EngineEndMi
 
 ## Not done
 
-- Several replicas, escalation timers, role grants and T12: see the remaining tasks of WP-109.
+- Several replicas, role grants and T12: see the remaining tasks of WP-109. Escalation timers have a [handoff of their own](WP-109-escalation-timers.md).
 - An overdue wait that the engine could not restore still becomes `FAILED`.
 - **Rolling update:** the version before V77.15 does not record ends. It must be stopped before the new one starts.

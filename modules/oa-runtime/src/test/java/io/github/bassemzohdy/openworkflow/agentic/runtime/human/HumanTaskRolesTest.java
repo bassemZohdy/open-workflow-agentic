@@ -84,6 +84,13 @@ class HumanTaskRolesTest {
                         Duration.ofSeconds(30)).orElseThrow().claim();
                 assertEquals(HumanWakeStage.Result.STAGED, HumanWakeStageTest.stage(restricted, decision, wait, claim));
 
+                RetainedHumanTask undecided = database.open(BOB, Step.approved().assignedTo(ALICE).escalatingTo("carol")
+                        .escalatingAfter(Duration.ofMinutes(1)));
+                database.age(undecided, Duration.ofMinutes(1));
+                assertEquals(1, lifecycle.escalateUndecided());
+                assertEquals("carol", database.text("select assignee_id from human.task where task_id = ?",
+                        undecided.id().value()));
+
                 RetainedHumanTask ended = database.open(BOB, Step.approved().assignedTo(ALICE).dueIn(Duration.ofSeconds(1)));
                 Thread.sleep(1_100);
                 assertTrue(lifecycle.closeEnded() >= 1);
@@ -93,6 +100,7 @@ class HumanTaskRolesTest {
                 for (String refused : List.of("update human.task set title = 'other'",
                         "update human.task set due_at = due_at + interval '1 day'",
                         "update human.task set initiator_id = 'other'", "update human.task set separation = 'NONE'",
+                        "update human.task set escalate_after_ms = 1000",
                         "delete from human.task", "truncate human.task cascade",
                         "update human.transition set reason = 'other'", "delete from human.transition",
                         "update human.decision set outcome = 'REJECT'", "delete from human.decision",

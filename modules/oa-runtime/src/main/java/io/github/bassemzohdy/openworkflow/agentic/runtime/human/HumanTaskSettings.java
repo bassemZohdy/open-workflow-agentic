@@ -20,7 +20,10 @@ public interface HumanTaskSettings {
     @WithDefault("policy/human-tasks")
     String policyFolder();
 
-    /** When tasks that are overdue or no longer waited for are closed. A task is unusable from its due time anyway. */
+    /**
+     * When tasks that are overdue or no longer waited for are closed, and tasks that nobody decided in time are escalated. A
+     * task is unusable from its due time anyway.
+     */
     @WithDefault("0 * * * * ?")
     String sweepCron();
 
@@ -72,6 +75,9 @@ public interface HumanTaskSettings {
 
         /** User ids to escalate to, in order. */
         Optional<List<String>> escalationPath();
+
+        /** How long somebody can have the task before it goes to the next one on the path. Without it only people escalate. */
+        Optional<Duration> escalateAfter();
 
         /** How long people have. The workflow wait's own deadline applies when it is earlier. */
         @WithDefault("PT24H")

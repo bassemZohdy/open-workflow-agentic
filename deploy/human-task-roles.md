@@ -1,8 +1,8 @@
 # Human task permissions
 
-Apply migration V77.14 first. Replace `__HUMAN_TASK_ROLE__` in
+Apply migration V77.16 first. Replace `__HUMAN_TASK_ROLE__` in
 [human-task-grants.sql](sql/human-task-grants.sql) with the approved role identifier, then apply it as the migration
-owner. The role opens and closes tasks, runs the human task API and delivers decisions to their workflows
+owner. The role opens, escalates and closes tasks, runs the human task API and delivers decisions to their workflows
 ([human tasks](../docs/human-tasks.md)). The runtime has one datasource, so this is the role of the runtime.
 
 | Table | Permission |
@@ -36,5 +36,5 @@ The template creates no credentials, removes no earlier or inherited grants and 
 non-owner, non-elevated role and check its effective permissions in the actual deployment.
 
 `HumanTaskRolesTest` applies this exact template and the privileges above to a fresh restricted role on real PostgreSQL. It
-opens, routes, decides, reads, releases and closes tasks with that role, and shows that the database refuses everything else. It does
+opens, routes, escalates, decides, reads, releases and closes tasks with that role, and shows that the database refuses everything else. It does
 not cover what follows the release, and it does not prove deployed permissions.

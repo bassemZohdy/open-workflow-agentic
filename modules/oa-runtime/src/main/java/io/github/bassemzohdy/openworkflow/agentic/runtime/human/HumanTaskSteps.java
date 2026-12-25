@@ -10,6 +10,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskSettings.Rejection;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,14 +23,17 @@ final class HumanTaskSteps {
 
     static final int MAX_STEPS = 256;
     static final int MAX_ESCALATIONS = 16;
-    static final Duration MAX_DUE = Duration.ofDays(30);
+    static final Duration MIN_TIME = Duration.ofSeconds(1);
+    static final Duration MAX_TIME = Duration.ofDays(30);
 
     /** The workflow wait a step applies to. */
     private record Key(String tenant, String definition, String version, String position) {
     }
 
+    /** {@code assignee} and {@code escalateAfter} can be null. */
     record Step(String title, String instructions, RiskTier riskTier, SeparationObligation separation, PolicyRef policy,
-                Subject assignee, List<String> escalationPath, Duration dueIn, Rejection onRejection) {
+                Subject assignee, List<String> escalationPath, Duration escalateAfter, Duration dueIn,
+                Rejection onRejection) {
     }
 
     private final Map<Key, Step> steps;
@@ -70,17 +74,25 @@ final class HumanTaskSteps {
             throw new IllegalArgumentException("escalation-path has at most " + MAX_ESCALATIONS + " different people");
         }
         path.forEach(person -> new Subject(SubjectKind.USER, person));
-        Duration dueIn = Objects.requireNonNull(step.dueIn(), "due-in");
-        if (dueIn.compareTo(Duration.ofSeconds(1)) < 0 || dueIn.compareTo(MAX_DUE) > 0) {
-            throw new IllegalArgumentException("due-in must be from 1 second to " + MAX_DUE.toDays() + " days");
+        Duration dueIn = time("due-in", step.dueIn());
+        Duration escalateAfter = step.escalateAfter().map(after -> time("escalate-after", after)).orElse(null);
+        if (escalateAfter != null && (path.isEmpty() || escalateAfter.compareTo(dueIn) >= 0)) {
+            throw new IllegalArgumentException("escalate-after needs an escalation-path, and must be shorter than due-in");
         }
         return new Step(Checks.requireText("title", step.title(), HumanTask.MAX_TITLE_LENGTH),
                 Checks.requireText("instructions", step.instructions(), HumanTask.MAX_INSTRUCTIONS_LENGTH),
                 Objects.requireNonNull(step.riskTier(), "risk-tier"),
                 Objects.requireNonNull(step.separation(), "separation"),
                 new PolicyRef(step.policyId(), step.policyVersion()),
-                step.assignee().map(person -> new Subject(SubjectKind.USER, person)).orElse(null), path, dueIn,
-                Objects.requireNonNull(step.onRejection(), "on-rejection"));
+                step.assignee().map(person -> new Subject(SubjectKind.USER, person)).orElse(null), path, escalateAfter,
+                dueIn, Objects.requireNonNull(step.onRejection(), "on-rejection"));
+    }
+
+    private static Duration time(String name, Duration time) {
+        if (Objects.requireNonNull(time, name).compareTo(MIN_TIME) < 0 || time.compareTo(MAX_TIME) > 0) {
+            throw new IllegalArgumentException(name + " must be from 1 second to " + MAX_TIME.toDays() + " days");
+        }
+        return time.truncatedTo(ChronoUnit.MILLIS);
     }
 
     /** The step approved for this wait of this tenant, or empty: then nobody may be asked. */

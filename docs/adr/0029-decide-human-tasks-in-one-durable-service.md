@@ -21,7 +21,7 @@ Four facts shaped the design:
 
 ## Decision
 
-1. **One service makes every change a person asks for.** `HumanTaskService` decides, routes, withdraws and reads. `HumanTaskLifecycle` does what the platform does by itself: open and close. The REST resource only translates. The prototype classes are replaced, not kept beside it.
+1. **One service makes every change a person asks for.** `HumanTaskService` decides, routes, withdraws and reads. `HumanTaskLifecycle` does what the platform does by itself: open, escalate and close. The REST resource only translates. The prototype classes are replaced, not kept beside it.
 2. **Retained facts, not the request, are judged.** Initiator and agent come from the instance registry and its grants; risk tier, separation and escalation path come from an approved step. A request names only an id, a version, an action and, where it applies, a target person and a text.
 3. **No lock while the policy is asked.** The facts are read, judged, and compared again under lock in the writing transaction. Any difference refuses the request.
 4. **A person's change, its history row and its audit event commit together.** For a decision, so do the decision and its wake-up. The database repeats these rules at commit, so that a bug or a direct write cannot get around them.
@@ -34,6 +34,7 @@ Four facts shaped the design:
 11. **A rejection stops the workflow, unless the approved step says otherwise.** A definition that forgets to look at the outcome must not carry out rejected work. With `CONTINUE` the definition gets the outcome and has to tell the two apart. A rejection that can no longer reach its step stops the workflow in any case. An approval that can no longer reach its step has no effect.
 12. **A repeated step is a new question.** Loops, retries and a question that ran out get a new task and a new wait. After a restart, a question that can still be answered keeps its task.
 13. **Unsupported definitions fail early.** A listen for a human decision that the platform cannot answer exactly once stops the application or fails its step. A step that nobody approved, that has too little time or that is in a sub-workflow asks nobody, and the log says so.
+14. **Time moves a task up the approved path, if the step says so** (WP-109). The time is approved with the step and counts from the last change of the task, so each person has all of it. A late sweep moves a task one step, not several. The database refuses an escalation by the platform that comes too early or leaves the path. No timer is stored: the history says when the time began.
 
 ## Consequences
 
@@ -65,4 +66,4 @@ Four facts shaped the design:
 
 For the product owner: the scope names; whether an initiator may withdraw a task that they may not decide; which scope claims a task; who may read; who approves the risk policy that a step names; and whether a rejection stops the workflow. [Human tasks](../human-tasks.md), section 12, lists what the code does until then.
 
-Not decided here: escalation by timer, questions from sub-workflows, and retention.
+Not decided here: how people learn that they got a task, questions from sub-workflows, and retention.

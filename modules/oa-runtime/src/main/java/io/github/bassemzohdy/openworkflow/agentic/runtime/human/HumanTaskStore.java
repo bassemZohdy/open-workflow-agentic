@@ -18,6 +18,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -30,8 +32,8 @@ import javax.sql.DataSource;
 import org.jboss.logging.Logger;
 
 /**
- * SQL of the {@code human} schema (V77_12) on a connection whose transaction the caller owns. The database repeats the
- * rules: an unrecorded, unordered or incomplete change does not commit. Nothing here authorizes anyone.
+ * SQL of the {@code human} schema (V77_12 and later) on a connection whose transaction the caller owns. The database repeats
+ * the rules: an unrecorded, unordered or incomplete change does not commit. Nothing here authorizes anyone.
  */
 final class HumanTaskStore {
 
@@ -42,6 +44,10 @@ final class HumanTaskStore {
     record TaskKey(String tenant, Ulid task) {
     }
 
+    /** Who gets a task that is escalated, and how much of its path is used up then. */
+    record Escalation(Subject person, int level) {
+    }
+
     private static final Logger LOG = Logger.getLogger(HumanTaskStore.class);
     private static final String UNIQUE_VIOLATION = "23505";
     private static final String CHECK_VIOLATION = "23514";
@@ -49,7 +55,9 @@ final class HumanTaskStore {
     private static final String TASK_COLUMNS = """
             t.tenant, t.task_id, t.instance_id, t.wait_key, t.occurrence, t.version, t.status, t.title, t.instructions,
             t.initiator_kind, t.initiator_id, t.agent_kind, t.agent_id, t.assignee_id, t.risk_tier, t.separation,
-            t.policy_id, t.policy_version, t.escalation_path, t.escalation_level, t.created_at, t.due_at
+            t.policy_id, t.policy_version, t.escalation_path, t.escalation_level, t.escalate_after_ms, t.created_at,
+            t.due_at, coalesce((select h.occurred_at from human.transition h where h.tenant = t.tenant
+                                   and h.task_id = t.task_id and h.version = t.version), t.created_at) as changed_at
             """;
 
     private static final String TRANSITION_COLUMNS = """
@@ -108,7 +116,14 @@ final class HumanTaskStore {
 
     /** As {@link #find}, holding the row until the transaction ends. The wait must be locked first. */
     Optional<RetainedHumanTask> lock(Connection connection, String tenant, Ulid task) throws SQLException {
-        return one(connection, " where t.tenant = ? and t.task_id = ? for update", tenant, task.value());
+        try (PreparedStatement lock = connection.prepareStatement(
+                "select 1 from human.task where tenant = ? and task_id = ? for update")) {
+            lock.setString(1, tenant);
+            lock.setString(2, task.value());
+            lock.executeQuery().close();
+        }
+        // This statement would not see the history of a version that was committed while it waited for the lock.
+        return find(connection, tenant, task);
     }
 
     /** The task that a listen occurrence already has, whatever its state. */
@@ -232,6 +247,18 @@ final class HumanTaskStore {
         return !task.separatedFrom(person) && workerKind(connection, task, person.id()).isEmpty();
     }
 
+    /** The next person on the approved path who may hold the task, if any is left. Entries that may not are used up. */
+    Optional<Escalation> escalation(Connection connection, RetainedHumanTask task) throws SQLException {
+        List<String> path = task.escalationPath();
+        for (int level = task.escalationLevel(); level < path.size(); level++) {
+            Subject next = person(path.get(level));
+            if (!next.equals(task.assignee()) && mayHold(connection, task, next)) {
+                return Optional.of(new Escalation(next, level + 1));
+            }
+        }
+        return Optional.empty();
+    }
+
     /** Who started the instance and which agent acts for them, from the platform's own records. */
     record Origin(Subject initiator, Subject agent) {
     }
@@ -258,8 +285,8 @@ final class HumanTaskStore {
         try (PreparedStatement insert = connection.prepareStatement("""
                 insert into human.task (tenant, task_id, instance_id, wait_key, occurrence, version, status, title,
                     instructions, initiator_kind, initiator_id, agent_kind, agent_id, assignee_id, risk_tier, separation,
-                    policy_id, policy_version, escalation_path, escalation_level, created_at, due_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    policy_id, policy_version, escalation_path, escalation_level, escalate_after_ms, created_at, due_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             insert.setString(1, task.tenant());
             insert.setString(2, task.id().value());
@@ -281,8 +308,9 @@ final class HumanTaskStore {
             insert.setString(18, task.riskPolicy().policySetVersion());
             insert.setArray(19, connection.createArrayOf("text", task.escalationPath().toArray()));
             insert.setInt(20, task.escalationLevel());
-            insert.setTimestamp(21, Timestamp.from(task.createdAt()));
-            insert.setTimestamp(22, Timestamp.from(task.dueAt()));
+            insert.setObject(21, task.escalateAfter() == null ? null : task.escalateAfter().toMillis(), Types.BIGINT);
+            insert.setTimestamp(22, Timestamp.from(task.createdAt()));
+            insert.setTimestamp(23, Timestamp.from(task.dueAt()));
             insert.executeUpdate();
         }
     }
@@ -457,15 +485,51 @@ final class HumanTaskStore {
                         or i.status in ('CANCEL_REQUESTED', 'CANCELLED', 'COMPLETED', 'FAILED'))
                  order by t.tenant, t.task_id limit ?
                 """)) {
-            select.setString(1, after == null ? "" : after.tenant());
-            select.setString(2, after == null ? "" : after.task().value());
-            select.setInt(3, limit);
-            try (ResultSet rows = select.executeQuery()) {
-                List<TaskKey> ended = new ArrayList<>();
-                while (rows.next()) {
-                    ended.add(new TaskKey(rows.getString(1), Ulid.parse(rows.getString(2))));
-                }
-                return List.copyOf(ended);
+            return page(select, after, limit);
+        }
+    }
+
+    /**
+     * Active tasks that somebody has had for too long, in key order after {@code after}: their time for an escalation passed
+     * since the last change. Leaves out those with nobody else on the path, who would come up again in every sweep.
+     */
+    List<TaskKey> undecided(Connection connection, TaskKey after, int limit) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select t.tenant, t.task_id
+                  from human.task t
+                  join human.transition h on h.tenant = t.tenant and h.task_id = t.task_id and h.version = t.version
+                 where t.status in ('OPEN', 'IN_PROGRESS') and (t.tenant, t.task_id) > (?, ?)
+                   and t.escalate_after_ms is not null
+                   and h.occurred_at + t.escalate_after_ms * interval '1 millisecond' <= clock_timestamp()
+                   and t.due_at > clock_timestamp()
+                   and exists (select 1 from unnest(t.escalation_path) with ordinality as next (person, place)
+                                where next.place > t.escalation_level and next.person is distinct from t.assignee_id
+                                  and (t.separation = 'NONE' or next.person <> t.initiator_id))
+                 order by t.tenant, t.task_id limit ?
+                """)) {
+            return page(select, after, limit);
+        }
+    }
+
+    private static List<TaskKey> page(PreparedStatement select, TaskKey after, int limit) throws SQLException {
+        select.setString(1, after == null ? "" : after.tenant());
+        select.setString(2, after == null ? "" : after.task().value());
+        select.setInt(3, limit);
+        try (ResultSet rows = select.executeQuery()) {
+            List<TaskKey> found = new ArrayList<>();
+            while (rows.next()) {
+                found.add(new TaskKey(rows.getString(1), Ulid.parse(rows.getString(2))));
+            }
+            return List.copyOf(found);
+        }
+    }
+
+    /** Whether this time has passed by the clock of the database, which also checks it. */
+    boolean passed(Connection connection, Instant time) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("select ? <= clock_timestamp()")) {
+            select.setTimestamp(1, Timestamp.from(time));
+            try (ResultSet row = select.executeQuery()) {
+                return row.next() && row.getBoolean(1);
             }
         }
     }
@@ -512,6 +576,7 @@ final class HumanTaskStore {
     }
 
     private static RetainedHumanTask task(ResultSet row) throws SQLException {
+        long escalateAfter = row.getLong("escalate_after_ms");
         return new RetainedHumanTask(row.getString("tenant"), Ulid.parse(row.getString("task_id")),
                 Ulid.parse(row.getString("instance_id")), row.getString("wait_key"), row.getString("occurrence"),
                 row.getLong("version"), HumanTaskStatus.valueOf(row.getString("status")), row.getString("title"),
@@ -520,7 +585,8 @@ final class HumanTaskStore {
                 RiskTier.valueOf(row.getString("risk_tier")), SeparationObligation.valueOf(row.getString("separation")),
                 new PolicyRef(row.getString("policy_id"), row.getString("policy_version")),
                 List.of((String[]) row.getArray("escalation_path").getArray()), row.getInt("escalation_level"),
-                row.getTimestamp("created_at").toInstant(), row.getTimestamp("due_at").toInstant());
+                escalateAfter == 0 ? null : Duration.ofMillis(escalateAfter), row.getTimestamp("created_at").toInstant(),
+                row.getTimestamp("changed_at").toInstant(), row.getTimestamp("due_at").toInstant());
     }
 
     private static HumanTaskTransition transition(ResultSet row) throws SQLException {

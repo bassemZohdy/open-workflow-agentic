@@ -37,6 +37,7 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
     static final String PORT = "HUMAN_RESTART_PORT";
     static final String IDP_PORT = "HUMAN_RESTART_IDP_PORT";
     private static final String TENANT = "human-restart";
+    private static final String ESCALATING = "human-restart-escalating";
     private static final int CROWD = 24;
 
     public static class Profile implements QuarkusTestProfile {
@@ -51,6 +52,9 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
             settings.putAll(step("question", TENANT, QUESTIONS, "do/0/each/do/0/ask/try/0/question", "alice"));
             settings.putAll(step("first", TENANT, TWO_APPROVALS, "do/0/both/branch/0/first/do/0/ask", "alice"));
             settings.putAll(step("second", TENANT, TWO_APPROVALS, "do/0/both/branch/1/second/do/0/ask", "carol"));
+            settings.putAll(step("escalating", ESCALATING, APPROVAL, "do/0/approval", "alice"));
+            settings.put("agentic.human.steps.escalating.escalation-path", "carol");
+            settings.put("agentic.human.steps.escalating.escalate-after", "PT5S");
             return settings;
         }
     }
@@ -90,6 +94,10 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         String open = start(TENANT, APPROVAL, Map.of());
         known.put("open", open);
         known.put("open.task", task("alice", TENANT, open));
+
+        String undecided = start(ESCALATING, APPROVAL, Map.of());
+        known.put("undecided", undecided);
+        known.put("undecided.task", task("alice", ESCALATING, undecided));
 
         String half = start(TENANT, TWO_APPROVALS, Map.of());
         decide("alice", TENANT, task("alice", TENANT, half), "APPROVE").statusCode(200);
@@ -177,6 +185,12 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         String open = known.getProperty("open");
         assertEquals(known.getProperty("open.task"), task("alice", TENANT, open));
         decide("alice", TENANT, known.getProperty("open.task"), "APPROVE").statusCode(200);
+        // Nobody decided this one in time, and the time counts from before the crash.
+        String undecided = known.getProperty("undecided");
+        assertEquals(1, lifecycle.escalateUndecided());
+        assertEquals(known.getProperty("undecided.task"), task("carol", ESCALATING, undecided));
+        decide("alice", ESCALATING, known.getProperty("undecided.task"), id(), 1, "APPROVE").statusCode(403);
+        decide("carol", ESCALATING, known.getProperty("undecided.task"), id(), 1, "APPROVE").statusCode(200);
         String half = known.getProperty("half");
         assertEquals(known.getProperty("half.task"), task("carol", TENANT, half));
         decide("carol", TENANT, known.getProperty("half.task"), "APPROVE").statusCode(200);
@@ -210,6 +224,8 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         }
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, open));
         assertEquals(List.of("APPROVE"), effects(TENANT, open));
+        assertEquals(InstanceStatus.COMPLETED, end(ESCALATING, undecided));
+        assertEquals(List.of("APPROVE"), effects(ESCALATING, undecided));
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, half));
         assertEquals(List.of("second APPROVE"), effects(TENANT, half), "the first branch had ended before the crash");
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, asked));

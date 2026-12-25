@@ -78,40 +78,52 @@ final class HumanTaskDatabase implements AutoCloseable {
     /** An approved step with the settings a test changes. */
     record Step(String tenant, String definition, String definitionVersion, String position, String title,
                 String instructions, RiskTier riskTier, SeparationObligation separation, String policyId,
-                String policyVersion, Optional<String> assignee, Optional<List<String>> escalationPath, Duration dueIn,
-                HumanTaskSettings.Rejection onRejection)
+                String policyVersion, Optional<String> assignee, Optional<List<String>> escalationPath,
+                Optional<Duration> escalateAfter, Duration dueIn, HumanTaskSettings.Rejection onRejection)
             implements HumanTaskSettings.Step {
 
         /** For the waits of this fixture: high risk, the initiator stays away, nobody assigned, due in an hour. */
         static Step approved() {
             return new Step(TENANT, "agentic/human-test", "1", "do/0/human", "Approve the report",
                     "private instructions", RiskTier.HIGH, SeparationObligation.INITIATOR_MUST_NOT_ACT, "risk-policy", "7",
-                    Optional.empty(), Optional.empty(), Duration.ofHours(1), HumanTaskSettings.Rejection.STOP);
+                    Optional.empty(), Optional.empty(), Optional.empty(), Duration.ofHours(1),
+                    HumanTaskSettings.Rejection.STOP);
+        }
+
+        /** The same step for another wait. */
+        Step at(String tenant, String definition, String definitionVersion, String position) {
+            return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
+                    policyId, policyVersion, assignee, escalationPath, escalateAfter, dueIn, onRejection);
         }
 
         Step assignedTo(Subject person) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, Optional.of(person.id()), escalationPath, dueIn, onRejection);
+                    policyId, policyVersion, Optional.of(person.id()), escalationPath, escalateAfter, dueIn, onRejection);
         }
 
         Step separated(SeparationObligation obligation) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, obligation,
-                    policyId, policyVersion, assignee, escalationPath, dueIn, onRejection);
+                    policyId, policyVersion, assignee, escalationPath, escalateAfter, dueIn, onRejection);
         }
 
         Step escalatingTo(String... people) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, assignee, Optional.of(List.of(people)), dueIn, onRejection);
+                    policyId, policyVersion, assignee, Optional.of(List.of(people)), escalateAfter, dueIn, onRejection);
+        }
+
+        Step escalatingAfter(Duration time) {
+            return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
+                    policyId, policyVersion, assignee, escalationPath, Optional.of(time), dueIn, onRejection);
         }
 
         Step dueIn(Duration time) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, assignee, escalationPath, time, onRejection);
+                    policyId, policyVersion, assignee, escalationPath, escalateAfter, time, onRejection);
         }
 
         Step onRejection(HumanTaskSettings.Rejection rejection) {
             return new Step(tenant, definition, definitionVersion, position, title, instructions, riskTier, separation,
-                    policyId, policyVersion, assignee, escalationPath, dueIn, rejection);
+                    policyId, policyVersion, assignee, escalationPath, escalateAfter, dueIn, rejection);
         }
     }
 
@@ -309,6 +321,13 @@ final class HumanTaskDatabase implements AutoCloseable {
     /** Opens the approved task of a new instance started by {@code initiator}. */
     RetainedHumanTask open(Subject initiator, HumanTaskSettings.Step step) throws SQLException {
         return lifecycle(step).open(waiting(initiator));
+    }
+
+    /** Moves the last change of a task into the past, as if its holder had already had it for this long. */
+    void age(RetainedHumanTask task, Duration time) throws SQLException {
+        damage("update human.transition h set occurred_at = h.occurred_at - ?::interval from human.task t "
+                + "where h.tenant = t.tenant and h.task_id = t.task_id and h.version = t.version and t.task_id = ?",
+                time.toString(), task.id().value());
     }
 
     /** The service with the policy that ships and the real audit trail. */

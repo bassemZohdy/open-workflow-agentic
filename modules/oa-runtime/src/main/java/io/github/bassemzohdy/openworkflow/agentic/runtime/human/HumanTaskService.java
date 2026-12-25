@@ -282,16 +282,10 @@ public class HumanTaskService {
         };
     }
 
-    /** The next person on the approved path who may hold the task. Entries that may not are used up, not asked. */
     private Move escalation(Connection connection, RetainedHumanTask task) throws SQLException {
-        List<String> path = task.escalationPath();
-        for (int level = task.escalationLevel(); level < path.size(); level++) {
-            Subject next = new Subject(SubjectKind.USER, path.get(level));
-            if (!next.equals(task.assignee()) && store.mayHold(connection, task, next)) {
-                return new Move(Kind.ESCALATED, HumanTaskStatus.IN_PROGRESS, next, level + 1);
-            }
-        }
-        throw conflict("there is nobody left on the task's escalation path");
+        return store.escalation(connection, task)
+                .map(next -> new Move(Kind.ESCALATED, HumanTaskStatus.IN_PROGRESS, next.person(), next.level()))
+                .orElseThrow(() -> conflict("there is nobody left on the task's escalation path"));
     }
 
     private Subject target(Connection connection, RetainedHumanTask task, HumanTaskChange change) throws SQLException {

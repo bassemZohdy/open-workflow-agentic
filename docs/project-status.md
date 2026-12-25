@@ -16,6 +16,9 @@ A running workflow can now ask a person. The runtime opens the human task by its
 goes on once with the answer or stops after a rejection. This also holds after a crash. The initiator and the agents that did the work
 cannot decide. See [human tasks](human-tasks.md) and the [handoff](handoffs/claude/WP-106.md).
 
+A question that nobody answers in time goes to the next person on the escalation path, if the approved step says so
+([WP-109 handoff](handoffs/claude/WP-109-escalation-timers.md)). Nobody is notified: people see a task in their list.
+
 All deliverables of WP-106 are implemented and T02 is automated. The package stays partial until the product owner confirms the rules
 (decision D-10 in the [plan](plan/README.md)): who may take, read and withdraw a task, the scope names, and that a rejection stops the
 workflow by default.
@@ -58,9 +61,9 @@ and a value that two records share. All are fixed, each with a test that failed 
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,629 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,147, test support 204, application 1,019, packaged process 19 |
-| The previous commit (`f76ca51`), built the same way | Pass: 2,546 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,644 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,160, test support 204, application 1,021, packaged process 19 |
+| The previous commit (`2c43f2f`), built the same way | Pass: 2,629 tests |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
@@ -74,9 +77,8 @@ The full build ran as four parts at the same time on one machine, each of the ap
 network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
 with the two copies ran on 2026-12-24.
 
-Two things went wrong in this build and were repeated. One part of the application tests was killed because the machine ran out of
-memory, and ran again from the start. In that second run `ExternalEventRestartTest` failed because of a mistake in the test: in about
-half of all runs its producer sent an event again with another id. The test was corrected and then passed three times.
+One part of the application tests was killed in this build because the machine ran out of memory. The 14 of its 61 classes that had no
+result yet ran again on the same tree and passed.
 
 These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.
 

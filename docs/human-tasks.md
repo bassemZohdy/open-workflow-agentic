@@ -1,6 +1,6 @@
-# Human tasks (WP-106)
+# Human tasks (WP-106, WP-109)
 
-**Status:** Active, with the limits in section 12 · **Code:** `oa-runtime`, package `io.github.bassemzohdy.openworkflow.agentic.runtime.human` · **Requirements:** [M05](requirements/README.md), with parts of M11 and M15 · **Decision:** [ADR 0029](adr/0029-decide-human-tasks-in-one-durable-service.md) · **Schema:** migrations V77.12 and V77.14
+**Status:** Active, with the limits in section 12 · **Code:** `oa-runtime`, package `io.github.bassemzohdy.openworkflow.agentic.runtime.human` · **Requirements:** [M05](requirements/README.md), with parts of M11 and M15 · **Decision:** [ADR 0029](adr/0029-decide-human-tasks-in-one-durable-service.md) · **Schema:** migrations V77.12, V77.14 and V77.16
 
 A human task is a question that a workflow asks a person and then waits for. This document describes who may answer it, what is stored, and what happens when something fails.
 
@@ -11,7 +11,7 @@ A human task is a question that a workflow asks a person and then waits for. Thi
 | Closing tasks that are overdue or that no workflow waits for | Active |
 | Opening the task when a workflow comes to an approved step | Active |
 | Continuing the workflow after an approval, stopping it after a rejection, also after a restart | Active |
-| Escalation by timer | Not implemented (WP-109) |
+| Escalating a task that nobody decides in time | Active, for steps that are approved with a time for it |
 
 Nobody is asked until a deployment approves a step (section 5). The shipped example `research-and-approve` still waits for another event, so it does not ask through this service.
 
@@ -29,7 +29,7 @@ A task belongs to one wait of one workflow instance: one occurrence of a `listen
 
 Every change makes the next version of the task, with one history row and one audit event.
 
-These facts are fixed when the task opens: the wait, who started the work (the initiator), the agent that acts for them, the text, the risk tier, the separation of duties, the risk policy, the escalation path and the due time.
+These facts are fixed when the task opens: the wait, who started the work (the initiator), the agent that acts for them, the text, the risk tier, the separation of duties, the risk policy, the escalation path, the time for an escalation and the due time.
 
 ## 2. Who may do what
 
@@ -83,6 +83,8 @@ The separation comes from the approved step (section 5). It is stored with the t
 ```
 
 `decisionId` and `requestId` are ULIDs that the caller creates. `expectedVersion` is the version the caller saw. `comment` (16,384 characters) and `reason` (1,000) are optional. Only `ASSIGN`, `REASSIGN` and `DELEGATE` take an `assignee`.
+
+A task has `escalatesAt` if the platform will give it to somebody else at that time (section 7). It is null if that will not happen.
 
 A change answers 200 with a receipt: `taskId`, `requestId`, `version`, `result`, `status`, `assignee`, `recordedAt` and `replayed`. **Repeating the same request is always safe.** It returns the first receipt with `replayed: true` and changes nothing. The same id with other content is 409.
 
@@ -144,13 +146,14 @@ The deployment lists the steps that may ask a person, and whom. A workflow that 
 | `separation` | `INITIATOR_MUST_NOT_ACT` | Or `NONE` |
 | `assignee` | none | User id of the person who gets the task; without one it opens unassigned |
 | `escalation-path` | none | User ids in order, at most 16 |
+| `escalate-after` | none | How long somebody can have the task before the platform gives it to the next person on the path: 1 second to 30 days, and less than `due-in`. Without it only people escalate |
 | `due-in` | `PT24H` | 1 second to 30 days. The task is due earlier if the workflow stops waiting earlier (section 7) |
 | `on-rejection` | `STOP` | What a rejection does. `STOP` cancels the workflow. `CONTINUE` lets it go on with the outcome `REJECT`, which its definition must then tell from an approval |
 
 | Other property | Default | Meaning |
 |---|---|---|
 | `agentic.human.policy-folder` | `policy/human-tasks` | Classpath folder of the access policy. Without a usable policy every request is refused with 503 |
-| `agentic.human.sweep-cron` | `0 * * * * ?` | When ended tasks are closed |
+| `agentic.human.sweep-cron` | `0 * * * * ?` | When ended tasks are closed, and undecided ones escalated |
 | `agentic.human.wake-interval` | `PT2S` | How often decisions are looked up that another replica recorded, 100 milliseconds to 1 minute. One recorded by the same process is delivered at once |
 
 ## 6. How a change is made
@@ -173,7 +176,7 @@ The deployment lists the steps that may ask a person, and whom. A workflow that 
 | Two different requests at the same time | One 200, one 409 | One change |
 | The process dies | No answer | All of the change or nothing |
 
-## 7. Opening and closing
+## 7. Opening, escalating and closing
 
 As soon as a workflow comes to an approved step, the platform registers its wait and opens the task, both in one transaction. The initiator and the agent come from the instance's own records, everything else from the approved step.
 
@@ -187,7 +190,18 @@ If the configured person may not hold the task, it opens unassigned and the log 
 
 In the last two cases the task is due a little earlier still, by a tenth of the time but at most a minute, so that a decision in the last moment can reach the workflow.
 
-A scheduled sweep, one run at a time across all replicas, sets overdue tasks to `EXPIRED` and tasks that no workflow waits for to `CANCELLED`. A late sweep does no harm: such a task cannot be decided anyway.
+**When nobody decides.** With `escalate-after`, a task that has not changed for that long goes to the next person on the escalation path who may hold it. An open task that nobody has taken does too.
+
+- The time starts again with every change, so everyone who gets the task has all of it. But the task never escalates at or after its due time. If it is due too early from the beginning, for example because the step has a short time limit, the log has a warning.
+- The previous holder can no longer decide it. The history says `ESCALATED` with the platform as the actor.
+- When nobody is left on the path, the task stays where it is until it is due.
+- **Nobody is notified.** The next person sees the task in their list.
+- The time is fixed when the task opens. Tasks that were opened without one, also those from before V77.16, are escalated by people only.
+
+**A scheduled sweep does both**, one run at a time across all replicas: it sets overdue tasks to `EXPIRED` and tasks that no workflow waits for to `CANCELLED`, and then escalates. If it is late, for example because the application was down:
+
+- Closing late does no harm, because such a task cannot be decided anyway.
+- An escalation comes later too, and one step at a time: the next person still has the full time. An overdue task is closed, not escalated.
 
 **Withdrawing a task and letting it expire do not wake the workflow.** It keeps waiting until the time limit of its own step. Give the step a `timeout`, and handle the timeout error in a `try` if the workflow should ask again or go another way.
 
@@ -223,7 +237,7 @@ A recorded decision is delivered to the one step that asked, at once by the proc
 | `human.pending` | Whether each decision has been released to its workflow |
 | `human.wake_stage` | The event, wait and lease that a released decision was bound to |
 
-The database checks the rules again at commit. It refuses a version without its history row and audit event, a decision without its completed task, an initiator or agent that differs from the instance's records, a skipped version, and any change of history. A write that bypasses the service therefore cannot move a task unnoticed.
+The database checks the rules again at commit. It refuses a version without its history row and audit event, a decision without its completed task, an initiator or agent that differs from the instance's records, a skipped version, and any change of history, and an escalation by the platform before the approved time. A write that bypasses the service therefore cannot move a task unnoticed.
 
 [deploy/human-task-roles.md](../deploy/human-task-roles.md) has the grants for a restricted database role.
 
@@ -240,7 +254,7 @@ One chain serves all tenants, so human task changes commit one after the other a
 | Metric (counter) | `agentic.human.actions` | `action`, `outcome` |
 | Span | `oa.human-task.action` | `oa.human-task.schema`, `oa.human-task.action`, `oa.human-task.outcome` |
 
-- `action` is `decide`, `claim`, `assign`, `reassign`, `delegate`, `escalate`, `cancel`, `get`, `list`, `history`, `open` or `close`. `wake` is the delivery of a decision to its workflow, `stop` is what a rejection does to it.
+- `action` is `decide`, `claim`, `assign`, `reassign`, `delegate`, `escalate`, `cancel`, `get`, `list`, `history`, `open` or `close`. `auto_escalate` is an escalation by the platform. `wake` is the delivery of a decision to its workflow, `stop` is what a rejection does to it.
 - `outcome` is `recorded`, `replayed`, `read` or `unchanged` for work that succeeded, and `invalid`, `denied`, `not_found`, `conflict`, `unavailable`, `unauthorized` or `error` for work that did not. `open` with `denied` means that a workflow waits at a step that nobody approved. `wake` with `unchanged` means that the workflow could not go on yet.
 
 Neither carries a person, task, tenant or text.
@@ -254,9 +268,10 @@ Neither carries a person, task, tenant or text.
 | `HumanTaskRoutingTest` | Every routing action, who may get a task, escalation, withdrawal |
 | `HumanTaskReadTest` | Who sees which tasks |
 | `HumanTaskWorkflowTest` (app-runtime) | Real workflows over HTTP: approval, rejection, asking again after a timeout, parallel questions, withdrawn tasks, steps that nobody approved, and cancellations that race with decisions |
-| `HumanTaskRestartTest` (app-runtime) | A crash of the real application while questions are open and decisions are on their way; the next start continues all of them |
+| `HumanTaskEscalationTest` (app-runtime) | A real workflow whose question goes to the next person by the schedule of the application and is decided there, and one that nobody decides at all |
+| `HumanTaskRestartTest` (app-runtime) | A crash of the real application while questions are open and decisions are on their way; the next start continues all of them, and escalates what was due meanwhile |
 | `WaitingStepsTest`, `GovernedListensTest` | Which steps can wait for a person and until when, with the real engine |
-| `HumanTaskLifecycleTest` | Opening, reopening after a restart, due times, the sweep |
+| `HumanTaskLifecycleTest` | Opening, reopening after a restart, due times, the sweep; escalations by the platform: the order, the full time for each person, who is skipped, two sweeps at once, a decision at the same time |
 | `HumanTaskSchemaTest` | The database refuses forged, skipped, incomplete and late writes, and errors do not carry the refused row |
 | `HumanWakeStageTest`, `HumanWakeCheckpointTest` (app-runtime) | Releasing and delivering a single decision, with failures and process crashes at chosen points |
 | `HumanTaskRolesTest` | The permission template, on a restricted role |
@@ -273,7 +288,7 @@ Neither carries a person, task, tenant or text.
   ([lifecycle.md](lifecycle.md), section 9.14). With several replicas it can stay `CANCEL_REQUESTED` (WP-109). It does not go on in either
   case.
 
-**Not built:** escalation timers (WP-109); a retention rule; a user directory; an approver inbox (WP-603).
+**Not built:** telling people that they got a task; a retention rule; a user directory; an approver inbox (WP-603).
 
 **For the product owner.** The code uses the first choice in each row until these are confirmed:
 

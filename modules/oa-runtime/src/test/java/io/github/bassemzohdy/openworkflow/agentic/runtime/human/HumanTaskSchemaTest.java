@@ -10,6 +10,7 @@ import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTask
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.agent.RiskTier;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
@@ -34,13 +35,26 @@ import org.junit.jupiter.api.TestInstance;
 
 /**
  * The rules of the {@code human} schema by themselves: a write that goes around the service, by a bug or by hand, does not
- * commit. Each case first shows that the same write without its flaw is accepted, so a refusal has the stated cause.
+ * commit. Several rules would refuse most of these writes, so each case names the one it is about. The same write without
+ * its flaw is accepted.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HumanTaskSchemaTest {
 
     private static final String REFUSED = "23514";
     private static final String RETAINED = "42501";
+
+    // What the rules say.
+    private static final String ORIGIN = "must start from its registered wait and retained initiator";
+    private static final String FACTS = "the creation facts of a human task do not change";
+    private static final String TRANSITION = "invalid human task transition";
+    private static final String PATH = "an escalation follows the approved path";
+    private static final String WITHOUT_HISTORY = "needs its history row and audit event";
+    private static final String INCOMPLETE = "human decision, audit or wakeup is incomplete";
+    private static final String TIMER = "the platform escalates a human task only after the approved time";
+    private static final String HISTORY = "human task history is retained";
+    private static final String WAKE = "invalid human wake transition";
+
     private final HumanTaskStore store = new HumanTaskStore();
     private HumanTaskDatabase database;
 
@@ -71,13 +85,14 @@ class HumanTaskSchemaTest {
         }
     }
 
-    private void refused(String state, String why, Work work) {
+    private void refused(String state, String rule, String why, Work work) {
         SQLException refusal = assertThrows(SQLException.class, () -> commit(work), why);
         assertEquals(state, refusal.getSQLState(), why + ": " + refusal.getMessage());
+        assertTrue(refusal.getMessage().contains(rule), why + ": " + refusal.getMessage());
     }
 
-    private void refused(String state, String sql, Object... values) {
-        refused(state, sql, connection -> {
+    private void refused(String state, String rule, String sql, Object... values) {
+        refused(state, rule, sql, connection -> {
             try (var statement = connection.prepareStatement(sql)) {
                 for (int i = 0; i < values.length; i++) {
                     statement.setObject(i + 1, values[i]);
@@ -92,15 +107,24 @@ class HumanTaskSchemaTest {
         return new RetainedHumanTask(TENANT, Ulid.parse(wait.route().substring("human:".length())), wait.instanceId(),
                 wait.key(), wait.task().digest(), 0, assignee == null ? HumanTaskStatus.OPEN : HumanTaskStatus.IN_PROGRESS,
                 "title", "instructions", initiator, agent, assignee, RiskTier.HIGH,
-                SeparationObligation.INITIATOR_MUST_NOT_ACT, new PolicyRef("risk", "1"), List.of("carol", "dave"), 0, now,
-                now.plusSeconds(60));
+                SeparationObligation.INITIATOR_MUST_NOT_ACT, new PolicyRef("risk", "1"), List.of("carol", "dave"), 0, null,
+                now, now, now.plusSeconds(60));
+    }
+
+    /** The same new task, which the platform may escalate along this path after this time. */
+    private static RetainedHumanTask timed(RetainedHumanTask task, List<String> path, Duration escalateAfter) {
+        return new RetainedHumanTask(task.tenant(), task.id(), task.instanceId(), task.waitKey(), task.occurrence(), 0,
+                task.status(), task.title(), task.instructions(), task.initiator(), task.agent(), task.assignee(),
+                task.riskTier(), task.separation(), task.riskPolicy(), path, 0, escalateAfter, task.createdAt(),
+                task.changedAt(), task.dueAt());
     }
 
     private static RetainedHumanTask at(RetainedHumanTask task, long version, HumanTaskStatus status, Subject assignee,
                                         int level) {
         return new RetainedHumanTask(task.tenant(), task.id(), task.instanceId(), task.waitKey(), task.occurrence(), version,
                 status, task.title(), task.instructions(), task.initiator(), task.agent(), assignee, task.riskTier(),
-                task.separation(), task.riskPolicy(), task.escalationPath(), level, task.createdAt(), task.dueAt());
+                task.separation(), task.riskPolicy(), task.escalationPath(), level, task.escalateAfter(), task.createdAt(),
+                task.changedAt(), task.dueAt());
     }
 
     /** How {@code next} follows {@code task}, done by the platform or by a person with a request. */
@@ -147,21 +171,26 @@ class HumanTaskSchemaTest {
 
         InboxWait wait = database.waiting(BOB, database.grant(BOB, agent), Duration.ofHours(1));
         RetainedHumanTask good = task(wait, BOB, agent, ALICE);
-        for (RetainedHumanTask forged : List.of(
-                task(wait, CAROL, agent, ALICE),
-                task(wait, new Subject(SubjectKind.SERVICE, "bob"), agent, ALICE),
-                task(wait, BOB, null, ALICE),
-                task(wait, BOB, new Subject(SubjectKind.AGENT, "another"), ALICE),
-                task(plain, BOB, agent, ALICE),
-                task(wait, BOB, agent, BOB),
-                task(imported, importer, null, HumanTaskDatabase.person("importer")),
-                at(good, 1, HumanTaskStatus.IN_PROGRESS, ALICE, 0),
-                at(good, 0, HumanTaskStatus.OPEN, ALICE, 0),
-                at(good, 0, HumanTaskStatus.IN_PROGRESS, null, 0),
-                at(good, 0, HumanTaskStatus.CANCELLED, ALICE, 0),
-                at(good, 0, HumanTaskStatus.IN_PROGRESS, ALICE, 1))) {
-            refused(REFUSED, "initiator=" + forged.initiator() + " agent=" + forged.agent() + " assignee=" + forged.assignee()
-                    + " " + forged, connection -> store.insert(connection, forged));
+        String separated = "human_task_separated_assignee";
+        String assignee = "human_task_assignee_shape";
+        record Forged(String rule, RetainedHumanTask task) {
+        }
+        for (Forged forged : List.of(
+                new Forged(ORIGIN, task(wait, CAROL, agent, ALICE)),
+                new Forged(ORIGIN, task(wait, new Subject(SubjectKind.SERVICE, "bob"), agent, ALICE)),
+                new Forged(ORIGIN, task(wait, BOB, null, ALICE)),
+                new Forged(ORIGIN, task(wait, BOB, new Subject(SubjectKind.AGENT, "another"), ALICE)),
+                new Forged(ORIGIN, task(plain, BOB, agent, ALICE)),
+                new Forged(separated, task(wait, BOB, agent, BOB)),
+                new Forged(separated, task(imported, importer, null, HumanTaskDatabase.person("importer"))),
+                new Forged(ORIGIN, at(good, 1, HumanTaskStatus.IN_PROGRESS, ALICE, 0)),
+                new Forged(assignee, at(good, 0, HumanTaskStatus.OPEN, ALICE, 0)),
+                new Forged(assignee, at(good, 0, HumanTaskStatus.IN_PROGRESS, null, 0)),
+                new Forged(ORIGIN, at(good, 0, HumanTaskStatus.CANCELLED, ALICE, 0)),
+                new Forged(ORIGIN, at(good, 0, HumanTaskStatus.IN_PROGRESS, ALICE, 1)))) {
+            RetainedHumanTask task = forged.task();
+            refused(REFUSED, forged.rule(), "initiator=" + task.initiator() + " agent=" + task.agent() + " assignee="
+                    + task.assignee() + " " + task, connection -> store.insert(connection, task));
         }
         open(good);
         open(task(imported, importer, null, ALICE));
@@ -173,14 +202,15 @@ class HumanTaskSchemaTest {
         RetainedHumanTask good = task(wait, BOB, null, ALICE);
         RetainedHumanTask otherId = new RetainedHumanTask(TENANT, id(), good.instanceId(), good.waitKey(), good.occurrence(),
                 0, good.status(), "title", "instructions", BOB, null, ALICE, RiskTier.HIGH, good.separation(),
-                good.riskPolicy(), List.of(), 0, good.createdAt(), good.dueAt());
+                good.riskPolicy(), List.of(), 0, null, good.createdAt(), good.createdAt(), good.dueAt());
         RetainedHumanTask tooLong = new RetainedHumanTask(TENANT, good.id(), good.instanceId(), good.waitKey(),
                 good.occurrence(), 0, good.status(), "title", "instructions", BOB, null, ALICE, RiskTier.HIGH,
-                good.separation(), good.riskPolicy(), List.of(), 0, good.createdAt(), good.createdAt().plusSeconds(3_600));
-        refused(REFUSED, "a wait for another task", connection -> store.insert(connection, otherId));
-        refused(REFUSED, "a due time after the wait", connection -> store.insert(connection, tooLong));
+                good.separation(), good.riskPolicy(), List.of(), 0, null, good.createdAt(), good.createdAt(),
+                good.createdAt().plusSeconds(3_600));
+        refused(REFUSED, ORIGIN, "a wait for another task", connection -> store.insert(connection, otherId));
+        refused(REFUSED, ORIGIN, "a due time after the wait", connection -> store.insert(connection, tooLong));
         database.cancel(wait);
-        refused(REFUSED, "a wait that is over", connection -> store.insert(connection, good));
+        refused(REFUSED, ORIGIN, "a wait that is over", connection -> store.insert(connection, good));
         database.damage("update inbox.delivery set state = 'REGISTERED' where wait_key = ?", wait.key());
         open(good);
     }
@@ -188,21 +218,21 @@ class HumanTaskSchemaTest {
     @Test
     void anOpeningWithoutItsHistoryOrAuditEventDoesNotCommit() throws Exception {
         RetainedHumanTask task = task(database.waiting(BOB), BOB, null, ALICE);
-        refused(REFUSED, "no history row", connection -> store.insert(connection, task));
+        refused(REFUSED, WITHOUT_HISTORY, "no history row", connection -> store.insert(connection, task));
         HumanTaskTransition opening = step(null, task, Kind.OPENED, HumanTaskLifecycle.PLATFORM);
-        refused("23503", "no audit event", connection -> {
+        refused("23503", "transition_audit_event_id_fkey", "no audit event", connection -> {
             store.insert(connection, task);
             history(connection, opening);
         });
         // An audit event exists, but it is the one of another task.
         String foreign = database.text("select audit_event_id from human.transition where task_id = ?",
                 opened(ALICE).id().value());
-        refused("23505", "an audit event that is already used", connection -> {
+        refused("23505", "human_transition_audit_uk", "an audit event that is already used", connection -> {
             store.insert(connection, task);
             history(connection, new HumanTaskTransition(TENANT, task.id(), 0, Kind.OPENED, null, task.status(), null, ALICE,
                     0, HumanTaskLifecycle.PLATFORM, null, null, null, null, Ulid.parse(foreign), opening.occurredAt()));
         });
-        refused(REFUSED, "an audit event about another task", connection -> {
+        refused(REFUSED, WITHOUT_HISTORY, "an audit event about another task", connection -> {
             store.insert(connection, task);
             HumanTaskTransition other = step(null, task(database.waiting(BOB), BOB, null, ALICE), Kind.OPENED,
                     HumanTaskLifecycle.PLATFORM);
@@ -241,10 +271,10 @@ class HumanTaskSchemaTest {
         String task = opened(ALICE).id().value();
         for (String change : List.of("initiator_id = 'mallory'", "agent_kind = 'AGENT', agent_id = 'x'", "separation = 'NONE'",
                 "risk_tier = 'LOW'", "policy_version = '2'", "title = 'other'", "instructions = 'other'", "wait_key = 'other'",
-                "occurrence = '" + "0".repeat(64) + "'", "escalation_path = array['mallory']",
+                "occurrence = '" + "0".repeat(64) + "'", "escalation_path = array['mallory']", "escalate_after_ms = 1000",
                 "due_at = due_at + interval '1 minute'", "created_at = created_at - interval '1 minute'",
                 "tenant = 'other'")) {
-            refused(REFUSED, "update human.task set version = version + 1, assignee_id = 'carol', " + change
+            refused(REFUSED, FACTS, "update human.task set version = version + 1, assignee_id = 'carol', " + change
                     + " where task_id = ?", task);
         }
     }
@@ -254,44 +284,88 @@ class HumanTaskSchemaTest {
         RetainedHumanTask held = opened(ALICE);
         RetainedHumanTask open = opened(null);
         HumanTaskStatus progress = HumanTaskStatus.IN_PROGRESS;
-        record Case(String why, RetainedHumanTask from, RetainedHumanTask to, Kind kind, Subject actor) {
+        String closing = "closing a human task does not change who held it";
+        String assignee = "human_task_separated_assignee";
+        record Case(String why, String rule, RetainedHumanTask from, RetainedHumanTask to, Kind kind, Subject actor) {
         }
         for (Case bad : List.of(
-                new Case("back to open", held, at(held, 1, HumanTaskStatus.OPEN, null, 0), Kind.REASSIGNED, CAROL),
-                new Case("the same person again", held, at(held, 1, progress, ALICE, 0), Kind.REASSIGNED, CAROL),
-                new Case("to the initiator", held, at(held, 1, progress, BOB, 0), Kind.REASSIGNED, CAROL),
-                new Case("completed without a decision", held, at(held, 1, HumanTaskStatus.COMPLETED, ALICE, 0),
-                        Kind.APPROVED, ALICE),
-                new Case("completed while nobody holds it", open, at(open, 1, HumanTaskStatus.COMPLETED, ALICE, 0),
-                        Kind.APPROVED, ALICE),
-                new Case("expired early", held, at(held, 1, HumanTaskStatus.EXPIRED, ALICE, 0), Kind.EXPIRED,
-                        HumanTaskLifecycle.PLATFORM),
-                new Case("closed for someone else", held, at(held, 1, HumanTaskStatus.CANCELLED, CAROL, 0), Kind.CANCELLED,
+                new Case("back to open", TRANSITION, held, at(held, 1, HumanTaskStatus.OPEN, null, 0), Kind.REASSIGNED,
                         CAROL),
-                new Case("closed at another level", held, at(held, 1, HumanTaskStatus.CANCELLED, ALICE, 1), Kind.CANCELLED,
-                        CAROL),
-                new Case("escalated past the path", held, at(held, 1, progress, CAROL, 3), Kind.ESCALATED, CAROL),
-                new Case("escalated to someone not on the path", held, at(held, 1, progress, HumanTaskDatabase.person("erin"),
-                        1), Kind.ESCALATED, CAROL),
-                new Case("a kind that does not fit the status", held, at(held, 1, HumanTaskStatus.CANCELLED, ALICE, 0),
-                        Kind.REASSIGNED, CAROL),
-                new Case("routed by the platform", held, at(held, 1, progress, CAROL, 0), Kind.REASSIGNED,
-                        HumanTaskLifecycle.PLATFORM))) {
-            refused(REFUSED, bad.why(), move(bad.from(), bad.to(), bad.kind(), bad.actor()));
+                new Case("the same person again", "routing a human task changes its assignee", held,
+                        at(held, 1, progress, ALICE, 0), Kind.REASSIGNED, CAROL),
+                new Case("to the initiator", assignee, held, at(held, 1, progress, BOB, 0), Kind.REASSIGNED, CAROL),
+                new Case("completed without a decision", INCOMPLETE, held, at(held, 1, HumanTaskStatus.COMPLETED, ALICE, 0),
+                        Kind.APPROVED, ALICE),
+                new Case("completed while nobody holds it", TRANSITION, open,
+                        at(open, 1, HumanTaskStatus.COMPLETED, ALICE, 0), Kind.APPROVED, ALICE),
+                new Case("expired early", "a human task does not expire before its due time", held,
+                        at(held, 1, HumanTaskStatus.EXPIRED, ALICE, 0), Kind.EXPIRED, HumanTaskLifecycle.PLATFORM),
+                new Case("closed for someone else", closing, held, at(held, 1, HumanTaskStatus.CANCELLED, CAROL, 0),
+                        Kind.CANCELLED, CAROL),
+                new Case("closed at another level", closing, held, at(held, 1, HumanTaskStatus.CANCELLED, ALICE, 1),
+                        Kind.CANCELLED, CAROL),
+                new Case("escalated past the path", PATH, held, at(held, 1, progress, CAROL, 3),
+                        Kind.ESCALATED, CAROL),
+                new Case("escalated to someone not on the path", PATH, held,
+                        at(held, 1, progress, HumanTaskDatabase.person("erin"), 1), Kind.ESCALATED, CAROL),
+                new Case("a kind that does not fit the status", WITHOUT_HISTORY, held,
+                        at(held, 1, HumanTaskStatus.CANCELLED, ALICE, 0), Kind.REASSIGNED, CAROL),
+                new Case("routed by the platform", "human_transition_actor", held, at(held, 1, progress, CAROL, 0),
+                        Kind.REASSIGNED, HumanTaskLifecycle.PLATFORM))) {
+            refused(REFUSED, bad.rule(), bad.why(), move(bad.from(), bad.to(), bad.kind(), bad.actor()));
         }
-        refused(REFUSED, "update human.task set assignee_id = 'carol' where task_id = ?", held.id().value());
-        refused(REFUSED, "update human.task set assignee_id = 'carol', version = version + 2 where task_id = ?",
-                held.id().value());
-        refused(REFUSED, "update human.task set assignee_id = 'carol', version = version + 1 where task_id = ?",
-                held.id().value());
+        refused(REFUSED, TRANSITION, "update human.task set assignee_id = 'carol' where task_id = ?", held.id().value());
+        refused(REFUSED, TRANSITION,
+                "update human.task set assignee_id = 'carol', version = version + 2 where task_id = ?", held.id().value());
+        refused(REFUSED, WITHOUT_HISTORY,
+                "update human.task set assignee_id = 'carol', version = version + 1 where task_id = ?", held.id().value());
 
         commit(move(held, at(held, 1, progress, CAROL, 1), Kind.ESCALATED, CAROL));
         RetainedHumanTask escalated = at(held, 1, progress, CAROL, 1);
-        refused(REFUSED, "escalated backwards", move(escalated, at(held, 2, progress, ALICE, 0), Kind.REASSIGNED, CAROL));
+        refused(REFUSED, PATH, "escalated backwards",
+                move(escalated, at(held, 2, progress, ALICE, 0), Kind.REASSIGNED, CAROL));
         commit(move(escalated, at(held, 2, HumanTaskStatus.CANCELLED, CAROL, 1), Kind.CANCELLED,
                 HumanTaskLifecycle.PLATFORM));
         RetainedHumanTask closed = at(held, 2, HumanTaskStatus.CANCELLED, CAROL, 1);
-        refused(REFUSED, "a closed task", move(closed, at(held, 3, progress, ALICE, 1), Kind.REASSIGNED, CAROL));
+        refused(REFUSED, TRANSITION, "a closed task",
+                move(closed, at(held, 3, progress, ALICE, 1), Kind.REASSIGNED, CAROL));
+    }
+
+    /** A person may escalate at any time, the platform only when the approved step says so. */
+    @Test
+    void thePlatformEscalatesOnlyAfterTheApprovedTime() throws Exception {
+        List<String> path = List.of("carol", "dave");
+        RetainedHumanTask plain = task(database.waiting(BOB), BOB, null, ALICE);
+        for (RetainedHumanTask bad : List.of(timed(plain, List.of(), Duration.ofSeconds(30)),
+                timed(plain, path, Duration.ofMillis(999)), timed(plain, path, Duration.ofDays(30).plusMillis(1)))) {
+            refused(REFUSED, "human_task_escalate_after", bad.escalationPath() + " after " + bad.escalateAfter(),
+                    connection -> store.insert(connection, bad));
+        }
+        RetainedHumanTask held = timed(plain, path, Duration.ofSeconds(30));
+        open(held);
+        RetainedHumanTask untimed = opened(ALICE);
+        database.age(untimed, Duration.ofHours(1));
+        refused(REFUSED, TIMER, "no time was approved", move(untimed, at(untimed, 1, HumanTaskStatus.IN_PROGRESS, CAROL, 1),
+                Kind.ESCALATED, HumanTaskLifecycle.PLATFORM));
+
+        RetainedHumanTask first = at(held, 1, HumanTaskStatus.IN_PROGRESS, CAROL, 1);
+        database.age(held, Duration.ofSeconds(25));
+        refused(REFUSED, TIMER, "too early", move(held, first, Kind.ESCALATED, HumanTaskLifecycle.PLATFORM));
+        database.age(held, Duration.ofSeconds(5));
+        refused(REFUSED, TIMER, "not a step on the path", move(held, at(held, 1, HumanTaskStatus.IN_PROGRESS, CAROL, 0),
+                Kind.ESCALATED, HumanTaskLifecycle.PLATFORM));
+        commit(move(held, first, Kind.ESCALATED, HumanTaskLifecycle.PLATFORM));
+
+        Work second = move(first, at(held, 2, HumanTaskStatus.IN_PROGRESS, HumanTaskDatabase.DAVE, 2), Kind.ESCALATED,
+                HumanTaskLifecycle.PLATFORM);
+        refused(REFUSED, TIMER, "the time of the next person has only begun", second);
+        database.age(held, Duration.ofSeconds(30));
+        database.damage("update human.task set created_at = created_at - interval '2 minutes', "
+                + "due_at = due_at - interval '2 minutes' where task_id = ?", held.id().value());
+        refused(REFUSED, TIMER, "the task is overdue", second);
+        database.damage("update human.task set created_at = created_at + interval '2 minutes', "
+                + "due_at = due_at + interval '2 minutes' where task_id = ?", held.id().value());
+        commit(second);
     }
 
     /** The history cannot run ahead of the task, skip a version or claim another past. */
@@ -299,12 +373,13 @@ class HumanTaskSchemaTest {
     void historyFollowsTheTask() throws Exception {
         RetainedHumanTask held = opened(ALICE);
         RetainedHumanTask next = at(held, 1, HumanTaskStatus.IN_PROGRESS, CAROL, 0);
-        refused(REFUSED, "history without the change", connection -> store.record(connection,
-                step(held, next, Kind.REASSIGNED, CAROL), held.instanceId()));
+        refused(REFUSED, "human task history is ahead of its task", "history without the change",
+                connection -> store.record(connection, step(held, next, Kind.REASSIGNED, CAROL), held.instanceId()));
         RetainedHumanTask wrongPast = at(held, 0, HumanTaskStatus.IN_PROGRESS, HumanTaskDatabase.DAVE, 0);
-        refused(REFUSED, "another previous holder", move(wrongPast, next, Kind.REASSIGNED, CAROL));
+        refused(REFUSED, "human task history does not follow its previous version", "another previous holder",
+                move(wrongPast, next, Kind.REASSIGNED, CAROL));
         HumanTaskTransition unnamed = step(held, next, Kind.REASSIGNED, CAROL);
-        refused(REFUSED, "a person without a request", connection -> {
+        refused(REFUSED, "human_transition_authority", "a person without a request", connection -> {
             store.advance(connection, held, unnamed);
             store.record(connection, new HumanTaskTransition(TENANT, held.id(), 1, Kind.REASSIGNED, held.status(),
                     next.status(), ALICE, CAROL, 0, CAROL, null, null, null, null, id(), unnamed.occurredAt()),
@@ -320,22 +395,25 @@ class HumanTaskSchemaTest {
         RetainedHumanTask held = opened(ALICE);
         HumanDecision good = new HumanDecision(id(), TENANT, held.id(), 0, ALICE, HumanDecision.Outcome.APPROVE, "yes");
         RetainedHumanTask done = at(held, 1, HumanTaskStatus.COMPLETED, ALICE, 0);
-        refused(REFUSED, "the task was not completed", connection -> store.record(connection, decided(held, done, good,
-                Kind.APPROVED), good, held));
-        refused(REFUSED, "the history says something else", decide(held, done, good, Kind.REJECTED));
+        refused(REFUSED, "decision requires a completed task", "the task was not completed",
+                connection -> store.record(connection, decided(held, done, good, Kind.APPROVED), good, held));
+        refused(REFUSED, INCOMPLETE, "the history says something else", decide(held, done, good, Kind.REJECTED));
         HumanDecision stranger = new HumanDecision(id(), TENANT, held.id(), 0, CAROL, HumanDecision.Outcome.APPROVE, null);
-        refused(REFUSED, "someone who does not hold the task", decide(held, done, stranger, Kind.APPROVED));
+        refused(REFUSED, INCOMPLETE, "someone who does not hold the task", decide(held, done, stranger, Kind.APPROVED));
         HumanDecision older = new HumanDecision(id(), TENANT, held.id(), 3, ALICE, HumanDecision.Outcome.APPROVE, null);
-        refused(REFUSED, "a decision about another version", decide(held, done, older, Kind.APPROVED));
-        refused(RETAINED, "a wake-up that is taken away again", connection -> {
+        refused(REFUSED, INCOMPLETE, "a decision about another version", decide(held, done, older, Kind.APPROVED));
+        refused(RETAINED, WAKE, "a wake-up that is taken away again", connection -> {
             decide(held, done, good, Kind.APPROVED).run(connection);
             execute(connection, "delete from human.pending where decision_id = '" + good.id().value() + "'");
         });
         commit(decide(held, done, good, Kind.APPROVED));
-        refused(REFUSED, "insert into human.pending select tenant, decision_id, audit_event_id, audit_occurred_at, audit_state, "
+        refused(REFUSED, "a human wake must start blocked",
+                "insert into human.pending select tenant, decision_id, audit_event_id, audit_occurred_at, audit_state, "
                 + "'STAGED' from human.pending where decision_id = ?", good.id().value());
-        refused(REFUSED, "update human.pending set wake_state = 'STAGED' where decision_id = ?", good.id().value());
-        refused("23505", "insert into human.decision select tenant, ?, task_id, expected_version, actor_id, outcome, content, "
+        refused(REFUSED, "human wake is not an audited owned wait binding",
+                "update human.pending set wake_state = 'STAGED' where decision_id = ?", good.id().value());
+        refused("23505", "decision_tenant_task_id_key",
+                "insert into human.decision select tenant, ?, task_id, expected_version, actor_id, outcome, content, "
                 + "fingerprint, instance_id, wait_key from human.decision where decision_id = ?", id().value(),
                 good.id().value());
     }
@@ -368,15 +446,15 @@ class HumanTaskSchemaTest {
         HumanTaskService service = database.service();
         service.decide(caller(ALICE, DECIDE), task.id(), decision, 0, HumanDecision.Outcome.APPROVE, "yes");
         String id = decision.value();
-        refused(RETAINED, "update human.decision set content = 'changed' where decision_id = ?", id);
-        refused(RETAINED, "delete from human.decision where decision_id = ?", id);
-        refused(RETAINED, "update human.transition set reason = 'changed' where request_id = ?", id);
-        refused(RETAINED, "delete from human.transition where request_id = ?", id);
-        refused(RETAINED, "delete from human.pending where decision_id = ?", id);
-        refused(RETAINED, "update human.pending set audit_occurred_at = now() where decision_id = ?", id);
-        refused(RETAINED, "delete from human.task where task_id = ?", task.id().value());
+        refused(RETAINED, HISTORY, "update human.decision set content = 'changed' where decision_id = ?", id);
+        refused(RETAINED, HISTORY, "delete from human.decision where decision_id = ?", id);
+        refused(RETAINED, HISTORY, "update human.transition set reason = 'changed' where request_id = ?", id);
+        refused(RETAINED, HISTORY, "delete from human.transition where request_id = ?", id);
+        refused(RETAINED, WAKE, "delete from human.pending where decision_id = ?", id);
+        refused(RETAINED, WAKE, "update human.pending set audit_occurred_at = now() where decision_id = ?", id);
+        refused(RETAINED, HISTORY, "delete from human.task where task_id = ?", task.id().value());
         for (String table : List.of("task", "transition", "decision", "pending", "wake_stage")) {
-            refused(RETAINED, "truncate human." + table + " cascade");
+            refused(RETAINED, HISTORY, "truncate human." + table + " cascade");
         }
     }
 

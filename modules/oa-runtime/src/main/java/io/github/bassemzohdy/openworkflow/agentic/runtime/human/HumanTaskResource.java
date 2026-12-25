@@ -77,15 +77,18 @@ public class HumanTaskResource {
         }
     }
 
-    /** The task as a list shows it. {@code agent} acts for the initiator; {@code assignee} is a user id or null. */
+    /**
+     * The task as a list shows it. {@code agent} acts for the initiator; {@code assignee} is a user id or null. At
+     * {@code escalatesAt} the platform gives the task to somebody else if nobody decides before; null if it never does.
+     */
     public record TaskView(String id, String instanceId, long version, String status, String title, SubjectView initiator,
                            SubjectView agent, String assignee, String riskTier, String separation, Instant createdAt,
-                           Instant dueAt) {
+                           Instant escalatesAt, Instant dueAt) {
 
         static TaskView of(RetainedHumanTask task) {
             return new TaskView(task.id().value(), task.instanceId().value(), task.version(), task.status().name(),
                     task.title(), SubjectView.of(task.initiator()), SubjectView.of(task.agent()), person(task.assignee()),
-                    task.riskTier().name(), task.separation().name(), task.createdAt(), task.dueAt());
+                    task.riskTier().name(), task.separation().name(), task.createdAt(), task.escalatesAt(), task.dueAt());
         }
     }
 

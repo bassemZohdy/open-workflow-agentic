@@ -1,4 +1,4 @@
--- Apply after V77.14 as migration owner. Replace the role identifier placeholder.
+-- Apply after V77.16 as migration owner. Replace the role identifier placeholder.
 -- Additive human-task permissions only. The privileges on the registry, inbox, identity and audit tables that the service
 -- also needs are listed in deploy/human-task-roles.md and managed separately.
 grant usage on schema human to __HUMAN_TASK_ROLE__;

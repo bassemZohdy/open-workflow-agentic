@@ -27,6 +27,7 @@ import io.serverlessworkflow.impl.WorkflowApplication;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -51,7 +52,8 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
         public Map<String, String> getConfigOverrides() {
             String run = UUID.randomUUID().toString();
             Map<String, String> settings = new HashMap<>(Map.of("agentic.human.sweep-cron", "off"));
-            Map.of("held", Map.of("risk-tier", "HIGH", "assignee", "alice", "escalation-path", "bob,carol"),
+            Map.of("held", Map.of("risk-tier", "HIGH", "assignee", "alice", "escalation-path", "bob,carol",
+                            "escalate-after", "PT5M"),
                     "open", Map.of("risk-tier", "HIGH"),
                     "routine", Map.of("risk-tier", "LOW", "separation", "NONE", "assignee", "bob")).forEach((name, own) -> {
                         Map<String, String> step = new HashMap<>(Map.of("tenant", "human-" + name + "-" + run,
@@ -240,6 +242,8 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
         act(as(token("erin", task.tenant(), ROUTE)), id, id(), 1, "DELEGATE", "alice").statusCode(200);
         // Bob is first on the approved path, but it is his work, so the task goes to carol.
         act(as(router), id, id(), 2, "ESCALATE", null).statusCode(200).body("assignee", equalTo("carol"));
+        as(router).get("/human-tasks/" + id).then().statusCode(200).body("escalationLevel", equalTo(2))
+                .body("task.escalatesAt", nullValue());
         decide(as(token("alice", task.tenant(), DECIDE)), id, id(), 3, "APPROVE").statusCode(403);
         decide(as(token("carol", task.tenant(), DECIDE)), id, id(), 3, "REJECT").statusCode(200)
                 .body("result", equalTo("REJECTED"));
@@ -288,6 +292,8 @@ class HumanTaskApiTest extends HumanWorkflowSupport {
                 .body("task.dueAt", notNullValue()).body("instructions", equalTo("Read the private report first."))
                 .body("riskPolicy.version", equalTo("7")).body("escalationPath", equalTo(List.of("bob", "carol")))
                 .body("decision", nullValue());
+        Map<String, String> times = as(alice).get(path).then().extract().path("task");
+        assertEquals(Instant.parse(times.get("createdAt")).plus(Duration.ofMinutes(5)), Instant.parse(times.get("escalatesAt")));
         as(alice).get("/human-tasks?mine=true&status=IN_PROGRESS&limit=200").then().statusCode(200)
                 .body("items.id", hasItem(task.task())).body("items.instructions", equalTo(nulls(alice)));
 

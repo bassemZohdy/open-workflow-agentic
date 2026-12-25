@@ -38,7 +38,12 @@ public abstract class HumanWorkflowSupport extends WorkflowApiSupport {
 
     public static ValidatableResponse decide(String person, String tenant, String task, String decision, String outcome)
             throws Exception {
-        return as(person, tenant, "human-task:decide").body(Map.of("decisionId", decision, "expectedVersion", 0,
+        return decide(person, tenant, task, decision, 0, outcome);
+    }
+
+    public static ValidatableResponse decide(String person, String tenant, String task, String decision, long version,
+                                             String outcome) throws Exception {
+        return as(person, tenant, "human-task:decide").body(Map.of("decisionId", decision, "expectedVersion", version,
                 "outcome", outcome)).post("/human-tasks/" + task + "/decision").then();
     }
 }

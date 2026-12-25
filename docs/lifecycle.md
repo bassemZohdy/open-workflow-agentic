@@ -322,7 +322,8 @@ Manually constructed reconcilers must be passed the same `StartAdmission` as the
 An in-flight start can pass its deadline while holding the lock: expiry waits until a later reconciliation pass and
 does not interrupt engine work. A request with an unconfirmed engine id can remain `CANCEL_REQUESTED` until the
 engine confirms cancellation; absence from one replica's engine is not proof of termination. Enforcement depends on
-reconciliation running. Escalation and two-replica failover evidence remain outside this limit's current scope.
+reconciliation running. Two-replica failover evidence remains outside this limit's current scope. Human tasks have
+timers of their own ([human-tasks.md](human-tasks.md), section 7).
 
 For coordinated multi-replica use, upgrade all reconcilers and enable `multi-replica` consistently before allowing
 them to repair shared instances; an older or differently configured reconciler can still mark a remotely owned

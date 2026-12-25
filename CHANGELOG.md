@@ -1,5 +1,7 @@
 # Changelog
 
+- Escalate human tasks by timer. A step that is approved with `escalate-after` gives its task to the next person on the escalation path when nobody has decided it for that long. Everyone who gets the task has the whole time, also if the application was down meanwhile. The task shows the time as `escalatesAt`. Nobody is notified. Without the setting only people escalate, as before. Migration V77.16. See [docs/human-tasks.md](docs/human-tasks.md).
+
 - Let running workflows go on with external events. A `listen` for the event types of an approved producer now gets its events from the inbox, once each, also after a crash. Producers address the step by its name: `POST /instances/{id}/events/{step}`. This works for steps that listen to one, any or all of several events, in loops, parallel branches and retries. Steps that listen with `foreach` or `until`, or to several events of one type at once, fail when they begin to wait. Before, events were only stored. New setting: `agentic.events.delivery-interval`.
 
 - Answer the listens of a definition only from the inbox once a producer is approved for it and the event type. Events that are published to the engine itself no longer reach these steps.
