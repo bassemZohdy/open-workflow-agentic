@@ -1,0 +1,742 @@
+{
+  "rule_files": [
+    "workflow-rules.json"
+  ],
+  "evaluation_interval": "1m",
+  "tests": [
+    {
+      "name": "normal work",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "new workflows are refused",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "Too many service calls wait, so new workflows are refused",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#starts-refused"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "refusals stopped",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "20m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "a service fails for a short time",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x4 1x5 0x30"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "a service keeps failing",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "1x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "A service has been failing for ten minutes and gets one call at a time",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#service-failing"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "the first effect with an unknown outcome",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "Nobody knows whether a call to a service has taken effect",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#effect-unknown"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "a schedule cannot start its workflow",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080",
+                "outcome": "failed"
+              },
+              "exp_annotations": {
+                "summary": "A schedule could not start its workflow, or missed planned times",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#scheduled-start-failed"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "a schedule missed planned times",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"missed\"}",
+          "values": "0x9 3x30"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080",
+                "outcome": "missed"
+              },
+              "exp_annotations": {
+                "summary": "A schedule could not start its workflow, or missed planned times",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#scheduled-start-failed"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "an event cannot be used",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "A waiting step cannot read an event that was meant for it",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#event-unusable"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a restart sets the counters back",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "7x9 0x30"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "7x9 0x30"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "7x9 0x30"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "7x9 0x30"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        }
+      ]
+    }
+  ]
+}

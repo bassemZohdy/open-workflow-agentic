@@ -47,7 +47,7 @@ prov=SESSION/'provisioning'
 for name in ['datasources','dashboards','plugins','alerting']:(prov/name).mkdir(parents=True)
 (prov/'datasources'/'preview.yaml').write_text(json.dumps({'apiVersion':1,'datasources':[{'name':'Local synthetic metrics','uid':'preview-prometheus','type':'prometheus','access':'proxy','url':prometheus_url,'isDefault':True,'editable':False,'jsonData':{'httpMethod':'POST','timeInterval':'1s'}}]}))
 (prov/'dashboards'/'preview.yaml').write_text(json.dumps({'apiVersion':1,'providers':[{'name':'GPT candidate validation','orgId':1,'type':'file','disableDeletion':True,'updateIntervalSeconds':5,'allowUiUpdates':False,'options':{'path':str(SESSION/'dashboards')}}]}))
-config=json.loads((assets/'prometheus.example.json').read_text());config['global']={'scrape_interval':'1s','evaluation_interval':'1s'}
+config=json.loads((assets/'prometheus.example.json').read_text());config['global']={'scrape_interval':'1s','evaluation_interval':'1s'};config['rule_files']=['outbox-rules.json']
 config['scrape_configs'][0]['static_configs'][0]['targets']=[f'127.0.0.1:{fixture_port}']
 (SESSION/'prometheus.json').write_text(json.dumps(config));(SESSION/'outbox-rules.json').write_bytes((assets/'outbox-rules.json').read_bytes())
 home=Path(TOOLS['grafanaHome']);assert home.resolve().is_relative_to(TARGET.resolve())

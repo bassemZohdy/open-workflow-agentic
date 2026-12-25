@@ -132,7 +132,10 @@ on with it. The spans contain no data of the workflow. Services that the deploym
 default, and nobody has tried a real collector yet.
 
 The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
-it. The text of an error can contain data, so it appears only at the level DEBUG. See [observability](operations-observability.md) and the
+it. The text of an error can contain data, so it appears only at the level DEBUG.
+
+Five alerts and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
+in Grafana yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
 
 ## Faults that stopped the whole process
@@ -146,9 +149,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,994 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,355, test support 204, application 1,174, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,996 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,355, test support 204, application 1,176, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |

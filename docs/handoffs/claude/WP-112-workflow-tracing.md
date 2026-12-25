@@ -25,6 +25,8 @@ span of the start, and the whole run gets its span at the end.
 | `WorkflowTracingTest` | Start, group, steps and run are linked. A handled error, a failure and a cancellation are visible. No span contains input, an address, the tenant, the caller or an answer. The header goes to the named service only |
 | `WorkflowTracingTest.anEffectBelongsToItsStep` | The spans of an approved call are below the step that makes it |
 | `WorkflowLogTest` | With the settings for production and JSON lines: a handled failure, a failure and a cancellation have the right lines and fields. The whole log contains no input, address or answer |
+| `WorkflowMetricsTest` | The application exports each metric and outcome that the alerts and the dashboard use, before anything has happened |
+| `tools/check_observability.py` | Each alert fires in its scenario and stays silent in the others, also after a restart |
 | `TracingRestartTest` | The process crashes during the second of three steps. The next process continues the same trace with the second and third step and the run |
 
 Seven faults were put into copies of the code, one in each. The tests noticed six. The other one concerns a cancelled step with a time
@@ -35,6 +37,7 @@ the same order again.
 ## Not done
 
 - A test with a real collector, and a dashboard for traces.
+- The dashboard for workflows has not been opened in Grafana. Its queries passed the syntax check of promtool.
 - The fields in all other lines. Many name the workflow in their text only, some with the engine's ID.
 - A trace from a workflow through the agent interface to the model, in one test.
 - Human tasks and events that wait in the database: their wait is visible as a step, but not who decided or sent something.

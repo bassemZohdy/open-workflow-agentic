@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,35 @@ METHODS = {'failedFirstObservationIsUnknownAndFailureAttemptsAreCachedAcrossAllG
            'realPrometheusRegistryExportsUnknownFailureAndRecoveryWithExactNamesAndNoPrivateLabels'}
 
 
+def check_workflows(assets, runbook):
+    """The alerts and the dashboard about workflows. Returns their queries, for the syntax check."""
+    rules = assets['workflow-rules.json']['groups'][0]['rules']
+    scenarios = assets['workflow-rules.test.json']['tests']
+    names = {r['alert'] for r in rules}
+    if len(names) != len(rules) or len({s['name'] for s in scenarios}) != len(scenarios):
+        raise ValueError('Each workflow alert and scenario needs a name of its own')
+    for scenario in scenarios:
+        if {r['alertname'] for r in scenario['alert_rule_test']} != names:
+            raise ValueError('Each scenario must check every workflow alert, including those that must not fire')
+    if {r['alertname'] for s in scenarios for r in s['alert_rule_test'] if r['exp_alerts']} != names:
+        raise ValueError('Each workflow alert needs a scenario in which it fires')
+    for rule in rules:
+        if rule['labels'] != {'severity': 'warning', 'owner': 'runtime-operations'}:
+            raise ValueError('These candidates are owned warnings, not an approved paging/SLO policy')
+        page, anchor = rule['annotations']['runbook_url'].rsplit('#', 1)
+        if not page.endswith('/docs/operations-observability.md') or '<a id="' + anchor + '"></a>' not in runbook:
+            raise ValueError('Missing runbook anchor ' + anchor)
+    panels = assets['workflow-dashboard.json']['panels']
+    if len({p['id'] for p in panels}) != len(panels):
+        raise ValueError('Each workflow panel needs an id of its own')
+    queries = [t['expr'] for p in panels for t in p['targets']]
+    kept = set(assets['prometheus.example.json']['scrape_configs'][0]['metric_relabel_configs'][0]['regex'].strip('()').split('|'))
+    used = set(re.findall(r'agentic_[a-z_]+', '\n'.join(queries + [r['expr'] for r in rules])))
+    if used | METRICS != kept:
+        raise ValueError(f'The example collector must keep exactly the metrics in use: {sorted((used | METRICS) ^ kept)}')
+    return queries
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--promtool', required=True)
@@ -29,7 +59,8 @@ def main():
     if 'version 3.15.0 ' not in version:
         raise ValueError('Expected pinned promtool3.15.0')
     assets = {p.name: json.loads(p.read_text(encoding='utf-8')) for p in ASSETS.glob('*.json')}
-    if set(assets) != {'prometheus.example.json', 'outbox-rules.json', 'outbox-rules.test.json', 'outbox-dashboard.json'}:
+    if set(assets) != {'prometheus.example.json', 'outbox-rules.json', 'outbox-rules.test.json', 'outbox-dashboard.json',
+                       'workflow-rules.json', 'workflow-rules.test.json', 'workflow-dashboard.json'}:
         raise ValueError('Unexpected or missing monitoring assets')
     scenarios = assets['outbox-rules.test.json']['tests']
     if len(scenarios) != 8 or len({s['name'] for s in scenarios}) != 8:
@@ -55,7 +86,6 @@ def main():
     if any('sum(' in q or 'vector(0)' in q or 'or 0' in q for q in queries):
         raise ValueError('Do not add replica observations or turn missing telemetry into healthy zeros')
     all_queries = '\n'.join(queries + [r['expr'] for r in rules])
-    import re
     if set(re.findall(r'agentic_[a-z_]+', all_queries)) != METRICS:
         raise ValueError('Unexpected or missing metric names')
     for q in queries[3:]:
@@ -66,9 +96,10 @@ def main():
         anchor = rule['annotations']['runbook_url'].rsplit('#', 1)[1]
         if '<a id="' + anchor + '"></a>' not in runbook:
             raise ValueError('Missing runbook anchor ' + anchor)
+    workflow_queries = check_workflows(assets, runbook)
 
     subprocess.run([promtool, 'check', 'config', 'prometheus.example.json'], cwd=ASSETS, check=True)
-    subprocess.run([promtool, 'test', 'rules', 'outbox-rules.test.json'], cwd=ASSETS, check=True)
+    subprocess.run([promtool, 'test', 'rules', 'outbox-rules.test.json', 'workflow-rules.test.json'], cwd=ASSETS, check=True)
     target = ROOT / 'target'
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='gpt-observability-', dir=target) as temporary:
@@ -77,7 +108,7 @@ def main():
             raise ValueError('Temporary validation must stay in owned target')
         query_rules = {'groups': [{'name': 'dashboard-syntax', 'rules': [
             {'record': f'agentic_dashboard_query_{i}', 'expr': q.replace('$job', 'open-workflow-agentic').replace('$instance', 'runtime:8080')}
-            for i, q in enumerate(queries)]}]}
+            for i, q in enumerate(queries + workflow_queries)]}]}
         path = directory / 'dashboard-queries.json'
         path.write_text(json.dumps(query_rules), encoding='utf-8')
         subprocess.run([promtool, 'check', 'rules', str(path)], check=True)
@@ -106,7 +137,8 @@ def main():
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'workingTreeDirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)),
         'promtoolVersion': version.strip(), 'metricMethods': sorted(METHODS),
-        'ruleScenarios': [s['name'] for s in scenarios], 'dashboardQueries': len(queries), 'queryValueEvaluations': 9,
+        'ruleScenarios': [s['name'] for s in scenarios], 'dashboardQueries': len(queries), 'workflowDashboardQueries': len(workflow_queries),
+        'workflowRuleScenarios': [s['name'] for s in assets['workflow-rules.test.json']['tests']], 'queryValueEvaluations': 9,
         'sourceSha256': {name: hashlib.sha256((ASSETS / name).read_bytes()).hexdigest() for name in sorted(assets)},
         'metricSampleSha256': sample_hashes,
         'producerSha256': hashlib.sha256((ROOT / 'modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/outbox/OutboxMetrics.java').read_bytes()).hexdigest(),
@@ -114,7 +146,8 @@ def main():
     output = target / 'observability' / 'evidence.json'
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-    print(f'PASS: actual metric{len(METHODS)}, rule scenarios8 (all five alerts each), dashboard queries6; scoped preparation only')
+    print(f'PASS: actual metric{len(METHODS)}, rule scenarios8 (all five alerts each), dashboard queries6; '
+          f'workflows: rule scenarios{len(assets["workflow-rules.test.json"]["tests"])}, dashboard queries{len(workflow_queries)}; scoped preparation only')
 
 
 if __name__ == '__main__':

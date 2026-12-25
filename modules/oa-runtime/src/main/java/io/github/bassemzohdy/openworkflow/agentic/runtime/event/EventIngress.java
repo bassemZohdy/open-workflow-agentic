@@ -20,12 +20,16 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceReco
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.Pep;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -38,6 +42,8 @@ import java.util.function.Consumer;
  */
 @ApplicationScoped
 public class EventIngress {
+    private static final String METRIC = "agentic.events.receipts";
+    private static final List<String> OUTCOMES = List.of("received", "duplicate", "late", "denied", "unavailable");
     private final JdbcEventInbox inbox;
     private final InstanceStore instances;
     private final Pep pep;
@@ -93,7 +99,7 @@ public class EventIngress {
         // Unbound producers learn nothing about instance existence. Definition-denied targets look absent too.
         java.util.Optional<InstanceRecord> found;
         try { found = instances.find(caller.tenant(), instance); }
-        catch (StoreUnavailableException unavailable) { throw new ProblemException(503, "event target lookup is unavailable"); }
+        catch (StoreUnavailableException unavailable) { count("unavailable"); throw new ProblemException(503, "event target lookup is unavailable"); }
         current(authority, Set.of(), "nothing was received");
         InstanceRecord target = found.orElseThrow(() -> new ProblemException(404, "no such instance"));
         if (routes.stream().noneMatch(p -> p.definitions().contains(target.definition().definitionId()))) {
@@ -118,7 +124,7 @@ public class EventIngress {
             count("late");
             throw new ProblemException(410, "the workflow has ended or is about to end; nothing was received");
         }
-        catch (StoreUnavailableException unavailable) { throw new ProblemException(503, "event receipt is unavailable; retry the same event id"); }
+        catch (StoreUnavailableException unavailable) { count("unavailable"); throw new ProblemException(503, "event receipt is unavailable; retry the same event id"); }
         catch (IllegalStateException conflict) {
             current(authority, Set.of(), "nothing was received");
             throw new ProblemException(409, "event source/id is bound to different content or routing");
@@ -162,5 +168,10 @@ public class EventIngress {
                             AuditKeys.INSTANCE, message.instanceId().value(), "event.route", route, "event.bindings.sha256", producers.hash())));
         } catch (RuntimeException failure) { count("unavailable"); throw new ProblemException(503, "event audit unavailable; retry the same event id"); }
     }
-    private void count(String outcome) { if (metrics != null) metrics.counter("agentic.events.receipts", "outcome", outcome).increment(); }
+    private void count(String outcome) { if (metrics != null) metrics.counter(METRIC, "outcome", outcome).increment(); }
+
+    /** Counts from zero. Of a counter that only appears with its first event, a monitoring system does not see that event. */
+    static void countFromStart(@Observes StartupEvent start, MeterRegistry metrics) {
+        OUTCOMES.forEach(outcome -> metrics.counter(METRIC, "outcome", outcome));
+    }
 }

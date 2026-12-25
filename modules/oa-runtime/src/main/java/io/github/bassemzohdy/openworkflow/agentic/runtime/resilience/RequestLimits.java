@@ -2,7 +2,9 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.resilience;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.time.Duration;
 import java.util.HashMap;
@@ -62,6 +64,12 @@ public class RequestLimits {
         this.refusedCallers = refused(metrics, "caller");
         this.refusedTenants = refused(metrics, "tenant");
         this.cleaned = clock.getAsLong();
+    }
+
+    /** Counts from zero. Of a counter that only appears with its first event, a monitoring system does not see that event. */
+    static void countFromStart(@Observes StartupEvent start, MeterRegistry metrics) {
+        refused(metrics, "caller");
+        refused(metrics, "tenant");
     }
 
     private static Counter refused(MeterRegistry metrics, String limit) {

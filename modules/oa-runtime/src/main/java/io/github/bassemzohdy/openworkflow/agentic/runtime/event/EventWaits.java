@@ -283,6 +283,11 @@ public class EventWaits {
                 type, filterDigest, LONGEST_WAIT);
     }
 
+    /** For the log. The key of a wait is only a hash, which leads nobody to the workflow. */
+    private static String place(InboxWait wait) {
+        return "step " + wait.taskPosition() + " of workflow " + wait.instanceId().value() + " (" + definition(wait) + ")";
+    }
+
     private static String definition(InboxWait wait) {
         return wait.namespace() + "/" + wait.definition();
     }
@@ -293,7 +298,7 @@ public class EventWaits {
         } else if (isApproved(filter, event.message())) {
             filter.taken = event.sequence(); // It matched when it was taken.
         } else {
-            LOG.warnf("%s gives event %d back to the inbox: its producer is no longer approved", filter.wait.key(),
+            LOG.warnf("%s gives event %d back to the inbox: its producer is no longer approved", place(filter.wait),
                     event.sequence());
             taken.giveBack(filter.wait, event.message());
         }
@@ -395,7 +400,7 @@ public class EventWaits {
             return EventFilters.accepts(filter.registration, StoredCloudEventDecoder.decode(message));
         } catch (RuntimeException unusable) {
             // Not its message, which can quote the event.
-            LOG.warnf("%s cannot read event %d of the inbox, and leaves it there: %s", filter.wait.key(), sequence,
+            LOG.warnf("%s cannot read event %d of the inbox, and leaves it there: %s", place(filter.wait), sequence,
                     unusable.getClass().getSimpleName());
             telemetry.unusable();
             return false;

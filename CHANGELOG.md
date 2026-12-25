@@ -1,5 +1,7 @@
 # Changelog
 
+- Add alerts and a dashboard for workflows: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, and events that a step cannot read. The counters now exist from the start of a process, because Prometheus did not notice the first event of a new counter. (WP-112)
+
 - Tests: give each copy of Cedar's native library enough room. One process, as CI runs the tests, had reached the limit of about 22 application setups, and the next one could not decide anything.
 
 - Fix: the reconciler reports all agent runs without a live process. Each pass began with the same first page, so with more than 100 of them the others were never reported. (WP-109)

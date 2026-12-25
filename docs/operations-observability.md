@@ -23,9 +23,10 @@ and resets age. A process restart begins unknown; freshness is not durable state
 
 All five meters have no application labels: no tenant, subject, task, instance,
 effect key, payload, credential or exception message. Prometheus adds controlled
-job/target `instance` labels. Budget is five application series per scrape target,
+job/target `instance` labels. Budget is five application series per scrape target for the outbox,
 plus Prometheus infrastructure signals; deployments must bound their target list
-and access. The example collector keeps only these five application metrics.
+and access. The example collector keeps these five application metrics and those of the
+workflow alerts and dashboard below.
 These are custom Micrometer names/version1, not new OpenTelemetry semantic
 convention attributes; existing effect span schema1 and its tracing defaults are
 unchanged. Private queue contents are never exported here.
@@ -117,6 +118,50 @@ repair the cause, then use the reviewed requeue operation if authorized. Relays
 are at-least-once: verify consumer idempotency. A failed observer suppresses this
 historical count warning in favor of observation failure; it does not clear rows.
 
+## Alerts and dashboard for workflows
+
+`workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
+outcomes of effects, and what schedules and events have started. `workflow-rules.json` has five warnings. Like those above
+they are proposals: a deployment owner has to approve the thresholds and who gets them.
+
+The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
+Otherwise Prometheus would first see a counter with the value 1 and not notice the first event, which can be the only one.
+The labels contain fixed words only. The log names the workflow or the service, see [Logs of workflows](#logs-of-workflows).
+
+<a id="starts-refused"></a>
+### New workflows are refused
+
+More than `agentic.calls.max-waiting` service calls wait for their turn, so a new start gets the status 503. Running workflows go
+on. Look for a service that is slow or fails: in the panels, and in the log. The refusals end by themselves when fewer calls wait.
+A higher limit helps only if the services can take the calls.
+
+<a id="service-failing"></a>
+### A service has been failing for a while
+
+The service did not answer, or answered with 429, 502, 503 or 504, and has been getting one call at a time for ten minutes. The log
+names it. The calls wait and go on when it answers again, but their steps can reach their time limit until then. Repair the
+service. The runtime needs no restart.
+
+<a id="effect-unknown"></a>
+### Nobody knows whether a call has taken effect
+
+The connection broke or the process stopped during a call through the effect ledger. If the service recognizes a repeated key, the
+step repeats the call by itself, and the outcome `confirmed` follows. Otherwise the step waits until somebody has found out at the
+service what happened. Do not start the workflow again: that would make the call with another key.
+
+<a id="scheduled-start-failed"></a>
+### A schedule did not start its workflow
+
+`failed`: the definition was missing, too many workflows wait, or the database did not answer. The next check tries again. `missed`:
+planned times passed while no process ran. Only the latest one starts a workflow. The log and the audit event name the schedule and
+the first missed time. Decide whether the others have to be made up for.
+
+<a id="event-unusable"></a>
+### A waiting step cannot read an event
+
+The event was accepted and belongs to the workflow, but the step cannot read it, so the workflow goes on waiting. The log names the
+workflow and the step. The producer has to send a correct event with a new ID.
+
 ## Verification and remaining gates
 
 Run the five actual OutboxMetricsTest methods, then:
@@ -128,7 +173,8 @@ python tools/check_observability.py --promtool <verified-promtool3.15.0>
 The checker requires actual non-skipped method XML, evaluates eight rule scenarios
 against ALL five firing/non-firing alerts, evaluates the poison-panel values in
 all eight healthy/unhealthy/stale/missing/recovery scenarios, tests NaN comparison
-behavior and checks all dashboard query syntax. The real Micrometer Prometheus registry test covers
+behavior and checks all dashboard query syntax. For the workflow alerts it evaluates ten scenarios against all five alerts, and
+`WorkflowMetricsTest` proves that the running application exports each metric and outcome that an alert or a panel uses. The real Micrometer Prometheus registry test covers
 the exact initial-failure NaN/export/recovery names; promtool's input fixture
 format does not accept literal NaN samples, so the rule fixture separately checks
 unavailable initial observation and evaluates `vector(0/0) > 0` to an empty vector.

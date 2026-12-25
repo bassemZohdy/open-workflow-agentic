@@ -30,11 +30,14 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartResult;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.Pep;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.io.IOException;
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -59,6 +62,8 @@ public class EventStarts {
     private static final Logger LOG = Logger.getLogger(EventStarts.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    private static final String METRIC = "agentic.events.starts";
+    private static final List<String> OUTCOMES = List.of("started", "duplicate", "denied", "unavailable");
     private final StartRoutes routes;
     private final EventIngressSettings settings;
     private final InstanceService instances;
@@ -258,6 +263,11 @@ public class EventStarts {
     }
 
     private void count(String outcome) {
-        metrics.counter("agentic.events.starts", "outcome", outcome).increment();
+        metrics.counter(METRIC, "outcome", outcome).increment();
+    }
+
+    /** Counts from zero. Of a counter that only appears with its first event, a monitoring system does not see that event. */
+    static void countFromStart(@Observes StartupEvent start, MeterRegistry metrics) {
+        OUTCOMES.forEach(outcome -> metrics.counter(METRIC, "outcome", outcome));
     }
 }

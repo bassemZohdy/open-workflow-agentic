@@ -17,13 +17,16 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartRequest
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartResult;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.schedule.ScheduleStore.Key;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.jboss.logging.Logger;
 
@@ -42,6 +45,8 @@ public class ScheduledStarts {
     private static final Duration FORGET_AFTER = Duration.ofDays(1);
     private static final Logger LOG = Logger.getLogger(ScheduledStarts.class);
 
+    private static final String METRIC = "agentic.schedule.starts";
+    private static final List<String> OUTCOMES = List.of("started", "duplicate", "missed", "failed");
     private final Schedules schedules;
     private final ScheduleStore store;
     private final InstanceService instances;
@@ -146,11 +151,16 @@ public class ScheduledStarts {
     }
 
     private void count(String outcome, int times) {
-        metrics.counter("agentic.schedule.starts", "outcome", outcome).increment(times);
+        metrics.counter(METRIC, "outcome", outcome).increment(times);
     }
 
     /** The database rounds to microseconds. A note that was rounded up could pass over a planned time. */
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /** Counts from zero. Of a counter that only appears with its first event, a monitoring system does not see that event. */
+    static void countFromStart(@Observes StartupEvent start, MeterRegistry metrics) {
+        OUTCOMES.forEach(outcome -> metrics.counter(METRIC, "outcome", outcome));
     }
 }

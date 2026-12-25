@@ -10,12 +10,15 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.port.EffectTarget;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.port.EffectTarget.Reply;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.AuthorityLostException;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
@@ -35,6 +38,8 @@ public class DurableEffects {
     private static final Logger LOG = Logger.getLogger(DurableEffects.class);
     /** The most facts that one effect can have in the audit trail. */
     static final int MAX_FACTS = 128;
+    private static final String METRIC = "agentic.effects.outcomes";
+    private static final List<String> OUTCOMES = List.of("confirmed", "failed", "unknown", "compensated");
     private final JdbcEffectLedger ledger;
     private final Clock clock;
     private final EffectTelemetry telemetry;
@@ -230,7 +235,7 @@ public class DurableEffects {
     }
 
     private void count(String outcome) {
-        if (metrics != null) metrics.counter("agentic.effects.outcomes", "outcome", outcome).increment();
+        if (metrics != null) metrics.counter(METRIC, "outcome", outcome).increment();
     }
 
     private static void requireTarget(EffectCommand command, EffectTarget target) {
@@ -287,5 +292,10 @@ public class DurableEffects {
             } catch (Exception e) { return new Reply(EffectTarget.Outcome.UNKNOWN, null); }
         });
         return new DispatchAttempt(reply,withheld.get());
+    }
+
+    /** Counts from zero. Of a counter that only appears with its first event, a monitoring system does not see that event. */
+    static void countFromStart(@Observes StartupEvent start, MeterRegistry metrics) {
+        OUTCOMES.forEach(outcome -> metrics.counter(METRIC, "outcome", outcome));
     }
 }
