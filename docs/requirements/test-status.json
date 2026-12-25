@@ -27,6 +27,10 @@
     "status": "planned",
     "where": "poc item 4"
   },
+  "T17": {
+    "status": "automated",
+    "where": "apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing"
+  },
   "T34": {
     "status": "planned",
     "where": "poc item 3"

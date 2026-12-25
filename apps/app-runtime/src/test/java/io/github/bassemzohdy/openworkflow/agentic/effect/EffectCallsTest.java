@@ -13,6 +13,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectAuditProd
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -44,6 +45,7 @@ class EffectCallsTest extends EffectSupport {
 
     @Inject TransactionManager transactions;
     @Inject PersistenceCommitGate checkpoints;
+    @Inject MeterRegistry metrics;
 
     private final String order = id();
 
@@ -87,6 +89,16 @@ class EffectCallsTest extends EffectSupport {
         // Each pass of a loop makes its own call.
         assertEquals(2, new HashSet<>(requests(order, "gift")).size());
         assertEquals(2, done(order, "gift"));
+    }
+
+    @Test
+    void anAnswerWithoutContentIsAnAnswer() throws Exception {
+        RememberingService.plan(order, "charge", Behavior.ANSWER_NOTHING);
+        RememberingService.plan(order, "ship", Behavior.REJECT, Behavior.ANSWER);
+        String instance = order("order", order);
+        assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
+        assertEquals(1, requests(order, "charge").size(), "the second attempt knows that there was an answer");
+        assertEquals(List.of("CONFIRMED"), effectStates(instance, "charge"));
     }
 
     @Test
@@ -217,6 +229,7 @@ class EffectCallsTest extends EffectSupport {
         RememberingService.plan(order, "charge", Behavior.ANSWER_LATER);
         String slow = order("order", order);
         until("the slow call", () -> requests(order, "charge").size() == 1);
+        assertEquals(0, metrics.get("agentic.calls.running").gauge().value(), "it has a limit of its own");
         String other = id();
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, order("bundle", other)));
         assertNotEquals(InstanceStatus.COMPLETED, row(TENANT, slow).status());

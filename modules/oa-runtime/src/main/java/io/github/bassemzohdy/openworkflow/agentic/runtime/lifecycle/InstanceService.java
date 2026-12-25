@@ -75,6 +75,7 @@ public class InstanceService {
     @Inject PersistenceCommitGate checkpoints;
     // Explicit non-CDI callers retain their supplied/test behavior; the application injects the identity gate.
     @Inject ResumeGate startAuthority = ResumeGate.ALLOW;
+    @Inject Backpressure backpressure = () -> false;
     private final LifecycleSettings lifetimeSettings;
     private final DataSource launchLocks;
     private final StartAdmission admission;
@@ -268,7 +269,7 @@ public class InstanceService {
         var existing = pending.putIfAbsent(key, mine);
         if (existing != null) return awaitPending(request, existing);
         try {
-            if (!admission.tryAcquire()) {
+            if (backpressure.refusesNewWork() || !admission.tryAcquire()) {
                 Optional<InstanceRecord> same = store.findByKey(request.tenant(), request.idempotencyKey());
                 if (same.isPresent()) {
                     requireSameStart(same.get(), request);

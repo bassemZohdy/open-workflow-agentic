@@ -1,0 +1,28 @@
+# Does not wait long for its service, and tells another one.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: impatient
+  version: '1.0.0'
+do:
+  - attempt:
+      try:
+        - ask:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "ask" }
+              body: {}
+            timeout:
+              after:
+                milliseconds: 700
+      catch:
+        do:
+          - instead:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.other + "instead" }
+                body: {}

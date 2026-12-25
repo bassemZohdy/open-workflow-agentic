@@ -28,6 +28,8 @@ public class RememberingService {
     enum Behavior {
         /** Does it and answers. */
         ANSWER,
+        /** Does it, and answers with 204. */
+        ANSWER_NOTHING,
         /** Does it, but the answer is an error that says nothing. */
         LOSE_ANSWER,
         /** Does not do it, and says so. */
@@ -106,6 +108,9 @@ public class RememberingService {
             }
             if (behavior == Behavior.CRASH) {
                 Runtime.getRuntime().halt(137);
+            }
+            if (behavior == Behavior.ANSWER_NOTHING) {
+                return Response.noContent().build();
             }
             if (behavior == Behavior.LOSE_ANSWER) {
                 return Response.status(503).build();

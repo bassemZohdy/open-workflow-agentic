@@ -226,10 +226,23 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         });
     }
 
-    private Optional<Service> service(WorkflowContext workflow, TaskContext step) {
+    /** Whether this step goes through the effect ledger. */
+    public boolean isApproved(WorkflowContext workflow, TaskContext step) {
+        return approved(workflow, step).isPresent();
+    }
+
+    /** How many calls the approved steps make at the same time, all together. */
+    public int maxConcurrent() {
+        return approved.maxConcurrent();
+    }
+
+    private Optional<ApprovedCalls.Call> approved(WorkflowContext workflow, TaskContext step) {
         var id = workflow.definition().id();
-        return approved.find(id.namespace() + "/" + id.name(), id.version(), step.position().jsonPointer())
-                .map(call -> services.computeIfAbsent(call.name(), name -> service(call)));
+        return approved.find(id.namespace() + "/" + id.name(), id.version(), step.position().jsonPointer());
+    }
+
+    private Optional<Service> service(WorkflowContext workflow, TaskContext step) {
+        return approved(workflow, step).map(call -> services.computeIfAbsent(call.name(), name -> service(call)));
     }
 
     private Service service(ApprovedCalls.Call call) {

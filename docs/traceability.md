@@ -8,8 +8,8 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 
 | Status | Tests |
 |---|---:|
-| automated | 4 |
-| not-started | 30 |
+| automated | 5 |
+| not-started | 29 |
 | planned | 5 |
 
 ## Requirement coverage
@@ -43,7 +43,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 | M25 Reproducible authoring and testable artifacts | Mandatory | T29, T33 | WP-601 | not-started |
 | M26 Separation of authority | Mandatory | T22, T30, T33 | WP-001, WP-304, WP-601 | not-started |
 | M27 Safe autonomy during administration outages | Mandatory | T22, T32 | WP-304 | not-started |
-| M28 Recoverable canonical progress and reconciliation | Mandatory | T08, T16, T17, T26, T36 | WP-005, WP-105, WP-203 | planned |
+| M28 Recoverable canonical progress and reconciliation | Mandatory | T08, T16, T17, T26, T36 | WP-005, WP-105, WP-203 | automated |
 | M29 Goal-driven planning and adaptive execution | Mandatory | T34 | WP-201, WP-203 | planned |
 | M30 Tool, knowledge and unstructured-input use | Mandatory | T35 | WP-204, WP-205 | not-started |
 | M31 Multi-agent collaboration and delegation | Mandatory | T36 | WP-207 | not-started |

@@ -1,0 +1,28 @@
+# Three calls to a service, one after the other. Each has to happen, and none twice.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: three-calls
+  version: '1.0.0'
+do:
+  - one:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "one" }
+        body: {}
+  - two:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "two" }
+        body: {}
+  - three:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "three" }
+        body: {}

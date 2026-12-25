@@ -48,7 +48,7 @@ Production failure, backup/restore, tenancy, model routing, publisher outage and
 
 | Test | Description | Verifies | Owner WP | Status | Automated in |
 |---|---|---|---|---|---|
-| T17 | Demonstrate overload/backpressure and no committed progress corruption | M07, M28 | WP-110 | not-started | - |
+| T17 | Demonstrate overload/backpressure and no committed progress corruption | M07, M28 | WP-110 | automated | apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing |
 | T18 | Restore state, history, approvals and audit within agreed objectives | M08, M03 | WP-401 | not-started | - |
 | T19 | Authorized staged publication, secret rotation, rollback and recorded evidence | M10, M11, M18 | WP-303 | not-started | - |
 | T20 | Prove location-constrained encryption, retention, erase and tenant boundary | M13, M24 | WP-404 | not-started | - |

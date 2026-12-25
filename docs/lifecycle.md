@@ -482,9 +482,9 @@ Each returns counts. The operator's identity is not recorded by these methods; 1
 
 `quarkus.flow.http.client.resilience.retry.max-retries=0` is set in `apps/app-runtime/src/main/resources/application.properties`. `FlowStatusSyncTest.aFailedEffectIsRecordedAsFailedAndTheCallIsNotRetriedByTheClient` shows one call to a failing endpoint. `FlowHttpRetryDefaultTest` runs the same flow with the Flow default of three retries and shows more than one call, so the property has the effect. The default retries also repeat a 500 response, which ADR 0019 does not say.
 
-Flow also has one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, it refused every call for 5 seconds, also to services that worked, and a `try` could not catch that. So one failing service made workflows fail that never call it. `quarkus.flow.http.client.resilience.circuit-breaker.enabled=false` turns it off. `FailingServiceTest` fails with the default. A circuit breaker for each service is still to be built (WP-110).
+Flow also has one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, it refused every call for 5 seconds, also to services that worked, and a `try` could not catch that. So one failing service made workflows fail that never call it. `quarkus.flow.http.client.resilience.circuit-breaker.enabled=false` turns it off. `FailingServiceTest` fails with the default. What keeps a slow service from blocking the others is in 9.19.
 
-A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own, by default with three retries and a circuit breaker. Set both again for each.
+A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own, by default with three retries, a circuit breaker and no `read-timeout`. Set all three again for each.
 
 ### 9.9 Limits
 
@@ -686,6 +686,25 @@ The application does not start if an entry fits no step, or if the step is in a 
 - **A retry by an operator (11.3) starts a new workflow** with other keys. It makes all calls again.
 
 Tests: `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
+
+### 9.19 Slow services and overload
+
+The engine occupies a thread for each call until the service has answered. `ServiceCalls` bounds that for `call: http` and `call: openapi` ([ADR 0037](adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md)). Further calls wait without a thread until it is their turn, and the services take turns.
+
+| Setting | Default | |
+|---|---|---|
+| `agentic.calls.max-concurrent-per-service` | `20` | Calls of this process at the same time to one scheme, host and port |
+| `agentic.calls.max-concurrent` | `100` | The same for all services. With the calls of 9.18 it can be at most three quarters of `quarkus.thread-pool.max-threads`, otherwise the application does not start |
+| `agentic.calls.max-waiting` | `1000` | While so many calls wait, no new workflow is started: 503, also for events and for a retry by an operator. Schedules try again at their next check |
+| `quarkus.flow.http.client.read-timeout` | `300000` | Milliseconds without an answer after which a call ends with a communication error of status 408. Whether the service has done its work is then not known |
+
+- **A waiting call is no failure.** But the time counts for the `timeout` of the step. If that is over before its turn, the call is not made. The same holds for a workflow that has ended.
+- **After a restart** the waiting steps run again. Their service was not asked before.
+- **What to watch:** `agentic.calls.running`, `agentic.calls.waiting`, `agentic.calls.waited` (how long) and `agentic.calls.refused.starts`. When starts are refused, the log names the service that most calls wait for, at most once a minute.
+
+**Answers that are not JSON.** If a service succeeds without content, for example with 204, the result of the step is `null`. A `text/*` answer is a string. Before, both failed the step although the service had done its work. Other formats still fail it.
+
+Tests: `OverloadTest` (T17), `ServiceCallsTest`, `SilentServiceTest`, `CallQueueTest`.
 
 ## 10. Outbox and projection (WP-105b)
 
@@ -1233,7 +1252,7 @@ that is stored but was not started (9.2, 9.15), at the earliest
 | 400, 413, 415 | Not a structured CloudEvent, or its data cannot be an input |
 | 401, 403 | No valid token, no scope, or nothing is approved for this producer, source and type |
 | 409 | The tenant has used this source and id for other content, or for an event to a running workflow |
-| 503 | Policy, audit or database are not available, the definition is not deployed, or too many workflows are starting. Send the same event again |
+| 503 | Policy, audit or database are not available, the definition is not deployed, or too many workflows are starting or calls are waiting (9.19). Send the same event again |
 
 One process starts at most `agentic.lifecycle.max-concurrent-starts` (4) workflows at the
 same time. Producers with bursts have to repeat what gets 503. That a definition is not

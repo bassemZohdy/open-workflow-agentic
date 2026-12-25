@@ -1,0 +1,90 @@
+package io.github.bassemzohdy.openworkflow.agentic.resilience;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/** An outside service that remembers what it was asked, and answers when the test says so. Each order has its own address. */
+final class SlowService implements AutoCloseable {
+
+    /** @param type null for no content type */
+    record Answer(int status, String type, String body) {
+    }
+
+    private final HttpServer server;
+    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+    private final Map<String, Answer> answers = new ConcurrentHashMap<>();
+    private final List<String> requests = new CopyOnWriteArrayList<>();
+    private final Map<String, String> bodies = new ConcurrentHashMap<>();
+    private volatile CountDownLatch gate = new CountDownLatch(0);
+
+    SlowService() throws IOException {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 1_000);
+        server.setExecutor(threads);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String request = exchange.getRequestURI().getPath().substring(1);
+                bodies.put(request, new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                requests.add(request);
+                gate.await(120, TimeUnit.SECONDS);
+                Answer answer = answers.getOrDefault(request, new Answer(200, "application/json", "{}"));
+                if (answer.type() != null) {
+                    exchange.getResponseHeaders().add("Content-Type", answer.type());
+                }
+                byte[] body = answer.body().getBytes(
+                        String.valueOf(answer.type()).contains("ISO-8859-1") ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(answer.status(), body.length == 0 ? -1 : body.length);
+                if (body.length > 0) {
+                    exchange.getResponseBody().write(body);
+                }
+            } catch (InterruptedException stopping) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+    }
+
+    String address(String order) {
+        return "http://localhost:" + server.getAddress().getPort() + "/" + order + "/";
+    }
+
+    void plan(String request, Answer answer) {
+        answers.put(request, answer);
+    }
+
+    /** From now on nobody gets an answer. */
+    void stopAnswering() {
+        gate = new CountDownLatch(1);
+    }
+
+    /** Answers all who wait, and all others at once. */
+    void answer() {
+        gate.countDown();
+    }
+
+    /** In the order in which they came, as order/what. */
+    List<String> requests() {
+        return List.copyOf(requests);
+    }
+
+    String body(String request) {
+        return bodies.get(request);
+    }
+
+    @Override
+    public void close() {
+        answer();
+        server.stop(0);
+        threads.shutdownNow();
+    }
+}

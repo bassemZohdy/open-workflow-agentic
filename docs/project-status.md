@@ -6,7 +6,7 @@ The project remains in active implementation. This check started from
 | Tracking source | Current result |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
-| Acceptance scenarios | 4 of 39 automated: T01, T02, T03 and T07 |
+| Acceptance scenarios | 5 of 39 automated: T01, T02, T03, T07 and T17 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
 
@@ -108,8 +108,13 @@ delay. See [lifecycle, 9.13](lifecycle.md), [ADR 0035](adr/0035-record-a-failure
 ## One failing service blocked all workflows (WP-110)
 
 The engine's HTTP client had one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, every call of every
-workflow was refused for 5 seconds, also to services that worked. It is now off. Circuit breakers for each service, retry budgets and
-load limits are still open in WP-110. See [lifecycle, 9.8](lifecycle.md).
+workflow was refused for 5 seconds, also to services that worked. It is now off. See [lifecycle, 9.8](lifecycle.md).
+
+A service that did not answer was worse. Each call occupied a thread, and about 210 waiting workflows stopped the whole process until a
+restart. Now one process makes a limited number of calls at the same time, for each service and in all. The others wait without a thread,
+new starts are refused when too many wait, and a call ends after five minutes without an answer. T17 shows this with the delivered
+settings. WP-110 stays partial: rate limits for callers, circuit breakers for each service, retry budgets, and overload with several
+replicas or a failing database are open. See [lifecycle, 9.19](lifecycle.md) and the [handoff](handoffs/claude/WP-110-overload.md).
 
 ## Faults that stopped the whole process
 
@@ -122,13 +127,13 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,873 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,320, test support 204, application 1,088, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,903 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,328, test support 204, application 1,110, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
-| Acceptance status consistency | 14 annotated methods pass; T01, T02, T03 and T07 are recorded as automated |
+| Acceptance status consistency | 15 annotated methods pass; T01, T02, T03, T07 and T17 are recorded as automated |
 | Generated requirement and progress documents | Pass |
 | Dependency boundaries and licence policy | Pass |
 | Python tooling suite | 91 tests pass |
