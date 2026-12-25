@@ -128,9 +128,10 @@
             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
           </systemPropertyVariables>
           <!-- Cedar's native library needs static TLS, and each application setup of the tests loads its own copy. glibc's default is
-               enough for 7 of them, 4096 for about 22 and this for about 290 (Linux only, ignored elsewhere). -->
+               enough for 7 of them, 4096 for 22 and this for 75. Not more than 24576: each thread gives this room from its stack,
+               and Java's small thread that waits for child processes then fails (Linux only, ignored elsewhere). -->
           <environmentVariables>
-            <GLIBC_TUNABLES>glibc.rtld.optional_static_tls=65536</GLIBC_TUNABLES>
+            <GLIBC_TUNABLES>glibc.rtld.optional_static_tls=16384</GLIBC_TUNABLES>
           </environmentVariables>
         </configuration>
       </plugin>
