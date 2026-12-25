@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,6 +23,12 @@ public interface WorkflowEngine {
 
     /** True when this engine holds the pinned definition version. */
     boolean hasDefinition(DefinitionRef definition);
+
+    /**
+     * How long an instance of this definition may take from its creation on; empty without a limit. It has no default, because
+     * an engine that does not tell its limits would let such workflows run for any time.
+     */
+    Optional<Duration> timeLimit(DefinitionRef definition);
 
     /**
      * Creates the engine instance for the input and gives it its id. It does not start the instance.

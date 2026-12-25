@@ -300,7 +300,7 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.start-backoff` | `PT5S` | Wait after the first failed attempt; doubles per attempt |
 | `agentic.reconciler.cancel-reissue-after` | `PT30S` | A `CANCEL_REQUESTED` row is sent to the engine again after this time |
 | `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it |
-| `agentic.reconciler.max-lifetime` | unset (no limit) | Maximum age from creation for `RUNNING` or `WAITING` instances; minimum one microsecond. New instances started with a limit retain an immutable absolute deadline, rounded down to database precision. A later tighter setting applies too, but a larger or removed setting cannot extend that original deadline. After the effective deadline, the reconciler requests cancellation or applies the missing-engine rule below (repair kind `lifetime`). |
+| `agentic.reconciler.max-lifetime` | unset (no limit) | If a definition limits the whole workflow, the shorter limit counts (9.17). Maximum age from creation for `RUNNING` or `WAITING` instances; minimum one microsecond. New instances started with a limit retain an immutable absolute deadline, rounded down to database precision. A later tighter setting applies too, but a larger or removed setting cannot extend that original deadline. After the effective deadline, the reconciler requests cancellation or applies the missing-engine rule below (repair kind `lifetime`). |
 | `agentic.reconciler.starting-lifetime-enabled` | `false` | Enable lifetime expiry for `STARTING` only after every start writer is upgraded to use the same instance advisory lock. An expired start with no engine id is cancelled; with an engine id, cancellation is requested even if this replica cannot see it. |
 | `agentic.reconciler.multi-replica` | `false` | When `true`, an overdue instance with an engine id absent locally remains `CANCEL_REQUESTED` until its owning or restored engine reports an outcome. A `STARTING` instance with a recorded id absent locally also remains unconfirmed without consuming attempts. The default keeps the existing single-replica failure rules. |
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
@@ -491,12 +491,12 @@ A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own
 1. **Two nodes may restore one live instance.** A node that restarts restores every instance in the Flow tables, including one another node is still running. The reconciler's locks do not prevent this. The fix is a lease held by the running node, which is WP-109 (failover). Single-node resume is the only case verified.
 2. **Unregistered engine instances are reported, not cancelled.** An engine instance carries no tenant or idempotency key, so cancelling it by its input could cancel another tenant's identical request.
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
-4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. The definition's own time limits are not read. Flow enforces those of the steps, counted anew after a restart. Nothing enforces the time limit of a whole workflow, the `timeout` at the top of a definition: with the engine alone, a workflow completed long after it. Limit its steps instead, or all workflows with `agentic.reconciler.max-lifetime`. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
+4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
 6. **An interrupted start is not always repeated.** With several replicas, and for a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
 8. **Dev switches.** `agentic.dev.fault.crash-at` and `agentic.dev.lifecycle-probes` exist for tests. They are off by default and must never be set in a deployment.
-9. **A sub-workflow is on its own.** For Flow, the workflow that a `run: workflow` step starts is a workflow like any other. Neither a time limit nor a cancellation of its parent stops it. The registry does not know it, so it has no owner, authority or deadline here, and its steps cannot ask a person. Do not use it for work that needs any of these.
+9. **A sub-workflow is on its own.** For Flow, the workflow that a `run: workflow` step starts is a workflow like any other. Neither a time limit nor a cancellation of its parent stops it, and nothing enforces a `timeout` at the top of its own definition. The registry does not know it, so it has no owner, authority or deadline here, and its steps cannot ask a person. Do not use it for work that needs any of these.
 
 ### 9.10 Verification
 
@@ -630,6 +630,19 @@ Limits:
 - **Sub-workflows** are not reached (9.9, item 9).
 
 Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
+
+### 9.17 The time limit of a whole workflow
+
+A definition can limit the time of the whole workflow with a `timeout` at its top, by value or by the name of a limit in `use.timeouts`. Flow ignores it: with the engine alone, a workflow with a limit of 200 ms ran for 700 ms and completed. So the registry keeps the limit. `InstanceService` pins the deadline together with the new instance (`task.instance_lifetime`). If `agentic.reconciler.max-lifetime` is set as well, the shorter one counts. The reconciler cancels a workflow that is past its deadline, also after a restart. The history then has the reason `reconciler.lifetime.exceeded`.
+
+- **The time counts from the creation of the instance.** It goes on while the application is down.
+- **It is exact to the interval of the reconciler**, `agentic.reconciler.interval`, 30 seconds by default. Until then more steps can start. As with every cancellation, a step that has begun is not stopped.
+- **The workflow ends as `CANCELLED`.** The workflow language describes a fault with a timeout error instead.
+- **The limit has to be a fixed time** between a millisecond and 100 years. With one that is calculated, has an unknown name or is out of this range, the application does not start (9.4).
+- **It holds for new workflows.** Those that an earlier version has started have no such deadline.
+- **Sub-workflows** are not reached (9.9, item 9).
+
+Tests: `WorkflowTimeLimitTest` has the ways to write a limit, `InstanceLifetimePinTest` that the shorter one is pinned, and `OverdueWorkflowTest` runs a workflow in the application that is cancelled after its limit.
 
 ## 10. Outbox and projection (WP-105b)
 

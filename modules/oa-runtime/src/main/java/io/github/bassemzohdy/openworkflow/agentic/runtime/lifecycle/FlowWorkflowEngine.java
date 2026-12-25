@@ -13,6 +13,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,11 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean hasDefinition(DefinitionRef definition) {
         return definition(definition).isPresent();
+    }
+
+    @Override
+    public Optional<Duration> timeLimit(DefinitionRef definition) {
+        return definition(definition).flatMap(held -> WorkflowTimeLimit.of(held.workflow()));
     }
 
     @Override

@@ -1,5 +1,7 @@
 # Changelog
 
+- Enforce the time limit of a whole workflow, the `timeout` at the top of a definition. The engine ignores it, so such a workflow could run for any time. Now its deadline is stored with the instance, and the reconciler cancels it after that, also after a restart. Existing definitions that have such a limit are affected. The limit has to be a fixed time, otherwise the application does not start. See [docs/lifecycle.md](docs/lifecycle.md), section 9.17.
+
 - Start workflows at fixed times. The deployment names the definition, the version, the timetable with its time zone, the input and the service in whose name the workflow runs (`agentic.schedule.starts`). Each planned time starts one workflow, also after a crash and with several processes. After an outage only the latest missed time does, and the audit trail names the others. No schedule is approved by default. Migration V77.18 adds the table `task.schedule`. See [docs/lifecycle.md](docs/lifecycle.md), section 13.
 
 - Run a timed job again within a minute of a crash. If a process died while it ran one, this job was blocked for 30 to 40 minutes, also for the other processes. That held for the sweep that closes and escalates human tasks, the expiry of grants, the clean-up of the event inbox and the check of the audit chains. `quarkus.db-scheduler.heartbeat-interval` is now 5 seconds.

@@ -1,0 +1,4 @@
+document: { dsl: '1.0.0', namespace: unusable, name: calculated-limit, version: '1.0.0' }
+timeout: { after: '${ .limit }' }
+do:
+  - work: { set: { result: done } }

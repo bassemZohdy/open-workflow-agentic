@@ -7,6 +7,7 @@ import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Alternative;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +38,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean hasDefinition(DefinitionRef definition) {
         return real.hasDefinition(definition);
+    }
+
+    @Override
+    public Optional<Duration> timeLimit(DefinitionRef definition) {
+        return real.timeLimit(definition);
     }
 
     @Override

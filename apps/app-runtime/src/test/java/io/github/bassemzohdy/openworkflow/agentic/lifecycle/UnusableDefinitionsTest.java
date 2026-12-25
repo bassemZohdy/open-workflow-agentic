@@ -21,6 +21,8 @@ class UnusableDefinitionsTest {
                 + "java.lang.IllegalArgumentException: a listen for a human decision can only name the event type "
                 + "io.openworkflow.human.decision.v1 and the source urn:openworkflow:human-decision="
                 + "[unusable:other-human-decision, unusable:other-human-decision:1.0.0], "
+                + "java.lang.IllegalArgumentException: the time limit of the whole workflow has to be a fixed time="
+                + "[unusable:calculated-limit, unusable:calculated-limit:1.0.0], "
                 + "remove its \"schedule\", and approve the times with agentic.schedule.starts or the events with agentic.events.starts="
                 + "[unusable:own-schedule-after, unusable:own-schedule-after:1.0.0, "
                 + "unusable:own-schedule-cron, unusable:own-schedule-cron:1.0.0, "

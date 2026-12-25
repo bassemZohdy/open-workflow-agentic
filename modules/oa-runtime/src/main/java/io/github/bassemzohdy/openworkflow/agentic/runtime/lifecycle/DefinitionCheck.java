@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
 import io.quarkus.runtime.StartupEvent;
+import io.serverlessworkflow.api.types.Workflow;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.smallrye.common.annotation.Identifier;
 import jakarta.annotation.Priority;
@@ -36,7 +37,9 @@ public class DefinitionCheck {
         for (Instance.Handle<WorkflowDefinition> definition : definitions.handles()) {
             String reason = null;
             try {
-                if (definition.get().workflow().getSchedule() != null) {
+                Workflow workflow = definition.get().workflow();
+                WorkflowTimeLimit.of(workflow);
+                if (workflow.getSchedule() != null) {
                     reason = OWN_SCHEDULE;
                 }
             } catch (RuntimeException failure) {

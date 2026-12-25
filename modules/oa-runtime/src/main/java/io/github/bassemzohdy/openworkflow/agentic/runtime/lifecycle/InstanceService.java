@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -22,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -236,11 +238,18 @@ public class InstanceService {
         }
     }
 
+    /** From the limit of the definition or the one of the deployment, whichever is shorter. */
+    private Optional<Instant> deadline(InstanceRecord row) {
+        return Stream.of(engine.timeLimit(row.definition()), lifetimeSettings.maxLifetime).flatMap(Optional::stream)
+                .min(Comparator.naturalOrder())
+                // PostgreSQL stores microseconds: round down so persistence never extends the configured bound.
+                .map(limit -> row.createdAt().plus(limit).truncatedTo(ChronoUnit.MICROS));
+    }
+
     /** The original limit commits with the new instance and the caller's authority hook. */
     private InstanceStore.InsertHook pinLifetime(InstanceRecord candidate, InstanceStore.InsertHook delegate) {
-        if (lifetimeSettings.maxLifetime.isEmpty()) return delegate;
-        // PostgreSQL stores microseconds: round down so persistence never extends the configured bound.
-        Instant deadline = candidate.createdAt().plus(lifetimeSettings.maxLifetime.orElseThrow()).truncatedTo(ChronoUnit.MICROS);
+        Instant deadline = deadline(candidate).orElse(null);
+        if (deadline == null) return delegate;
         return (connection, instanceId) -> {
             if (!candidate.id().equals(instanceId)) throw new IllegalStateException("lifetime instance differs");
             try (var statement = connection.prepareStatement("insert into task.instance_lifetime(instance_id,deadline) values (?,?)")) {
@@ -399,9 +408,7 @@ public class InstanceService {
 
     /** The new row's original lifetime is pinned by this service in the same insert transaction. */
     private boolean startingLifetimeCurrent(InstanceRecord row) {
-        if (!lifetimeSettings.startingLifetimeEnabled || lifetimeSettings.maxLifetime.isEmpty()) return true;
-        Instant deadline = row.createdAt().plus(lifetimeSettings.maxLifetime.orElseThrow()).truncatedTo(ChronoUnit.MICROS);
-        return now().isBefore(deadline);
+        return !lifetimeSettings.startingLifetimeEnabled || deadline(row).filter(deadline -> !now().isBefore(deadline)).isEmpty();
     }
 
     private boolean currentStartAuthority(InstanceRecord row) {

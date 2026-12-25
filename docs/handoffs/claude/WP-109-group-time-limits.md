@@ -42,7 +42,7 @@ limit of centuries, and were noticed after a case for it was added.
 
 - A step that has already begun is not stopped, as in the engine. Its late result does not count: see
   [the handoff about late steps](WP-109-late-steps.md).
-- The time limit of a whole workflow (`timeout` at the top of a definition) has no effect. The engine does not enforce it: a workflow
-  with a limit of 200 ms ran for 700 ms and completed. The documentation called this limit "a second guard"; that is corrected.
+- The time limit of a whole workflow (`timeout` at the top of a definition) is not the business of this guard. The engine ignores it. A
+  later change enforces it through the registry: [handoff](WP-109-workflow-time-limits.md).
 - A sub-workflow (`run: workflow`) goes on after a time limit or a cancellation of its parent. This was tried with the engine alone. The
   registry does not know such workflows; see [lifecycle, 9.9, item 9](../../lifecycle.md).

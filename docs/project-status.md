@@ -90,6 +90,10 @@ The engine's HTTP client had one circuit breaker for all calls of all workflows.
 workflow was refused for 5 seconds, also to services that worked. It is now off. Circuit breakers for each service, retry budgets and
 load limits are still open in WP-110. See [lifecycle, 9.8](lifecycle.md).
 
+The time limit that a definition sets for a whole workflow had no effect either: the engine ignores it. Now the registry keeps it as the
+deadline of each new workflow, and the reconciler cancels a workflow that is late, also after a restart. See
+[lifecycle, 9.17](lifecycle.md).
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found six faults in the checkpoint path. Each could stop every workflow of a process, and
