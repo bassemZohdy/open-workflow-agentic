@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
@@ -433,6 +434,22 @@ final class HumanTaskDatabase implements AutoCloseable {
                 new Class<?>[] {DataSource.class}, (proxy, method, arguments) -> {
                     Object result = invoke(source, method, arguments);
                     return result instanceof Connection connection ? watched(connection, action) : result;
+                });
+    }
+
+    /** The same database, with {@code action} before each prepared statement. It gets the SQL. */
+    static DataSource beforeStatement(DataSource source, Consumer<String> action) {
+        return (DataSource) Proxy.newProxyInstance(HumanTaskDatabase.class.getClassLoader(),
+                new Class<?>[] {DataSource.class}, (proxy, method, arguments) -> {
+                    Object result = invoke(source, method, arguments);
+                    return !(result instanceof Connection connection) ? result
+                            : Proxy.newProxyInstance(HumanTaskDatabase.class.getClassLoader(), new Class<?>[] {Connection.class},
+                                    (same, called, values) -> {
+                                        if (called.getName().equals("prepareStatement")) {
+                                            action.accept((String) values[0]);
+                                        }
+                                        return invoke(connection, called, values);
+                                    });
                 });
     }
 

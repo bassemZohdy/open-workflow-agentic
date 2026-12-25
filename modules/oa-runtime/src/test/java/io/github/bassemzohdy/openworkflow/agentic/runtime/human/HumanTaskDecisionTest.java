@@ -53,6 +53,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -587,6 +588,35 @@ class HumanTaskDecisionTest {
         Callable<String> request = () -> Boolean.toString(approve(service, caller(ALICE, DECIDE), task, id).replayed());
         assertEquals(List.of("false", "true", "true", "true"), together(List.of(request, request, request, request)));
         assertDecidedOnce(task, id);
+    }
+
+    /** An identical request is recorded before each statement with which the service reads, one after the other. */
+    @Test
+    void anIdenticalRequestCanBeRecordedAtAnyTimeWhileThisOneIsJudged() throws Exception {
+        int statements = 0;
+        for (boolean reached = true; reached; statements++) {
+            RetainedHumanTask task = held();
+            Ulid id = id();
+            int recordedBefore = statements;
+            AtomicInteger seen = new AtomicInteger();
+            AtomicBoolean writes = new AtomicBoolean();
+            AtomicBoolean recorded = new AtomicBoolean();
+            var source = HumanTaskDatabase.beforeStatement(database.dataSource(), sql -> {
+                // From then on this request holds locks, and the other one has to wait.
+                writes.compareAndSet(false, sql.contains(" for ") || sql.contains("insert "));
+                if (!writes.get() && seen.getAndIncrement() == recordedBefore) {
+                    recorded.set(true);
+                    assertFalse(approve(service, caller(ALICE, DECIDE), task, id).replayed());
+                }
+            });
+            HumanTaskService late = HumanTaskDatabase.service(source, HumanTaskDatabase.shippedPolicy(),
+                    new AuditTrail(database.dataSource()), Clock.systemUTC());
+            boolean replayed = approve(late, caller(ALICE, DECIDE), task, id).replayed();
+            reached = recorded.get();
+            assertEquals(reached, replayed);
+            assertDecidedOnce(task, id);
+        }
+        assertTrue(statements > 3, statements + " statements");
     }
 
     @Test

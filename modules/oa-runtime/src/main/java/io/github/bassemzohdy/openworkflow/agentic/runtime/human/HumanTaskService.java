@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
@@ -162,17 +163,20 @@ public class HumanTaskService {
             // Only a person makes a request. Anyone else goes on to the policy check, which refuses and records it.
             Request request = caller.subject().kind() == SubjectKind.USER
                     ? valid(() -> complete.apply(caller.subject())) : null;
-            if (request != null && caller.scopes().containsAll(scope)) {
-                Optional<Receipt> repeated = read(connection -> repeated(connection, caller.tenant(), request));
-                if (repeated.isPresent()) {
-                    authority.requireCurrent(scope);
-                    return repeated.get();
-                }
-            }
+            AtomicReference<Receipt> repeated = new AtomicReference<>();
             Facts judged = read(connection -> {
                 Optional<RetainedHumanTask> found = store.find(connection, caller.tenant(), task);
-                return found.isPresent() ? facts(connection, found.get(), caller.subject()) : null;
+                Facts facts = found.isPresent() ? facts(connection, found.get(), caller.subject()) : null;
+                // After the task: if an identical request has just changed it, that request is found here.
+                if (request != null && caller.scopes().containsAll(scope)) {
+                    repeated.set(repeated(connection, caller.tenant(), request).orElse(null));
+                }
+                return facts;
             });
+            if (repeated.get() != null) {
+                authority.requireCurrent(scope);
+                return repeated.get();
+            }
             authority.requireCurrent(Set.of());
             if (judged == null) {
                 throw missing();
