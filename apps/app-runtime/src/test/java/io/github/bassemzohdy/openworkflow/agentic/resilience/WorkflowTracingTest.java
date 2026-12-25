@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -133,7 +134,8 @@ class WorkflowTracingTest extends WorkflowApiSupport {
         }
     }
 
-    @Test
+    /** Repeated, because the threads of two steps can come in each other's way, and that is rare. */
+    @RepeatedTest(40)
     void anEffectBelongsToItsStep() throws Exception {
         try (var service = new SlowService()) {
             String instance = start(tenant, "load-test/three-calls", Map.of("service", service.address("a")));

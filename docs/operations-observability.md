@@ -149,7 +149,7 @@ the most recent value, while step history retains numeric status. Unknown age
 can appear as an empty curve. Those local replay checks do not certify a deployed
 receiver, private production access or alert delivery.
 Until peer/current PR review and rollout checks pass, all of this is preparation.
-Full structured logs, approved
+Approved
 SLIs/SLOs, collector/sampling/redaction/retention and production dashboard/alert
 verification remain open. No package or acceptance status is promoted.
 
@@ -182,3 +182,34 @@ later processes do with the workflow belongs to it too, because the start is sto
 - **Cost:** with tracing on, one row for each sampled workflow, and one database query for each workflow in each process that runs it.
 
 Tests: `WorkflowTracingTest`, `TracingRestartTest`. A real collector has not been tried.
+
+## Logs of workflows
+
+The application logs when a workflow starts and how it ends, and each step that fails. The facts are in the text and also in separate
+fields.
+
+| Line | Level |
+|---|---|
+| `workflow … starts` | INFO |
+| `workflow …: step … has failed: communication, status 404 (…)`. The workflow can handle that and go on | INFO |
+| `workflow … has completed`, `workflow … was cancelled` | INFO |
+| `workflow … has failed: communication, status 500 (…)` | WARN |
+
+| Field | |
+|---|---|
+| `oa.instance` | The ID that callers and operators use. A sub-workflow has none |
+| `oa.engine-instance` | The engine's own ID, which some other lines contain |
+| `oa.definition`, `oa.definition.version`, `oa.step` | The place in the definition |
+| `oa.outcome` | `starting`, `completed`, `failed`, `cancelled` |
+| `oa.error` | The kind of error, as in the traces |
+| `correlationId` | The one of the start request |
+| `traceId` | Only if the workflow is traced |
+
+- **For a log system** set `QUARKUS_LOG_CONSOLE_JSON_ENABLED=true`. Each line is then one JSON object, with the fields under `mdc`.
+- **No data of the workflow is in these lines.** The text of an error can contain some, so it is logged at DEBUG only
+  (`QUARKUS_LOG_CATEGORY__IO_GITHUB_BASSEMZOHDY_OPENWORKFLOW_AGENTIC_RUNTIME_LIFECYCLE_WORKFLOWLOG__LEVEL=DEBUG`).
+- **Do not set `quarkus.flow.tracing.enabled=true` in production.** The engine then logs each step with the whole input and output.
+  It does that in development and in tests.
+- After a crash the next process does not log that it goes on with a workflow.
+
+Test: `WorkflowLogTest`.

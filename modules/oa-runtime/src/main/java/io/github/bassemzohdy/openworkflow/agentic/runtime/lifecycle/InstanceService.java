@@ -399,6 +399,7 @@ public class InstanceService {
         current = store.find(prepared.tenant(), prepared.id()).orElseThrow();
         if (!samePendingStart(prepared,current)) return new StartResult(current,true);
         if (!startingLifetimeCurrent(current)) return pendingStart(current);
+        WorkflowLog.starting(prepared);
         try {
             launch.start();
         } catch (RuntimeException e) {

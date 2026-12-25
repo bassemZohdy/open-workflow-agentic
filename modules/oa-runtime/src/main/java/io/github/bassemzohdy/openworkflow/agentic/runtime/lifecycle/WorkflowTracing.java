@@ -16,7 +16,6 @@ import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowContextData;
-import io.serverlessworkflow.impl.WorkflowException;
 import io.serverlessworkflow.impl.executors.CallableTask;
 import io.serverlessworkflow.impl.executors.CallableTaskProxyBuilder;
 import io.serverlessworkflow.impl.lifecycle.TaskCancelledEvent;
@@ -36,9 +35,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
-import javax.sql.DataSource;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.jboss.logging.Logger;
 
 /**
  * The trace of a workflow: its start, its steps, what they do, and its end, also if a later process goes on with it
@@ -53,9 +50,6 @@ import org.jboss.logging.Logger;
 @Unremovable
 public class WorkflowTracing implements WorkflowExecutionListener, WorkflowApplicationBuilderCustomizer {
 
-    private static final Logger LOG = Logger.getLogger(WorkflowTracing.class);
-    private static final String STANDARD_ERRORS = "https://serverlessworkflow.io/spec/1.0.0/errors/";
-
     /** What this process knows of the trace of a workflow. */
     private static final class Trace {
         /** Null if the workflow is not traced. */
@@ -68,19 +62,19 @@ public class WorkflowTracing implements WorkflowExecutionListener, WorkflowAppli
 
     private final boolean enabled;
     private final Tracer tracer;
-    private final DataSource dataSource;
+    private final WorkflowFacts facts;
     private final Map<WorkflowContextData, Trace> traces = new WeakHashMap<>();
 
     @Inject
-    public WorkflowTracing(OpenTelemetry telemetry, DataSource dataSource,
+    public WorkflowTracing(OpenTelemetry telemetry, WorkflowFacts facts,
                            @ConfigProperty(name = "quarkus.otel.sdk.disabled", defaultValue = "false") boolean disabled) {
-        this(disabled ? null : telemetry.getTracer("io.github.bassemzohdy.openworkflow.workflow", "1.0"), dataSource);
+        this(disabled ? null : telemetry.getTracer("io.github.bassemzohdy.openworkflow.workflow", "1.0"), facts);
     }
 
-    private WorkflowTracing(Tracer tracer, DataSource dataSource) {
+    private WorkflowTracing(Tracer tracer, WorkflowFacts facts) {
         this.enabled = tracer != null;
         this.tracer = tracer;
-        this.dataSource = dataSource;
+        this.facts = facts;
     }
 
     /** For the container's proxy. */
@@ -146,11 +140,8 @@ public class WorkflowTracing implements WorkflowExecutionListener, WorkflowAppli
 
                 @Override
                 public CallableTask build(CallableTask call) {
-                    return (workflow, step, input) -> {
-                        try (Scope current = contextOf(workflow, step).makeCurrent()) {
-                            return call.apply(workflow, step, input);
-                        }
-                    };
+                    return (workflow, step, input) ->
+                            OwnContext.call(contextOf(workflow, step), () -> call.apply(workflow, step, input));
                 }
             });
         }
@@ -278,21 +269,10 @@ public class WorkflowTracing implements WorkflowExecutionListener, WorkflowAppli
     private static void end(Span span, String outcome, Throwable cause) {
         span.setAttribute("oa.workflow.outcome", outcome);
         if (cause != null) {
-            span.setAttribute("oa.workflow.error", kind(cause));
+            span.setAttribute("oa.workflow.error", WorkflowFacts.kind(cause));
             span.setStatus(StatusCode.ERROR);
         }
         span.end();
-    }
-
-    /** The kinds of the specification. The text of an error, and a type that a definition made up, could contain data. */
-    private static String kind(Throwable cause) {
-        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
-            if (cause instanceof WorkflowException failure && failure.getWorkflowError() != null) {
-                String type = String.valueOf(failure.getWorkflowError().type());
-                return type.startsWith(STANDARD_ERRORS) ? type.substring(STANDARD_ERRORS.length()) : "other";
-            }
-        }
-        return "other";
     }
 
     /** Null if the workflow is not traced. */
@@ -305,7 +285,7 @@ public class WorkflowTracing implements WorkflowExecutionListener, WorkflowAppli
             trace = traces.get(workflow);
         }
         if (trace == null) {
-            Trace read = read(workflow.instanceData().id());
+            Trace read = read(workflow);
             synchronized (traces) {
                 trace = traces.computeIfAbsent(workflow, unknown -> read);
             }
@@ -313,32 +293,15 @@ public class WorkflowTracing implements WorkflowExecutionListener, WorkflowAppli
         return trace.start == null ? null : trace;
     }
 
-    private Trace read(String engineInstance) {
+    private Trace read(WorkflowContextData workflow) {
         Trace trace = new Trace();
-        try {
-            Transactions.inTransaction(dataSource, connection -> {
-                try (var select = connection.prepareStatement("""
-                        select i.id, t.traceparent, a.correlation_id
-                          from task.instance i
-                          join task.instance_trace t on t.instance_id = i.id
-                          left join identity.instance_authority a on a.instance_id = i.id
-                         where i.engine_instance_id = ?
-                        """)) {
-                    select.setString(1, engineInstance);
-                    try (var row = select.executeQuery()) {
-                        if (row.next()) {
-                            String[] parts = row.getString(2).split("-");
-                            trace.instance = row.getString(1);
-                            trace.correlation = row.getString(3);
-                            trace.start = Context.root().with(Span.wrap(SpanContext.createFromRemoteParent(parts[1], parts[2],
-                                    TraceFlags.getSampled(), TraceState.getDefault())));
-                        }
-                    }
-                }
-                return null;
-            });
-        } catch (RuntimeException unavailable) {
-            LOG.debugf(unavailable, "workflow %s goes on without a trace", engineInstance);
+        WorkflowFacts.Facts known = facts.of(workflow);
+        if (known.traceparent() != null) {
+            String[] parts = known.traceparent().split("-");
+            trace.instance = known.instance();
+            trace.correlation = known.correlation();
+            trace.start = Context.root().with(Span.wrap(SpanContext.createFromRemoteParent(parts[1], parts[2],
+                    TraceFlags.getSampled(), TraceState.getDefault())));
         }
         return trace;
     }

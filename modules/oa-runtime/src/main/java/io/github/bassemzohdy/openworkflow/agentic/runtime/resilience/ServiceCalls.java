@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.resilience;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Backpressure;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OwnContext;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -243,7 +244,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     private void make(List<Call> calls) {
         for (Call call : calls) {
-            call.executor().execute(call.trace.wrap(call::make));
+            call.executor().execute(OwnContext.wrap(call.trace, call::make));
         }
     }
 

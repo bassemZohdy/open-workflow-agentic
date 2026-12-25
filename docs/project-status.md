@@ -125,11 +125,14 @@ WP-110 stays partial: shared retry budgets for models and agents, and overload w
 Tests also stop the process and the database while many workflows run, and all workflows complete. After a lost checkpoint a process must
 be replaced. Its liveness check asks for that as soon as the database works again. This helps only where a platform watches the check.
 
-## Traces of workflows (WP-112)
+## Traces and logs of workflows (WP-112)
 
 If a deployment turns tracing on, each sampled workflow has one trace with its start, its steps and its end, also if another process goes
 on with it. The spans contain no data of the workflow. Services that the deployment names can continue the trace. Tracing stays off by
-default, and nobody has tried a real collector yet. See [observability](operations-observability.md) and the
+default, and nobody has tried a real collector yet.
+
+The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
+it. The text of an error can contain data, so it appears only at the level DEBUG. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
 
 ## Faults that stopped the whole process
@@ -143,9 +146,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,951 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,355, test support 204, application 1,131, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,994 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,355, test support 204, application 1,174, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |

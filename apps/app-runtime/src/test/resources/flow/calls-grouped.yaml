@@ -1,0 +1,16 @@
+# When the call fails, the group fails with it.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: grouped
+  version: '1.0.0'
+do:
+  - group:
+      do:
+        - ask:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "ask" }
+              body: {}

@@ -74,13 +74,7 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
             LOG.debug("ignoring SDK timeout produced by a cancelled task; awaiting the cancellation report");
             return;
         }
-        // The registry keeps no reason for a fault; the engine's cause goes to the log, truncated.
-        Throwable cause = event.cause();
-        if (cause != null) {
-            String text = String.valueOf(cause.getMessage());
-            LOG.warnf("engine instance faulted: %s: %s", cause.getClass().getName(),
-                    text.length() > 300 ? text.substring(0, 300) : text);
-        }
+        // The registry keeps no reason for a fault. WorkflowLog writes one.
         report(event, EngineStatus.FAULTED);
     }
 

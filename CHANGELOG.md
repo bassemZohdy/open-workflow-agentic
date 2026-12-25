@@ -1,5 +1,7 @@
 # Changelog
 
+- Log the start and the end of each workflow and its failed steps, with the instance, the step, the kind of error and the correlation ID. Until now a failed workflow was logged without saying which one, and with the text of the error, which can contain data. That text is now logged at DEBUG only. `QUARKUS_LOG_CONSOLE_JSON_ENABLED=true` turns on JSON lines for log systems. (WP-112, M16)
+
 - Fix: work that goes on after a time limit uses the class loader of the application. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart. (WP-109)
 
 - Trace workflows. With tracing on, the start, each step and the whole run of a workflow form one trace, also if another process goes on with it after a crash. The spans carry the instance, the place in the definition and the correlation ID, but no data of the workflow. Named services can continue the trace (`agentic.calls.send-traceparent-to`). Tracing stays off by default. (WP-112, M16, migration V77_21)
