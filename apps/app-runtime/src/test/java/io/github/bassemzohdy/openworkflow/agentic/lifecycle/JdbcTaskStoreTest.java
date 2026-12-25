@@ -188,6 +188,11 @@ class JdbcTaskStoreTest {
                 new Subject(SubjectKind.USER, user), IDS.next());
     }
 
+    /** A task that an agent works on. */
+    static AgentTaskRecord running(JdbcTaskStore tasks, String tenant, Ulid instance) {
+        return tasks.replace(with(tasks.insert(record(tenant, instance, "alice", AgentTaskStatus.PENDING, 0L)), AgentTaskStatus.RUNNING), 0L);
+    }
+
     /** The same task with another status and the next version. */
     private static AgentTaskRecord with(AgentTaskRecord task, AgentTaskStatus status) {
         return new AgentTaskRecord(task.taskId(), task.tenant(), task.owner(), task.workflowInstance(),

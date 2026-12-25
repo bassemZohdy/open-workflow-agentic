@@ -129,6 +129,7 @@ public class Reconciler {
     private RegistryScan.DeadlineRef waitCursor;
     private RegistryScan.StaleRef startingCursor;
     private RegistryScan.StaleRef cancelCursor;
+    private String agentCursor = "";
     private final ResumeGate gate;
     private final RestoreCheckpointGate checkpoints;
     private final ScheduledExecutorService executor;
@@ -987,7 +988,10 @@ public class Reconciler {
     // ---- (v) agent runs without a live process --------------------------------------------------------------------
 
     private void agentRuns(ReconcileReport report, Instant now) {
-        for (RegistryScan.AgentRun run : scan.agentRunsWithoutLiveLease(now, settings.batchSize)) {
+        // These runs stay as they are, so each pass takes the next ones. Otherwise the first page would hide all others.
+        var page = scan.agentRunsWithoutLiveLease(now, agentCursor, settings.batchSize);
+        agentCursor = page.size() < settings.batchSize ? "" : page.getLast().taskId();
+        for (RegistryScan.AgentRun run : page) {
             AgentRunPolicy.Decision decision = AgentRunPolicy.decide(run.bridge(), false);
             report.bump("agent." + decision.name().toLowerCase());
             auditOnce("agent.run", run.taskId(), decision.name().toLowerCase(),

@@ -234,14 +234,16 @@ public class RegistryScan {
      * Agent runs recorded in RUNNING or RESUMING whose lease is missing or ended before {@code now}. A run without a
      * live lease belongs to a process that is gone, or to none (ADR 0023, decision 7; see {@link AgentRunPolicy}).
      */
-    public List<AgentRun> agentRunsWithoutLiveLease(Instant now, int limit) {
+    public List<AgentRun> agentRunsWithoutLiveLease(Instant now, String after, int limit) {
         return query("""
                 select id, instance_id, status, bridge, lease_until from task.agent_task
                  where status in ('RUNNING', 'RESUMING') and (lease_until is null or lease_until < ?)
+                   and id > ?
                  order by id limit ?
                 """, statement -> {
             statement.setTimestamp(1, Timestamp.from(now));
-            statement.setInt(2, limit);
+            statement.setString(2, after);
+            statement.setInt(3, limit);
         }, rs -> new AgentRun(rs.getString("id"), rs.getString("instance_id"),
                 AgentTaskStatus.valueOf(rs.getString("status")), rs.getString("bridge"),
                 rs.getTimestamp("lease_until") == null ? null : rs.getTimestamp("lease_until").toInstant()));

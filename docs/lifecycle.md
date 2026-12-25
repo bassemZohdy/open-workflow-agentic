@@ -339,7 +339,8 @@ Lifetime and overdue-wait scans rotate through a stable deadline and instance-id
 permanently consume the whole batch while the reconciler continues running. The cursor is held in each reconciler's
 memory and resets on restart; it is not a durable failover guarantee. Stale starts and unconfirmed cancellations
 use independent cursors with the same limitation, so a held lock or a missing engine confirmation does not keep
-later stale rows out of every batch.
+later stale rows out of every batch. The scan of agent runs without a live process goes
+on in the same way (`ReconcilerRepairTest.agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre`).
 
 Before starting a restored instance, the reconciler also checks its own stored wait deadline and effective maximum
 lifetime after authority and checkpoint preparation. A deadline is expired when the current time reaches it, including

@@ -21,6 +21,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceReco
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceService;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.JdbcInstanceStore;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.JdbcTaskStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleSettings;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RepairStore;
@@ -34,6 +35,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,6 +70,9 @@ class ReconcilerRepairTest {
 
     @Inject
     JdbcInstanceStore store;
+
+    @Inject
+    JdbcTaskStore tasks;
 
     @Inject
     RegistryScan scan;
@@ -1318,5 +1323,26 @@ class ReconcilerRepairTest {
         }
         assertEquals(1L, events(row.id().value(), "reconciler.deadline.passed"), "optimistic versioning admits one");
         assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
+    }
+
+    /** Nothing ends these runs yet, so they are there in every pass. */
+    @Test
+    void agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre() {
+        String tenant = LifecycleSupport.newTenant();
+        List<String> runs = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            runs.add(JdbcTaskStoreTest.running(tasks, tenant, newRow(tenant).id()).taskId().value());
+        }
+        var ofTwo = new LifecycleSettings(true, Duration.ofSeconds(30), Duration.ofSeconds(120), TINY, 3,
+                TINY, TINY, Duration.ofHours(24), 2, Optional.empty());
+        var reconciler = new Reconciler(store, new FakeEngine(), sync, scan, repairs, ofTwo, dataSource, Clock.systemUTC(), tenant::equals);
+        long all = LifecycleSupport.count(dataSource, "select count(*) from task.agent_task where status in ('RUNNING', 'RESUMING')");
+        for (int pass = 0; pass <= all / 2; pass++) {
+            reconciler.reconcileOnce();
+        }
+        for (String run : runs) {
+            assertEquals(1L, LifecycleSupport.count(dataSource,
+                    "select count(*) from task.repair_event where kind = 'agent.run' and subject = ?", run));
+        }
     }
 }
