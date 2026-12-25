@@ -821,7 +821,7 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/pause` | pause | `oa.operate` or `oa.recover` | allowed with `oa.recover` | 501, see 11.3 | required |
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), and the latest 100 repair events (`repairs`). It writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times). The content of events is never shown. It writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
 
 Resume from pause is not offered. The state machine has no paused state, so there is nothing to resume.
 

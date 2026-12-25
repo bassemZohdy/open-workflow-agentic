@@ -4,6 +4,7 @@ import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanWork
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanWorkflowSupport.step;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanWorkflowSupport.task;
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -117,8 +118,10 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
     void anEventLetsTheWorkflowGoOnOnce() throws Exception {
         String instance = start(tenant(), ORDER, Map.of("order", "7"));
         waiting(instance);
-        send(instance, "payment", "order.paid", Map.of("order", "8", "amount", 80)).statusCode(202);
-        send(instance, "payment", "order.paid", Map.of("order", "7", "amount", 5)).statusCode(202);
+        String foreign = id();
+        String tooLittle = id();
+        send(instance, "payment", "order.paid", foreign, Map.of("order", "8", "amount", 80)).statusCode(202);
+        send(instance, "payment", "order.paid", tooLittle, Map.of("order", "7", "amount", 5)).statusCode(202);
         // Whoever can publish events inside the platform cannot answer for the producer.
         given().contentType("application/json").body(Map.of("type", "order.paid")).post("/dev/lifecycle/events").then()
                 .statusCode(202);
@@ -127,6 +130,12 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
         until("the effect", () -> effects(tenant(), instance).equals(List.of("paid 50")));
         send(instance, "payment", "order.paid", payment, Map.of("order", "7", "amount", 50)).statusCode(200);
         waiting(instance);
+        String seen = as("operator", tenant(), "oa.inspect").get("/operations/instances/" + instance).then().statusCode(200)
+                .body("events.received", equalTo(3)).body("events.unused", equalTo(2))
+                .body("events.latestUnused.step", equalTo(List.of("payment", "payment")))
+                .body("events.latestUnused.type", equalTo(List.of("order.paid", "order.paid")))
+                .body("events.latestUnused.id", equalTo(List.of(foreign, tooLittle))).extract().path("events").toString();
+        assertTrue(!seen.contains("amount") && !seen.contains(payment), seen);
 
         send(instance, "delivery", "order.delivered", Map.of("carrier", "bike")).statusCode(202);
         assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));

@@ -1,5 +1,7 @@
 # Changelog
 
+- Show operators which received events no step has used. `GET /operations/instances/{id}` now has `events`, with the step, type, source, ID and times of each, but not the content. (WP-107)
+
 - Add alerts and a dashboard for workflows: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, and events that a step cannot read. The counters now exist from the start of a process, because Prometheus did not notice the first event of a new counter. (WP-112)
 
 - Tests: give each copy of Cedar's native library enough room. One process, as CI runs the tests, had reached the limit of about 22 application setups, and the next one could not decide anything.

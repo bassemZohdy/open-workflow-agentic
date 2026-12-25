@@ -62,6 +62,7 @@ attempt, and the cancellation is checked again under the lock of the instance. R
 
 ## For operators
 
+- `GET /operations/instances/{id}` shows in `events` how many events came and the latest that no step has used, without their content.
 - Approve a producer with the names of the steps that wait for its events (`correlations`). A value that is not the name of a step is still
   accepted at receipt, but no step will take the event.
 - Events that the previous version stored are delivered as well, if their correlation is the name of a step and their retention has not ended.
