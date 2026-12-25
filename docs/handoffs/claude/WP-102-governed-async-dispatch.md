@@ -28,12 +28,15 @@ reaching the exchanger, an audit-write failure not marking the instance, and the
 ## Engine enforcement (this increment)
 
 `GovernedTaskGuard` is a `WorkflowExecutionCompletableListener` that makes the registry-only `CurrentAuthority` check at
-every task start, resume and completion and fails the task by throwing `AuthorityLostException`. Probed against the
+every task start, retry, resume and completion and fails the task by throwing `AuthorityLostException`. Probed against the
 real Flow engine (SDK 7.35.3): a thrown exception from a *completable* listener fails the task and the instance; a
 failed future is ignored, and a plain synchronous `WorkflowExecutionListener` that throws is **swallowed** (the workflow
-completes), so only the completable form enforces. Eight tests run real workflows: revocation between tasks (next task
-never runs), revocation during the last task (output withheld), unknown/undelegated instances (refused or allowed per
-policy), unreadable registry (always refused), undecidable check.
+completes), so only the completable form enforces. Nine tests run real workflows: revocation between tasks (next task
+never runs), revocation before a retry (the task does not run again), revocation during the last task (output withheld),
+unknown/undelegated instances (refused or allowed per policy), unreadable registry (always refused), undecidable check.
+
+The check at a retry was added on 2026-12-25. Flow reports a task in a later attempt of a `try` as retried, not as started,
+so until then such a task was only checked when it had completed.
 
 `IdentityProducers` produces it as a CDI listener, switched by `agentic.identity.task-guard`: `off` (default, no
 behaviour change, a no-op listener), `allow-ungoverned`, or `require-delegated`. Whether Quarkus Flow's own listener

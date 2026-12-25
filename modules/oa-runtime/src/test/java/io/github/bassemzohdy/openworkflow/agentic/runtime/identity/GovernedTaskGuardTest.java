@@ -66,6 +66,10 @@ class GovernedTaskGuardTest {
 
     /** Runs the two-task fixture; afterTask runs when each task completes, after the guard has checked it. */
     private Object run(Ungoverned policy, Consumer<String> afterTask) throws Exception {
+        return run("identity/two-sets.yaml", policy, afterTask);
+    }
+
+    private Object run(String definition, Ungoverned policy, Consumer<String> afterTask) throws Exception {
         var ranTasks = Collections.synchronizedList(new ArrayList<String>());
         var builder = WorkflowApplication.builder().disableLifeCycleCEPublishing().disableStatusChangePublishing()
                 .withListener(new GovernedTaskGuard(current(), policy))
@@ -79,7 +83,7 @@ class GovernedTaskGuardTest {
                     }
                 });
         try (var app = builder.build()) {
-            var instance = app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath("identity/two-sets.yaml"))
+            var instance = app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath(definition))
                     .instance(Map.of());
             try {
                 return instance.start().get(5, TimeUnit.SECONDS).asMap().orElseThrow();
@@ -112,6 +116,15 @@ class GovernedTaskGuardTest {
         });
         assertEquals(Reason.REVOKED, reason(outcome));
         assertEquals(List.of("first"), lastRan, "the second task never completed");
+    }
+
+    /** The engine reports a task in a later attempt of a try as retried, not as started. */
+    @Test void aGrantRevokedBeforeATaskIsRetriedKeepsItFromRunningAgain() throws Exception {
+        Object outcome = run("identity/retried-task.yaml", Ungoverned.REFUSE, task -> {
+            if (task.equals("started:broken")) decision = new Decision(Outcome.REAUTHORIZATION_REQUIRED, "grant.revoked");
+        });
+        assertEquals(Reason.REVOKED, reason(outcome));
+        assertTrue(lastRan.isEmpty());
     }
 
     @Test void aGrantRevokedDuringTheLastTaskWithholdsTheInstanceOutput() throws Exception {

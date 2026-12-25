@@ -60,6 +60,12 @@ registry now shows that the engine had not begun it, and the workflow is started
 This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
 before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
 
+## Time limits of groups of steps (WP-109)
+
+When a group of steps ran out of time and the workflow went another way, the engine still ran the rest of the group. After a retry
+the steps of two attempts could run at the same time. These steps no longer start. A step that has already begun is not stopped, and
+neither is a sub-workflow. See [lifecycle, 9.16](lifecycle.md).
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found five faults in the checkpoint path. Each could stop every workflow of a process, and

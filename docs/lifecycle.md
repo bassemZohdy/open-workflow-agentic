@@ -485,12 +485,12 @@ Each returns counts. The operator's identity is not recorded by these methods; 1
 1. **Two nodes may restore one live instance.** A node that restarts restores every instance in the Flow tables, including one another node is still running. The reconciler's locks do not prevent this. The fix is a lease held by the running node, which is WP-109 (failover). Single-node resume is the only case verified.
 2. **Unregistered engine instances are reported, not cancelled.** An engine instance carries no tenant or idempotency key, so cancelling it by its input could cancel another tenant's identical request.
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
-4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. The definition's own timeout is not read; Flow's timeout remains a second guard. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
+4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. The definition's own time limits are not read. Flow enforces those of the steps, counted anew after a restart. Nothing enforces the time limit of a whole workflow, the `timeout` at the top of a definition: with the engine alone, a workflow completed long after it. Limit its steps instead, or all workflows with `agentic.reconciler.max-lifetime`. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
 6. **An interrupted start is not always repeated.** With several replicas, and for a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
 8. **Dev switches.** `agentic.dev.fault.crash-at` and `agentic.dev.lifecycle-probes` exist for tests. They are off by default and must never be set in a deployment.
-9. **The time limit of a group does not stop the steps inside it.** If a step with inner steps runs out of time and a `catch` lets the workflow go on, the pinned engine still runs the inner steps that have not started yet. The same holds for an attempt of a `try` that is given up because of its `duration`. So an effect can come after its time limit. If the workflow ends instead, no further step starts.
+9. **A sub-workflow is on its own.** For Flow, the workflow that a `run: workflow` step starts is a workflow like any other. Neither a time limit nor a cancellation of its parent stops it. The registry does not know it, so it has no owner, authority or deadline here, and its steps cannot ask a person. Do not use it for work that needs any of these.
 
 ### 9.10 Verification
 
@@ -601,6 +601,21 @@ Limits:
 - Definitions that `quarkus.flow.persistence.exclude-workflows` names are never started again: Flow stores nothing of their workflows, so nothing would show that they have begun.
 
 Tests: `LifecycleRecoveryIT` stops the packaged application at each point of a start before the first step and starts it again. `InterruptedStartTest` checks with the real engine that each step runs once, that the first record and `STARTED` share a transaction, and that a late beginning is refused. `ReconcilerRepairTest` has the rules, and `EngineStartMigrationTest` the upgrade.
+
+### 9.16 The time limit of a group of steps
+
+A step with steps inside it (`do`, `for`, `fork`, `try`) can have a time limit. A `try` can also limit the time of each attempt and of all attempts together (`retry.limit`). When the time is over, Flow stops waiting for the group and the workflow goes another way. But Flow does not stop the group: whenever a step inside it ended, the next one began. So an effect could come long after the workflow had gone another way, and after a retry the steps of two attempts could run at the same time.
+
+Flow runs no step before its listeners have answered. `TimeLimitGuard` is the first of them, and it never answers for a step whose group is out of time. So the step does not begin, and the other listeners do not hear of it. The log has one INFO line with the step and the group. This also holds for groups inside groups, for the next pass of a loop, for each branch of a `fork`, and for the steps of a `catch` when all attempts together are out of time.
+
+The time counts from the start of the group or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the group. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
+
+Limits:
+
+- **A step that has begun is not stopped.** Its effect can still come after the time limit, and then the step is recorded as completed.
+- **Sub-workflows** are not reached (9.9, item 9).
+
+Tests: `TimeLimitGuardTest` has the cases with the real engine, and `GroupTimeLimitTest` runs a workflow in the application and checks that the late step has no effect.
 
 ## 10. Outbox and projection (WP-105b)
 

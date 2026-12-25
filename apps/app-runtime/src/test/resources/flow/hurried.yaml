@@ -1,0 +1,43 @@
+# A group of steps runs out of time, and the workflow goes on without it. It still runs when the slow step of the group ends.
+document:
+  dsl: '1.0.0'
+  namespace: lifecycle-test
+  name: hurried
+  version: '1.0.0'
+do:
+  - hurry:
+      try:
+        - group:
+            do:
+              - slow:
+                  wait: { milliseconds: 500 }
+              - tooLate:
+                  call: http
+                  with:
+                    method: post
+                    endpoint:
+                      uri: ${ $workflow.input.effectUrl }
+                    body:
+                      mode: too late
+            timeout:
+              after: { milliseconds: 100 }
+      catch:
+        do:
+          - instead:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.effectUrl }
+                body:
+                  mode: instead
+  - pause:
+      wait: { milliseconds: 1000 }
+  - last:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: last

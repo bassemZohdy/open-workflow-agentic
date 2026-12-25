@@ -1,5 +1,9 @@
 # Changelog
 
+- Do not start the steps of a group after its time limit. When a `do`, `for`, `fork` or `try` ran out of time and the workflow went on, the remaining steps inside it still ran, and after a retry the steps of two attempts could run at the same time. Now they do not start. A step that has already begun is not stopped. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
+
+- Check the authority also before a step runs again in a later attempt of a `try`, if `agentic.identity.task-guard` is on. Before, such a step was only checked after it had run.
+
 - Let events start workflows. An approved producer sends the event to `POST /events` with the scope `oa.events.start`, and its data becomes the input. The deployment names the definition, the version and the service in whose name the workflow runs (`agentic.events.starts`). One event starts one workflow, however often it is sent, also after a crash. Nothing is approved by default. A deployment with its own event policy needs a rule for these starts. See [docs/lifecycle.md](docs/lifecycle.md), section 12.6.
 
 - Refuse a start whose input has a number that is out of range, such as `1e999`, with 400. Before, it was stored as the text "Infinity", which the workflow would have found after a restart.
