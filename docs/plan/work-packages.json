@@ -723,6 +723,7 @@
         "status": "partial",
         "implemented": [
           "Events of approved producers start workflows (docs/lifecycle.md, 12.6; ADR 0033). The event and its instance are stored in one transaction, and a repeat of the event gets the same instance, also after a crash or after the approval has changed. A start whose input has a number that is out of range is refused, also over the API; it was stored as text before.",
+          "The application starts only if it can use each of its workflow definitions (docs/lifecycle.md, 9.4). It loads them all before it restores workflows, and otherwise stops with a message that names each unusable definition and the reason. The engine's extension only logged a warning, and the workflows of such a definition were missing after a restart. A test starts the application in a process of its own with two unusable definitions and a usable one.",
           "Lifecycle start and retry now require the original full owner as well as the request fingerprint when reusing a tenant-wide idempotency key, including while checkpoint storage is unavailable. A different owner receives a conflict without an instance ID; event-specific binding and recovery of legacy unknown-grant retries remain open.",
           "WP-105a/b/c/d implement the registry, task state machines, outbox/projection, reconciler and operator APIs.",
           "Linked retry of FAILED instances and direct cancellation before engine preparation are implemented.",
@@ -749,7 +750,8 @@
           "docs/handoffs/gpt/WP-107-local-listener-race.md",
           "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json",
           "docs/handoffs/claude/WP-107-event-starts.md",
-          "docs/adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md"
+          "docs/adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/UnusableDefinitionsTest.java"
         ]
       }
     },

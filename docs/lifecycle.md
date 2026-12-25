@@ -284,6 +284,8 @@ A repair that fails does not keep the others from being done. It is logged, coun
 
 ### 9.4 Warm-up
 
+**The application starts only if it can use each of its workflow definitions.** Before anything else, `DefinitionCheck` loads them all. If one cannot be loaded, the application does not start, and the message names every such definition and the reason. Flow alone only logs a warning and serves the others. Then a start of this workflow gets 422, and its running workflows are not restored. If loading a definition needs something from the network, the application does not start until that is there.
+
 No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
 
 ### 9.5 Settings

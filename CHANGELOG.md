@@ -1,5 +1,7 @@
 # Changelog
 
+- Do not start with a workflow definition that cannot be used. The application now loads every definition first and otherwise stops with a message that names each such definition and the reason. Before, it only logged a warning and served the others, although the documentation said that it does not start: a start of this workflow got 422, and after a restart its running workflows were not restored.
+
 - Do not start the steps of a group after its time limit. When a `do`, `for`, `fork` or `try` ran out of time and the workflow went on, the remaining steps inside it still ran, and after a retry the steps of two attempts could run at the same time. Now they do not start. A step that has already begun is not stopped. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
 
 - Check the authority also before a step runs again in a later attempt of a `try`, if `agentic.identity.task-guard` is on. Before, such a step was only checked after it had run.

@@ -1,0 +1,3 @@
+document: { dsl: '1.0.0', namespace: unusable, name: usable, version: '1.0.0' }
+do:
+  - work: { set: { result: done } }

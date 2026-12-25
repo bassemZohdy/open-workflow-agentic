@@ -1,0 +1,3 @@
+document: { dsl: '1.0.0', namespace: unusable, name: other-human-decision, version: '1.0.0' }
+do:
+  - ask: { listen: { to: { one: { with: { type: io.openworkflow.human.decision.v1, subject: somebody } } } } }
