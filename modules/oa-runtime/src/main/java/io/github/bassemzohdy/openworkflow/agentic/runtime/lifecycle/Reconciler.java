@@ -294,11 +294,11 @@ public class Reconciler {
                 case WAITING -> {
                     repairDeadline(ref, now);
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now);
+                    repairRegistryRow(ref, now, true);
                 }
                 case RUNNING -> {
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now);
+                    repairRegistryRow(ref, now, true);
                 }
                 case CANCEL_REQUESTED -> repairCancel(ref, now, true);
                 default -> {
@@ -344,7 +344,7 @@ public class Reconciler {
         repairLifetime(ref, now);
         row = load(ref);
         if (row.status() != InstanceStatus.STARTING) return;
-        if (!force && !row.updatedAt().isBefore(now.minus(settings.startStaleAfter))) {
+        if (!force && isRecent(row, now)) {
             return;
         }
         if (row.engineInstanceId() != null) {
@@ -360,18 +360,58 @@ public class Reconciler {
                 return;
             }
         }
-        if (row.startAttempts() >= settings.startMaxAttempts) {
-            fail(row, now, "start.exhausted");
-            return;
-        }
-        if (!force && row.startAttempts() > 0 && row.updatedAt().plus(backoff(row.startAttempts())).isAfter(now)) {
+        if (!startIsDue(row, now, force)) {
             return;
         }
         if (row.engineInstanceId() == null) {
             prepareAndStart(row, now);
-        } else {
+        } else if (!scan.isPrepared(row.id().value()) || !startAgain(row, now)) {
             recordMissingEngineInstance(row, now);
         }
+    }
+
+    /** The process that wrote it, or the one before it, may still be starting the workflow. */
+    private boolean isRecent(InstanceRecord row, Instant now) {
+        return !row.updatedAt().isBefore(now.minus(settings.startStaleAfter));
+    }
+
+    /** Whether the next attempt to start a workflow is due. After the last one it is given up. */
+    private boolean startIsDue(InstanceRecord row, Instant now, boolean force) {
+        if (row.startAttempts() >= settings.startMaxAttempts) {
+            fail(row, now, "start.exhausted");
+            return false;
+        }
+        return force || row.startAttempts() == 0 || !row.updatedAt().plus(backoff(row.startAttempts())).isAfter(now);
+    }
+
+    /**
+     * Starts a workflow again whose start a crash interrupted before the engine had begun it (WP-109). None of its steps has
+     * run, so it starts from the beginning, with the engine's id that the registry already holds. This counts as an attempt
+     * even if it succeeds: the start itself could be what stops the process.
+     *
+     * <p>To be called for a workflow that is prepared and that the engine does not hold, with one replica only: another one
+     * could be about to start it.
+     *
+     * @return false if the engine cannot start it here
+     */
+    private boolean startAgain(InstanceRecord row, Instant now) {
+        // Neither the engine nor the number of attempts changes while the workflow must not run.
+        if (!prepareResume(row, now)) return true;
+        if (!engine.prepareAgain(row.definition(), row.engineInstanceId(), row.input())) return false;
+        InstanceRecord counted;
+        try {
+            counted = store.replace(row.successor(now, row.status(), row.engineInstanceId(), row.startAttempts() + 1,
+                    "InterruptedStart", row.waitDeadline()), row.version(), "reconciler.start.interrupted",
+                    InstanceService.RUNTIME_ACTOR);
+        } catch (StaleVersionException moved) {
+            // For example a cancellation. The engine holds the workflow now, so the next pass starts or ends it.
+            LOG.debugf("instance %s changed before its interrupted start was repeated", row.id());
+            return true;
+        }
+        repairs.record("start", row.id().value(), "interrupted", "the engine had not begun it; attempt "
+                + counted.startAttempts());
+        adopt(counted, new WorkflowEngine.ActiveInstance(row.engineInstanceId(), EngineStatus.PENDING));
+        return true;
     }
 
     /** The engine holds the instance: the start was accepted before the registry recorded it. */
@@ -618,7 +658,7 @@ public class Reconciler {
                 if (!tenantScope.test(ref.tenant())) {
                     continue;
                 }
-                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(ref, now));
+                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(ref, now, false));
             }
             if (page.size() < settings.batchSize) {
                 return;
@@ -626,7 +666,7 @@ public class Reconciler {
         }
     }
 
-    private void repairRegistryRow(RegistryScan.Ref ref, Instant now) {
+    private void repairRegistryRow(RegistryScan.Ref ref, Instant now, boolean force) {
         InstanceRecord row = load(ref);
         if (row.status() != InstanceStatus.RUNNING && row.status() != InstanceStatus.WAITING) {
             return;
@@ -638,6 +678,9 @@ public class Reconciler {
         Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
         if (endedInEngine(row, view)) return;
         if (view.isEmpty()) {
+            // The engine reports RUNNING before it stores its first record of the workflow, so a crash can come in between.
+            if (!settings.multiReplica && scan.isPrepared(row.id().value())
+                    && (!force && isRecent(row, now) || !startIsDue(row, now, force) || startAgain(row, now))) return;
             auditOnce("instance.absent", row.id().value(), "unknown-outcome", "status " + row.status()
                     + "; the engine holds no instance and its outcome is not recorded", now);
             return;

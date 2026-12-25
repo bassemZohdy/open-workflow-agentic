@@ -7,7 +7,8 @@ import java.util.Optional;
 /**
  * The workflow engine as the lifecycle sees it (ADR 0019): it executes a pinned definition and nothing else. Start is
  * two steps so that the engine's instance id can be recorded before the engine runs anything. A crash between the two
- * steps leaves a registry row with a known id and no engine work, which the reconciler (WP-105c) can repair.
+ * steps leaves a registry row with a known id and no engine work, which the reconciler (WP-105c) can repair with
+ * {@link #prepareAgain}.
  *
  * <p><b>Failure semantics.</b> {@link #hasDefinition} is false for an unknown pinned version. {@link #prepare} and
  * {@link EngineLaunch#start()} throw on failure; a caller must treat a throw as "not confirmed", never as "started
@@ -47,6 +48,18 @@ public interface WorkflowEngine {
         default boolean discard() {
             return false;
         }
+    }
+
+    /**
+     * Prepares an instance again whose start a crash interrupted (WP-109). It keeps the id that it was given then, because the
+     * registry and everything else refers to it. The engine holds it afterwards like a restored one, and
+     * {@link #startRestored} starts it. The caller has to know that the engine had not begun it, so that none of its steps has
+     * run, and that no other process holds it.
+     *
+     * @return false if the engine holds the instance, does not hold its definition, or does not tell when it begins one
+     */
+    default boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return false;
     }
 
     /** An instance the engine holds in memory, with its status as the engine reports it. */

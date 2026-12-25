@@ -39,5 +39,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0029](0029-decide-human-tasks-in-one-durable-service.md) | Decide human tasks in one durable service and release each decision to one waiting step | Proposed; implemented, product-owner questions open |
 | [0030](0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md) | Record the end of a workflow with the deletion of its engine records | Proposed; implemented for one replica |
 | [0031](0031-answer-listens-for-approved-producers-only-from-the-inbox.md) | Answer listens for approved producers only from the inbox | Proposed; implemented for one, any and all of several events |
+| [0032](0032-start-an-interrupted-workflow-again-only-if-the-engine-had-not-begun-it.md) | Start an interrupted workflow again only if the engine had not begun it | Proposed; implemented for one replica |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

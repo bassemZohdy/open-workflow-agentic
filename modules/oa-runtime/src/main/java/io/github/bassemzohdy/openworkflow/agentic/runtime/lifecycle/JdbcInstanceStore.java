@@ -184,12 +184,15 @@ public class JdbcInstanceStore implements InstanceStore {
                 boolean engineRecorded = current.engineInstanceId() != null || next.engineInstanceId() != null;
                 InstanceStateMachine.requireMove(current.status(), next.status(), engineRecorded);
             }
+            // The engine's id comes before the start. The engine changes this when it has begun the workflow.
+            boolean prepared = current.engineInstanceId() == null && next.engineInstanceId() != null
+                    && next.status() == InstanceStatus.STARTING;
             try (PreparedStatement update = connection.prepareStatement("""
                     update task.instance
                        set status = ?, engine_instance_id = ?, start_attempts = ?, last_error = ?,
-                           wait_deadline = ?, version = ?, updated_at = ?
+                           wait_deadline = ?, version = ?, updated_at = ?%s
                      where id = ? and version = ?
-                    """)) {
+                    """.formatted(prepared ? ", engine_start = 'PREPARED'" : ""))) {
                 update.setString(1, next.status().name());
                 update.setString(2, next.engineInstanceId());
                 update.setInt(3, next.startAttempts());

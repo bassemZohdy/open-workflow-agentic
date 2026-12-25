@@ -72,6 +72,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     }
 
     @Override
+    public boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return real.prepareAgain(definition, engineInstanceId, input);
+    }
+
+    @Override
     public Optional<ActiveInstance> activeInstance(DefinitionRef definition, String engineInstanceId) {
         return real.activeInstance(definition, engineInstanceId);
     }

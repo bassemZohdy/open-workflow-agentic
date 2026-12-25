@@ -1,6 +1,8 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.InterruptedStart;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
+import io.quarkiverse.flow.persistence.common.FlowPersistenceConfig;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowDefinitionId;
@@ -31,6 +33,9 @@ public class FlowWorkflowEngine implements WorkflowEngine {
 
     @Inject
     WorkflowApplication application;
+    /** Not known to an explicit binding. */
+    @Inject
+    FlowPersistenceConfig persistence;
 
     public FlowWorkflowEngine() { }
     /** Explicit application binding for isolated runtimes; CDI keeps the existing injected application. */
@@ -66,6 +71,18 @@ public class FlowWorkflowEngine implements WorkflowEngine {
                 return endPending(pinned, instance);
             }
         };
+    }
+
+    @Override
+    public boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return hasRecords(definition) && definition(definition)
+                .filter(pinned -> InterruptedStart.prepare(pinned, engineInstanceId, input)).isPresent();
+    }
+
+    /** Without records, nothing shows whether the engine has begun a workflow. They can be turned off per definition. */
+    private boolean hasRecords(DefinitionRef definition) {
+        return persistence != null && !persistence.excludeWorkflows().orElse(List.of())
+                .contains(String.join(":", definition.namespace(), definition.name(), definition.version()));
     }
 
     @Override

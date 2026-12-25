@@ -173,25 +173,219 @@ class ReconcilerRepairTest {
         assertEquals(1, engine.prepares.get(), "a row with an engine id is never prepared again");
     }
 
-    @Test
-    void aStartingRowTheEngineNeverHeardOfIsFailedAfterTheLimit() {
+    // ---- an interrupted start (WP-109) -------------------------------------------------------------------------
+
+    /**
+     * What a crash leaves behind after the engine's id was recorded and before the engine stored anything of the workflow.
+     * The registry can say RUNNING by then, because the engine reports that first.
+     */
+    private InstanceRecord interrupted(InstanceRecord row, InstanceStatus status) {
+        String engineId = "interrupted-" + row.id().value();
+        InstanceRecord prepared = move(row, InstanceStatus.STARTING, engineId, null);
+        return status == InstanceStatus.STARTING ? prepared : move(prepared, status, engineId, null);
+    }
+
+    private void engineStart(InstanceRecord row, String state) {
+        try (var connection = dataSource.getConnection(); var update = connection.prepareStatement(
+                "update task.instance set engine_start = ? where id = ?")) {
+            update.setString(1, state);
+            update.setString(2, row.id().value());
+            assertEquals(1, update.executeUpdate());
+        } catch (java.sql.SQLException failed) {
+            throw new IllegalStateException(failed);
+        }
+    }
+
+    private Reconciler reconciler(FakeEngine engine, String tenant, ResumeGate gate) {
+        return new Reconciler(store, engine, sync, scan, repairs, settings(3), dataSource, Clock.systemUTC(), tenant::equals,
+                gate, ignored -> true);
+    }
+
+    /** Between two attempts to start a workflow it waits for an hour. */
+    private Reconciler patient(FakeEngine engine, String tenant, Duration startStaleAfter) {
+        return new Reconciler(store, engine, sync, scan, repairs,
+                new LifecycleSettings(true, Duration.ofSeconds(30), Duration.ofSeconds(120), startStaleAfter, 3,
+                        Duration.ofHours(1), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty()),
+                dataSource, Clock.systemUTC(), tenant::equals);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"STARTING", "RUNNING"})
+    void aStartThatACrashInterruptedIsRepeated(InstanceStatus before) {
         String tenant = newTenant();
         FakeEngine engine = new FakeEngine();
-        InstanceRecord row = newRow(tenant);
-        // The engine id was recorded (tx2) and then the process died before start(); the engine holds nothing.
-        move(row, InstanceStatus.STARTING, "lost-" + RUN, null);
+        InstanceRecord row = interrupted(newRow(tenant), before);
+
+        for (int pass = 0; pass < 2; pass++) {
+            reconciler(engine, tenant, 3).reconcileOnce();
+        }
+
+        InstanceRecord after = reload(tenant, row);
+        assertEquals(InstanceStatus.RUNNING, after.status());
+        assertEquals(row.engineInstanceId(), after.engineInstanceId());
+        assertEquals(1, after.startAttempts());
+        assertEquals(List.of(row.engineInstanceId()), engine.preparedAgain);
+        assertEquals(1, engine.restarts.get());
+        assertEquals(0, engine.prepares.get(), "the workflow keeps its engine id");
+        assertEquals(0L, scan.resumeEpoch(row.id().value()).orElseThrow(), "none of its steps has run before");
+        assertEquals("interrupted started", repairs(row, "start"));
+        assertEquals("", repairs(row, "instance.absent"));
+    }
+
+    /** The engine had stored something of it that is gone now, or an earlier version did not record whether it had. */
+    @ParameterizedTest
+    @CsvSource({"STARTING,STARTED", "STARTING,", "RUNNING,STARTED", "RUNNING,"})
+    void aWorkflowThatTheEngineMayHaveBegunIsNotStartedAgain(InstanceStatus before, String engineStart) {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = interrupted(newRow(tenant), before);
+        engineStart(row, engineStart);
         Reconciler reconciler = reconciler(engine, tenant, 3);
 
         for (int pass = 0; pass < 3; pass++) {
             reconciler.reconcileOnce();
         }
-        assertEquals(InstanceStatus.STARTING, reload(tenant, row).status());
-        assertEquals(3, reload(tenant, row).startAttempts());
-
+        assertEquals(before, reload(tenant, row).status());
         reconciler.reconcileOnce();
-        InstanceRecord failed = reload(tenant, row);
-        assertEquals(InstanceStatus.FAILED, failed.status());
-        assertEquals(0, engine.prepares.get(), "a row with an engine id is never prepared again");
+        // Nobody knows how a running workflow ended. One that never got further than its start is given up.
+        assertEquals(before == InstanceStatus.STARTING ? InstanceStatus.FAILED : InstanceStatus.RUNNING,
+                reload(tenant, row).status());
+        assertEquals(before == InstanceStatus.STARTING ? 3 : 0, reload(tenant, row).startAttempts());
+        assertEquals(before == InstanceStatus.STARTING ? "" : "unknown-outcome", repairs(row, "instance.absent"));
+        assertEquals(List.of(), engine.preparedAgain);
+        assertEquals(0, engine.prepares.get() + engine.starts.get() + engine.restarts.get());
+    }
+
+    /** The start itself could be what stops the process. */
+    @Test
+    void aStartThatIsInterruptedEachTimeIsGivenUp() {
+        String tenant = newTenant();
+        InstanceRecord row = interrupted(newRow(tenant), InstanceStatus.STARTING);
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            FakeEngine nextProcess = new FakeEngine();
+            reconciler(nextProcess, tenant, 3).reconcileOnce();
+            assertEquals(1, nextProcess.restarts.get());
+            assertEquals(attempt, reload(tenant, row).startAttempts());
+            assertEquals(InstanceStatus.RUNNING, reload(tenant, row).status());
+        }
+        FakeEngine last = new FakeEngine();
+        reconciler(last, tenant, 3).reconcileOnce();
+        assertEquals(InstanceStatus.FAILED, reload(tenant, row).status());
+        assertEquals(0, last.restarts.get());
+        assertEquals(1L, events(row.id().value(), "reconciler.start.exhausted"));
+    }
+
+    /** A new process can begin its work while the one before it still starts workflows. */
+    @Test
+    void aRecentStartIsRepeatedOnlyWhenAnOperatorAsksForIt() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        Reconciler patient = patient(engine, tenant, Duration.ofHours(1));
+        InstanceRecord row = interrupted(newRow(tenant), InstanceStatus.RUNNING);
+
+        patient.reconcileOnce();
+        assertEquals(List.of(), engine.preparedAgain);
+        assertEquals("", repairs(row, "instance.absent"), "nothing is wrong yet");
+        patient.recover(tenant, row.id().value());
+        assertEquals(1, engine.restarts.get());
+
+        // Interrupted once more: the next attempt has to wait for its time, too.
+        engine.forget(row.engineInstanceId());
+        Reconciler later = patient(engine, tenant, TINY);
+        later.reconcileOnce();
+        assertEquals(1, engine.restarts.get());
+        later.recover(tenant, row.id().value());
+        assertEquals(2, engine.restarts.get());
+        assertEquals(2, reload(tenant, row).startAttempts());
+    }
+
+    /** A crash or a restart while a workflow must not run is not an attempt to start it. */
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"STARTING", "RUNNING"})
+    void anInterruptedStartWaitsForItsAuthority(InstanceStatus before) {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = interrupted(newRow(tenant), before);
+        var unavailable = new ResumeGate.Decision(ResumeGate.Outcome.UNAVAILABLE, "fixture");
+        var ended = new ResumeGate.Decision(ResumeGate.Outcome.REAUTHORIZATION_REQUIRED, "fixture");
+
+        for (int pass = 0; pass < 4; pass++) {
+            reconciler(engine, tenant, ignored -> unavailable).reconcileOnce();
+        }
+        assertEquals(before, reload(tenant, row).status());
+        for (int pass = 0; pass < 4; pass++) {
+            reconciler(engine, tenant, ignored -> ended).reconcileOnce();
+        }
+        InstanceRecord held = reload(tenant, row);
+        assertEquals(before == InstanceStatus.STARTING ? InstanceStatus.STARTING : InstanceStatus.WAITING, held.status());
+        assertEquals(0, held.startAttempts());
+        assertEquals(List.of(), engine.preparedAgain);
+
+        // Whoever renews the authority asks for this repair. It does not have to wait for the time of the next attempt.
+        patient(engine, tenant, Duration.ofHours(1)).recover(tenant, row.id().value());
+        assertEquals(InstanceStatus.RUNNING, reload(tenant, row).status());
+        assertEquals(1, reload(tenant, row).startAttempts());
+        assertEquals(1, engine.restarts.get());
+    }
+
+    /** Another replica could be about to start it, or it runs there and its end is not yet known here. */
+    @Test
+    void withSeveralReplicasAnInterruptedStartIsNotRepeated() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = interrupted(newRow(tenant), InstanceStatus.RUNNING);
+        reconciler(engine, tenant, true).reconcileOnce();
+        assertEquals(List.of(), engine.preparedAgain);
+        assertEquals(InstanceStatus.RUNNING, reload(tenant, row).status());
+        assertEquals("unknown-outcome", repairs(row, "instance.absent"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = InstanceStatus.class, names = {"STARTING", "RUNNING"})
+    void anInterruptedStartNeedsItsDefinition(InstanceStatus before) {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = interrupted(newRow(tenant, new DefinitionRef("agentic/not-deployed", "0.1.0")), before);
+        reconciler(engine, tenant, 3).reconcileOnce();
+        InstanceRecord after = reload(tenant, row);
+        assertEquals(before, after.status());
+        assertEquals(before == InstanceStatus.STARTING ? 1 : 0, after.startAttempts());
+        assertEquals(before == InstanceStatus.STARTING ? "" : "unknown-outcome", repairs(row, "instance.absent"));
+        assertEquals(0, engine.restarts.get());
+    }
+
+    /** A cancellation wins as long as the workflow is not started. */
+    @Test
+    void anInterruptedStartThatIsCancelledMeanwhileIsNotRepeated() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord row = interrupted(newRow(tenant), InstanceStatus.RUNNING);
+        engine.duringPrepare = () -> move(reload(tenant, row), InstanceStatus.CANCEL_REQUESTED, row.engineInstanceId(), null);
+
+        reconciler(engine, tenant, 3).reconcileOnce();
+
+        assertEquals(List.of(row.engineInstanceId()), engine.preparedAgain);
+        assertEquals(0, engine.restarts.get());
+        assertEquals("", repairs(row, "start"), "it was no attempt");
+        reconciler(engine, tenant, 3).reconcileOnce();
+        assertEquals(List.of(row.engineInstanceId()), engine.ends);
+        assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status(), "the engine's report completes it");
+    }
+
+    /** The engine has begun it before the reconciler looks, or this process still holds it back. */
+    @Test
+    void aWorkflowThatTheEngineHoldsIsNotPreparedAgain() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        InstanceRecord running = interrupted(newRow(tenant), InstanceStatus.RUNNING);
+        InstanceRecord pending = interrupted(newRow(tenant), InstanceStatus.STARTING);
+        engine.report(running.engineInstanceId(), EngineStatus.RUNNING);
+        engine.report(pending.engineInstanceId(), EngineStatus.PENDING);
+        reconciler(engine, tenant, 3).reconcileOnce();
+        assertEquals(List.of(), engine.preparedAgain);
+        assertEquals(1, engine.restarts.get());
+        assertEquals(0, reload(tenant, running).startAttempts() + reload(tenant, pending).startAttempts());
+        assertEquals(InstanceStatus.RUNNING, reload(tenant, pending).status());
     }
 
     @Test
@@ -989,10 +1183,7 @@ class ReconcilerRepairTest {
         String tenant = newTenant();
         FakeEngine engine = new FakeEngine();
         // Staleness and backoff of one hour: a pass would leave these rows alone, an operator's call must not.
-        Reconciler patient = new Reconciler(store, engine, sync, scan, repairs,
-                new LifecycleSettings(true, Duration.ofSeconds(30), Duration.ofSeconds(120), Duration.ofHours(1), 3,
-                        Duration.ofHours(1), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty()),
-                dataSource, Clock.systemUTC(), tenant::equals);
+        Reconciler patient = patient(engine, tenant, Duration.ofHours(1));
 
         InstanceRecord starting = move(newRow(tenant), InstanceStatus.STARTING, "retry-" + RUN, null);
         patient.retry(tenant, starting.id().value());

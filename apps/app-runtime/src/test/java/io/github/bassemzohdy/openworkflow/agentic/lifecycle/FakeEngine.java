@@ -27,6 +27,8 @@ final class FakeEngine implements WorkflowEngine {
     final AtomicInteger starts = new AtomicInteger();
     final AtomicInteger restarts = new AtomicInteger();
     final AtomicInteger cancels = new AtomicInteger();
+    /** The workflows whose interrupted start was repeated. */
+    final List<String> preparedAgain = new CopyOnWriteArrayList<>();
     /** The workflows that were ended without a start. */
     final List<String> ends = new CopyOnWriteArrayList<>();
     /** A workflow with one of these ids makes every call fail that asks for it. */
@@ -34,7 +36,7 @@ final class FakeEngine implements WorkflowEngine {
     volatile RuntimeException failNextStart;
     volatile CountDownLatch startEntered;
     volatile CountDownLatch startRelease;
-    /** Runs inside {@code prepare}, after the engine instance exists and before it is returned (a race test hook). */
+    /** Runs inside {@code prepare} and {@code prepareAgain}, after the engine instance exists (a race test hook). */
     volatile Runnable duringPrepare;
 
     @Override
@@ -73,6 +75,19 @@ final class FakeEngine implements WorkflowEngine {
                 active.put(id, EngineStatus.RUNNING);
             }
         };
+    }
+
+    @Override
+    public boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        if (!hasDefinition(definition) || active.putIfAbsent(engineInstanceId, EngineStatus.PENDING) != null) {
+            return false;
+        }
+        preparedAgain.add(engineInstanceId);
+        Runnable hook = duringPrepare;
+        if (hook != null) {
+            hook.run();
+        }
+        return true;
     }
 
     private void awaitRelease() {

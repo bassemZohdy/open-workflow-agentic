@@ -29,6 +29,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Process-level acceptance of the run lifecycle (WP-105c, scope item 6). The application runs as child JVMs on the
@@ -37,8 +39,8 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Scenario A: a kill during the effect call. Without the reconciler the restored instance stays idle; with it the
  * instance resumes, the effect runs again with a higher resume epoch, and the instance completes when the event
- * arrives. Scenario B: a kill between the registry insert and the engine start (a dev fault point); the reconciler
- * starts the row that has no engine id. Both end with one registry row per request key. The other scenarios: a wait whose
+ * arrives. Scenario B: a kill at each point of a start before the engine has begun the workflow (dev fault points); the
+ * reconciler starts it. Both end with one registry row per request key. The other scenarios: a wait whose
  * deadline passes while the application is stopped or after it went on, and a cancellation whose report is lost.
  *
  * <p>Run by failsafe after {@code package}. The jar is {@code target/quarkus-app/quarkus-run.jar}.
@@ -219,9 +221,17 @@ class LifecycleRecoveryIT {
     }
 
     private static String registryId(String tenant, String key) throws Exception {
+        return registry("id", tenant, key);
+    }
+
+    private static String engineId(String tenant, String key) throws Exception {
+        return registry("engine_instance_id", tenant, key);
+    }
+
+    private static String registry(String column, String tenant, String key) throws Exception {
         try (Connection connection = DriverManager.getConnection(dbUrl, DB_USER, DB_PASSWORD);
                 PreparedStatement statement = connection.prepareStatement(
-                        "select id from task.instance where tenant = ? and idempotency_key = ?")) {
+                        "select " + column + " from task.instance where tenant = ? and idempotency_key = ?")) {
             statement.setString(1, tenant);
             statement.setString(2, key);
             try (ResultSet rs = statement.executeQuery()) {
@@ -268,37 +278,49 @@ class LifecycleRecoveryIT {
         assertNotNull(engineId);
     }
 
-    @Test
-    void aKillBetweenTheRegistryRowAndTheEngineStartIsRepairedByTheReconciler() throws Exception {
+    /**
+     * The process stops at each point of a start after which none of the workflow's steps has run. The engine reports RUNNING
+     * before it stores its first record, so the registry can be ahead of it.
+     */
+    @ParameterizedTest
+    @CsvSource({"after-insert,STARTING,", "after-prepare,STARTING,PREPARED", "before-first-record,RUNNING,PREPARED"})
+    void aKillBeforeTheEngineHasBegunTheWorkflowIsRepairedByTheReconciler(String point, String before, String engineStart)
+            throws Exception {
         String tenant = newTenant();
         String key = "b-" + UUID.randomUUID();
         int port = ManagedProcess.freePort();
 
-        ManagedProcess crashing = app("b-run1-crash", port, true,
-                Map.of("agentic.dev.fault.crash-at", "after-insert"));
+        ManagedProcess crashing = app("b-" + point + "-run1-crash", port, true, Map.of("agentic.dev.fault.crash-at", point));
         try {
             startInstance(crashing, tenant, key, "ok");
-            fail("the process was expected to halt before it answered");
-        } catch (IOException expectedConnectionLoss) {
-            // The process halted with the request in flight: the client sees the connection close.
+        } catch (IOException connectionLost) {
+            // The process halted with the request in flight. The engine starts a workflow in a thread of its own, so
+            // the answer can also come first.
         }
         await("the crashed process to exit", Duration.ofSeconds(30), () -> !crashing.isAlive());
-        assertTrue(read(crashing.logFile()).contains("dev fault point after-insert reached"),
+        assertTrue(read(crashing.logFile()).contains("dev fault point " + point + " reached"),
                 "the process must halt at the fault point, not fail elsewhere");
-        assertEquals(1L, count("select count(*) from task.instance where tenant = ? and idempotency_key = ?"
-                + " and status = 'STARTING' and engine_instance_id is null", tenant, key),
-                "the registry row exists before any engine work");
+        assertEquals(1L, count("select count(*) from task.instance where tenant = ? and idempotency_key = ? and status = ?"
+                + " and engine_start is not distinct from ? and (engine_instance_id is null) = (engine_start is null)",
+                tenant, key, before, engineStart), "the registry row exists before any engine work");
+        assertEquals(0L, count("select count(*) from public.workflowinstanceentity w join task.instance i"
+                + " on i.engine_instance_id = w.instanceid where i.tenant = ?", tenant), "the engine stored nothing");
+        assertFalse(read(crashing.logFile()).contains("probe-effect received"), "no step has run");
+        String prepared = engineId(tenant, key);
 
-        ManagedProcess repaired = app("b-run2-reconciler", port, true, Map.of());
+        ManagedProcess repaired = app("b-" + point + "-run2-reconciler", port, true, Map.of());
         String id = registryId(tenant, key);
         assertNotNull(id);
-        await(repaired, id, tenant, "WAITING");
+        String engineId = await(repaired, id, tenant, "WAITING");
+        assertEquals(prepared == null ? engineId : prepared, engineId, "a workflow keeps the id that was recorded");
         decideUntilCompleted(repaired, id, tenant);
 
         assertEquals(1L, count("select count(*) from task.instance where tenant = ? and idempotency_key = ?",
                 tenant, key), "still one registry row for the key");
         assertTrue(count("select count(*) from task.repair_event where kind = 'start' and subject = ?"
                 + " and outcome = 'started'", id) >= 1, "the reconciler's start is audited");
+        assertEquals(1, read(repaired.logFile()).split("probe-effect received instance=" + engineId + " epoch=0 ", -1).length
+                - 1, "each step has run once");
     }
 
     @Test

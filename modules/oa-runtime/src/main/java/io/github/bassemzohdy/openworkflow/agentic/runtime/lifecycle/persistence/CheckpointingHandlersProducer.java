@@ -19,7 +19,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 public class CheckpointingHandlersProducer {
     @Produces @ApplicationScoped @Alternative @Priority(1)
-    public PersistenceInstanceHandlers guardedHandlers(EngineEndWriter writer, JpaInstanceReader reader,
+    public PersistenceInstanceHandlers guardedHandlers(EngineStateWriter writer, JpaInstanceReader reader,
             JpaInstanceOperations operations, PendingCancellationReceiptWriter cancellationWriter,
             PersistenceCommitGate gate, Instance<CheckpointCommitObserver> observers, InboxCheckpointFinalizer finalizer,
             @ConfigProperty(name = "agentic.test.pending-cancellation-reader", defaultValue = "false") boolean testReader,

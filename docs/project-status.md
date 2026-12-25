@@ -47,8 +47,13 @@ running. The database now keeps the end together with the deletion of the engine
 restart. A cancellation takes effect at once, also if the workflow has not gone on yet. If one repair fails, the others are still made.
 See [lifecycle, 9.14](lifecycle.md) and [ADR 0030](adr/0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md).
 
+A crash could also interrupt a start: the workflow then failed without having run a step, or counted as running for ever. The
+registry now shows that the engine had not begun it, and the workflow is started again under the same id. See
+[lifecycle, 9.15](lifecycle.md) and
+[ADR 0032](adr/0032-start-an-interrupted-workflow-again-only-if-the-engine-had-not-begun-it.md).
+
 This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
-before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030.
+before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
 
 ## Faults that stopped the whole process
 
@@ -61,9 +66,9 @@ and a value that two records share. All are fixed, each with a test that failed 
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,644 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,160, test support 204, application 1,021, packaged process 19 |
-| The previous commit (`2c43f2f`), built the same way | Pass: 2,629 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,672 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,163, test support 204, application 1,044, packaged process 21 |
+| The previous commit (`14a7230`), built the same way | Pass: 2,644 tests |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
@@ -76,9 +81,6 @@ and a value that two records share. All are fixed, each with a test that failed 
 The full build ran as four parts at the same time on one machine, each of the application parts with its own copy of the tree,
 network and database. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
 with the two copies ran on 2026-12-24.
-
-One part of the application tests was killed in this build because the machine ran out of memory. The 14 of its 61 classes that had no
-result yet ran again on the same tree and passed.
 
 These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.
 

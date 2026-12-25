@@ -200,6 +200,12 @@ public class RegistryScan {
                 statement -> statement.setString(1, instanceId), rs -> EngineEnd.valueOf(rs.getString(1))).stream().findFirst();
     }
 
+    /** Whether the engine's id of this workflow was recorded and the engine has not begun it: none of its steps has run. */
+    public boolean isPrepared(String instanceId) {
+        return !query("select 1 from task.instance where id = ? and engine_start = 'PREPARED'",
+                statement -> statement.setString(1, instanceId), rs -> true).isEmpty();
+    }
+
     /** The registry row that holds this engine instance, if any. */
     public Optional<Ref> byEngineInstanceId(String engineInstanceId) {
         List<Ref> rows = query("select id, tenant from task.instance where engine_instance_id = ?", statement ->

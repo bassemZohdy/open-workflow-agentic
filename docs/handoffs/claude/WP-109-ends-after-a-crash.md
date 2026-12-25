@@ -14,7 +14,8 @@ status or stayed in the engine. The tenth was not cancelled and went on as it sh
 ## Changed
 
 - Migration **V77.15** adds `task.instance.engine_end`. No new rights are needed: the application role already updates this table.
-- `EngineEndWriter` replaces the JPA writer in `CheckpointingHandlersProducer`. It records the end with the deletion of the engine's records.
+- `EngineStateWriter` (first called `EngineEndWriter`) replaces the JPA writer in `CheckpointingHandlersProducer`. It records the end with
+  the deletion of the engine's records.
 - `WorkflowEngine.end` ends a workflow that was not started in this process (`RestoredWorkflowInstance.end`). It shares its claim with
   `startRestored`, so only one of them takes effect. `EngineLaunch.discard` uses it too. Before, the engine refused to discard a prepared
   workflow, and it stayed in memory until the next restart.
