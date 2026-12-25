@@ -478,9 +478,13 @@ Each returns counts. The operator's identity is not recorded by these methods; 1
 
 `task.instance.resume_epoch` counts the restarts the reconciler performed. It is incremented before `startRestored`, so the task that runs again sees the new value. A task reads it from its engine instance id through `RegistryScan.resumeEpochOfEngineInstance`. In YAML, the probe sends the engine id in `X-Flow-Instance-Id` and the endpoint looks the epoch up. Whether a YAML expression can read the epoch directly was not tested; the call above is the verified path. The epoch is diagnostic only: WP-108 derives an effect key from the scoped thread, node and persisted logical operation occurrence. Retrying or restarting that occurrence MUST reuse its key; including the changing epoch would permit a duplicate business effect. See [WP-108](handoffs/gpt/WP-108.md).
 
-### 9.8 HTTP retry rule
+### 9.8 Retries and the circuit breaker of the HTTP client
 
 `quarkus.flow.http.client.resilience.retry.max-retries=0` is set in `apps/app-runtime/src/main/resources/application.properties`. `FlowStatusSyncTest.aFailedEffectIsRecordedAsFailedAndTheCallIsNotRetriedByTheClient` shows one call to a failing endpoint. `FlowHttpRetryDefaultTest` runs the same flow with the Flow default of three retries and shows more than one call, so the property has the effect. The default retries also repeat a 500 response, which ADR 0019 does not say.
+
+Flow also has one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, it refused every call for 5 seconds, also to services that worked, and a `try` could not catch that. So one failing service made workflows fail that never call it. `quarkus.flow.http.client.resilience.circuit-breaker.enabled=false` turns it off. `FailingServiceTest` fails with the default. A circuit breaker for each service is still to be built (WP-110).
+
+A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own, by default with three retries and a circuit breaker. Set both again for each.
 
 ### 9.9 Limits
 

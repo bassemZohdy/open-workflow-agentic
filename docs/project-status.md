@@ -66,6 +66,12 @@ When a group of steps ran out of time and the workflow went another way, the eng
 the steps of two attempts could run at the same time. These steps no longer start. A step that has already begun is not stopped, and
 neither is a sub-workflow. See [lifecycle, 9.16](lifecycle.md).
 
+## One failing service blocked all workflows (WP-110)
+
+The engine's HTTP client had one circuit breaker for all calls of all workflows. When 10 of 20 calls had failed, every call of every
+workflow was refused for 5 seconds, also to services that worked. It is now off. Circuit breakers for each service, retry budgets and
+load limits are still open in WP-110. See [lifecycle, 9.8](lifecycle.md).
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found five faults in the checkpoint path. Each could stop every workflow of a process, and

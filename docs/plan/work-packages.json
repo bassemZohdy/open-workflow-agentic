@@ -1336,7 +1336,8 @@
         "status": "partial",
         "implemented": [
           "Policy calls have timeout and concurrency bounds; unintended Flow HTTP-client retries are disabled. Outbox relay transactions now cap lock waits, statement duration and idle-transaction duration. An isolated PostgreSQL test verifies a stalled consumer loses its lock, its partial write rolls back and another relay commits the event; arbitrary consumer code and network or pool acquisition remain unbounded. Outbox scrapes return the last completed observation without waiting for database work, using one background worker and a two-second JDBC statement timeout. PostgreSQL lock-and-recovery and blocked-worker tests pass; a stuck worker and deployment connection/network bounds remain operational concerns.",
-          "The runtime token exchanger bounds HTTP response-body time and physical concurrency, and its production producer configures a circuit breaker without automatic token-request retries. Focused local tests cover stalled bodies, retained worker capacity and producer wiring; the latest integration branch CI is pending."
+          "The runtime token exchanger bounds HTTP response-body time and physical concurrency, and its production producer configures a circuit breaker without automatic token-request retries. Focused local tests cover stalled bodies, retained worker capacity and producer wiring; the latest integration branch CI is pending.",
+          "The circuit breaker that the pinned Flow HTTP client shares between all calls of all workflows is disabled (docs/lifecycle.md, section 9.8). Before, when 10 of 20 calls had failed, it refused every call for five seconds, also to services that worked, and a workflow definition could not handle that refusal. FailingServiceTest shows that a workflow still reaches a working service after another one has failed 30 times; it fails with the default setting. A named client needs the setting again. Circuit breakers for each dependency remain open."
         ],
         "completed_deliverables": [],
         "remaining_tasks": [
@@ -1345,7 +1346,8 @@
         ],
         "evidence": [
           "docs/policy.md",
-          "docs/lifecycle.md"
+          "docs/lifecycle.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/FailingServiceTest.java"
         ]
       }
     },
