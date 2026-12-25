@@ -245,7 +245,7 @@ leaves a committed start pending for later reconciliation. Explicit non-CDI call
 this protection. A recovered unprepared start also checks the existing resume-authority gate before engine preparation
 and again after the engine id and pending checkpoint repairs are committed. Revocation or an unavailable gate leaves the row pending;
 a previously prepared instance can be adopted when authority returns. These checks do not make authority and engine
-execution atomic, fence in-flight effects, or supply the missing event-start admission and audit contract.
+execution atomic or fence in-flight effects. How an event starts a workflow is in 12.6.
 
 | Condition | Action | Test |
 |---|---|---|
@@ -847,7 +847,8 @@ Run after the last code change, with `DB_URL=jdbc:postgresql://localhost:5432/wp
 
 `POST /instances/{id}/events/{correlation}` receives a structured CloudEvents 1.0
 JSON envelope (`application/cloudevents+json`, maximum 64 KiB). `{correlation}` is
-the name of the step that waits for the event (12.2). The caller must
+the name of the step that waits for the event (12.2). Events that start a workflow go
+to `POST /events` (12.6). The caller must
 have a verified bearer token and `oa.events.receive`, pass the dedicated event
 PEP, and match an explicit `agentic.events.producers.<name>` deployment binding
 for tenant, subject kind/id, source, event type, target definition and correlation
@@ -1075,29 +1076,97 @@ Steps that wait for people keep the whole `agentic.persistence.commit-timeout` f
 | Signal | Name | Labels |
 |---|---|---|
 | Counter | `agentic.events.receipts` | `outcome`: `received`, `duplicate`, `late`, `denied`, `unavailable` |
+| Counter | `agentic.events.starts` | `outcome`: `started`, `duplicate`, `denied`, `unavailable` |
 | Counter | `agentic.events.deliveries` | `outcome`: `delivered`; `held`, when the workflow may not go on yet or an earlier attempt still owns the step; `error`; `unusable`, when a step cannot read an event |
 | Span | `oa.event.delivery` | `oa.event.schema`, `oa.event.outcome` |
 
 None of them names an event, a producer, a tenant or a workflow. The audit trail has
 these: `event.receive.attempt`, then `event.received`, `event.receive.duplicate`,
-`event.receive.late` or `event.receive.denied`; for a delivery `event.task.claimed`,
-`event.dispatch.attempt` and `event.checkpoint.observed`.
+`event.receive.late` or `event.receive.denied`; for a start `event.start.attempt`, then
+`event.started`, `event.start.duplicate` or `event.start.denied`; for a delivery
+`event.task.claimed`, `event.dispatch.attempt` and `event.checkpoint.observed`.
 
 ### 12.5 Tests
 
 | Test | Proves |
 |---|---|
 | `ExternalEventWorkflowTest` (app-runtime) | Real workflows over HTTP: early, repeated, late, unreadable and foreign events; `one`, `any` and `all`; loops, parallel branches, a function, steps that gave up; a delegation grant that has ended; events that meet a cancellation or a time limit |
-| `ExternalEventRestartTest` (app-runtime) | The application is stopped at five points between the receipt of an event and the next step, and in the middle of 24 more events. The next start continues each workflow once |
+| `ExternalEventRestartTest` (app-runtime) | The application is stopped at five points between the receipt of an event and the next step, and in the middle of 24 more events and 16 starts by events. The next start continues each workflow once, and each of the 16 events has one workflow |
+| `EventStartWorkflowTest` (app-runtime) | Events start real workflows over HTTP: repeated, changed, at the same time, not approved; an interrupted start; the event and its workflow are stored together or not at all |
+| `EventStartsTest`, `StartRoutesTest` | Every refusal of a start, also when policy, audit or database are not available or the token expires meanwhile; which approvals are accepted |
 | `TakenEventsTest` (app-runtime) | Taking, taking over and giving back an event, also at the same time, against PostgreSQL |
 | `InboxCheckpointFinalizerTest` (app-runtime) | Checkpoints that come too late, with and without a next run that has the event already |
 | `GovernedListensTest`, `WaitingStepsTest`, `WaitingLoopTest` | Which listens the platform answers or refuses, time limits, the passes, with the real engine |
 | `JdbcEventInboxTest`, `EventIngressTest`, `EventIngressApiTest` | The receipt, also of late events |
 
-### 12.6 Not built
+### 12.6 Events that start a workflow
+
+An approved producer starts a workflow with `POST /events` and the scope
+`oa.events.start`. The body is a structured CloudEvent as above. Which workflow it starts
+is decided by the deployment, never by the event:
+
+```properties
+agentic.events.starts.new-order.tenant=tenant-1
+agentic.events.starts.new-order.kind=SERVICE
+agentic.events.starts.new-order.subject=issuer-service-account-subject
+agentic.events.starts.new-order.source=urn:example:orders
+agentic.events.starts.new-order.type=com.example.order.created
+agentic.events.starts.new-order.definition=agentic/order-process
+agentic.events.starts.new-order.version=1.0.0
+agentic.events.starts.new-order.owner=order-intake
+```
+
+Each entry approves one type of event from one source of one producer. If two entries fit
+the same event, the application does not start. The entries are read once, at the start of
+the process. They are independent of the approvals in 12.2: a producer that may start a
+workflow may not send events to a running one, and the other way round.
+
+**What runs.** The data of the event is the input. It has to be a JSON object. Without
+data the input is empty. Decimal numbers are kept as a double, like in a start over the
+API. The workflow runs in the name of the service `owner`. It has no
+delegated rights. It does not run in the name of the producer, and the platform does not
+know which person was behind the event. So nobody is kept away from its human tasks as the
+person who started the work ([human-tasks.md](human-tasks.md)), also not that person.
+
+**Once.** Tenant, source and id identify an event. It starts one workflow, however often
+and to whichever process it is sent. A repeat gets the workflow of the first time, also if
+the deployment has approved another version since then. The event is stored in the same
+transaction as its workflow, so there is never one without the other.
+
+**After a crash.** If the producer got no answer or 503, it sends the same event again. If
+the event has a workflow already, it gets 200 with it. The reconciler starts a workflow
+that is stored but was not started (9.2, 9.15), at the earliest
+`agentic.reconciler.start-stale-after` (60 seconds) after the last change of its row.
+
+| Answer | Meaning |
+|---|---|
+| 202 | A new workflow. `Location` and `instanceId` name it |
+| 200 | This event had started that workflow before |
+| 400, 413, 415 | Not a structured CloudEvent, or its data cannot be an input |
+| 401, 403 | No valid token, no scope, or nothing is approved for this producer, source and type |
+| 409 | The tenant has used this source and id for other content, or for an event to a running workflow |
+| 503 | Policy, audit or database are not available, the definition is not deployed, or too many workflows are starting. Send the same event again |
+
+One process starts at most `agentic.lifecycle.max-concurrent-starts` (4) workflows at the
+same time. Producers with bursts have to repeat what gets 503. That a definition is not
+deployed is noticed when its first event comes. The log then has an error.
+
+The content of the event is removed like that of other events that no step took, if
+`agentic.inbox.retention-sweep-cron` is set. The input stays with the workflow. The inbox
+knows the event for `agentic.inbox.tombstone-retention` (90 days) longer. After that a
+repeat still finds its workflow, but gets 409 if another version is approved by then.
+
+A definition can also name events or times in its own `schedule`. Do not use it for now.
+With `on` the engine starts the workflow by itself, in memory only. Such a workflow has no
+row in the registry, no owner, no policy decision and no audit, and any workflow that emits
+a fitting event can start it. The times (`every`, `cron` and `after`) have no effect, and
+nothing says so.
+
+### 12.7 Not built
 
 - `foreach`, `until`, and `all` with several events of the same type.
-- Events that start a workflow.
+- Starting one workflow with several events, choosing the workflow by the data of the
+  event, and changing the data before it becomes the input.
 - Resolving an event by hand, with the scope `oa.recover`.
 - Removing the content of used events: only events that no step took are redacted.
 - The compensation part of T13. The scenario stays `planned`.

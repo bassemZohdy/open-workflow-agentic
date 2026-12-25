@@ -13,6 +13,7 @@ import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import io.restassured.RestAssured;
 import io.restassured.response.ValidatableResponse;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -36,6 +37,8 @@ import org.junit.jupiter.api.Test;
 class ExternalEventRestartPhase extends WorkflowApiSupport {
 
     static final int CROWD = 24;
+    /** So many workflows are started by events while the application crashes. */
+    private static final int CREATED = 16;
     private static final String TENANT = "event-restart";
     private static final String ORDER = "event-test/order";
     private static final String PARCELS = "event-test/parcels";
@@ -76,6 +79,10 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
             Map<String, String> settings = RestartRun.settings();
             settings.putAll(Map.of("agentic.reconciler.enabled", "true", "agentic.reconciler.interval", "PT1S",
                     "agentic.human.sweep-cron", "off"));
+            Map.of("tenant", TENANT, "kind", "USER", "subject", "shop", "source", source("shop"), "type", "order.created",
+                    "definition", ORDER, "version", "1.0.0", "owner", "order-intake")
+                    .forEach((key, value) -> settings.put("agentic.events.starts.order." + key, value));
+            settings.put("agentic.reconciler.start-stale-after", "PT1S");
             for (String shop : RestartRun.isFirstLife() ? List.of("shop", "former") : List.of("shop")) {
                 Map.of("tenant", TENANT, "kind", "USER", "subject", shop, "source", source(shop),
                         "types", "order.paid,order.delivered,parcel.arrived,contract.signed,contract.paid,document.checked",
@@ -98,6 +105,14 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
                 instance + " " + type + " " + new TreeMap<>(data), "type", type, "data", data));
         return as(shop, TENANT, "oa.events.receive").contentType(StructuredEvent.CONTENT_TYPE).body(event)
                 .post("/instances/" + instance + "/events/" + step).then();
+    }
+
+    private static ValidatableResponse create(int number) throws Exception {
+        String event = JSON.writeValueAsString(Map.of("specversion", "1.0", "source", source("shop"), "id", "created " + number,
+                "type", "order.created", "data", Map.of("order", "7", "number", number,
+                        "effectUrl", "http://localhost:" + RestAssured.port + "/dev/lifecycle/effects")));
+        return as("shop", TENANT, "oa.events.start").contentType(StructuredEvent.CONTENT_TYPE).body(event).post("/events")
+                .then();
     }
 
     private static String order() throws Exception {
@@ -202,9 +217,17 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
         RestartRun.tell(known);
         // In the middle of many events: some have their effect, some are on their way, some have not been received.
         try (ExecutorService shop = Executors.newFixedThreadPool(4)) {
-            crowd.forEach(instance -> shop.submit(() -> pay("shop", instance, 50)));
+            for (int i = 0; i < CROWD; i++) {
+                String instance = crowd.get(i);
+                int number = i;
+                shop.submit(() -> pay("shop", instance, 50));
+                if (number < CREATED) {
+                    shop.submit(() -> create(number));
+                }
+            }
             until("the first ones", () -> count("inbox.checkpoint_receipt where instance_id = any (?)",
-                    (Object) crowd.toArray(String[]::new)) >= 3);
+                    (Object) crowd.toArray(String[]::new)) >= 3
+                    && count("inbox.message where correlation_key = '(start)'") >= 2);
             RestartRun.crash(known);
         }
         fail("the process must have ended");
@@ -228,6 +251,26 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
         for (String instance : orders) {
             deliver(instance).statusCode(202);
         }
+        assertTrue(count("inbox.message where correlation_key = '(start)'") >= 2, "the crash came in the middle of the starts");
+        List<String> created = new ArrayList<>();
+        for (int number = 0; number < CREATED; number++) {
+            ValidatableResponse answer = create(number);
+            int status = answer.extract().statusCode();
+            assertTrue(status == 202 || status == 200, "start " + number + " " + status);
+            created.add(answer.extract().path("instanceId"));
+        }
+        for (String instance : created) {
+            pay("shop", instance, 50).statusCode(202);
+            deliver(instance).statusCode(202);
+        }
+        for (String instance : created) {
+            assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
+            assertEquals(List.of("paid 50", "delivered by bike"), effects(TENANT, instance));
+        }
+        assertEquals(CREATED, created.stream().distinct().count());
+        assertEquals(CREATED, count("inbox.message where correlation_key = '(start)'"));
+        assertEquals(CREATED, count("task.instance where owner_id = 'order-intake'"), "every event has one workflow");
+
         String early = known.getProperty("early");
         pay("shop", early, 50).statusCode(202);
         orders.add(early);

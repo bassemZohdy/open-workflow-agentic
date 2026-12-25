@@ -65,6 +65,11 @@ abstract class GovernedListensFixture {
             }
 
             @Override
+            public Map<String, Start> starts() {
+                return Map.of();
+            }
+
+            @Override
             public Map<String, EventIngressSettings.Producer> producers() {
                 return List.of(producers).stream().collect(java.util.stream.Collectors.toMap(
                         producer -> "p" + producer.hashCode(), producer -> producer));

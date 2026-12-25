@@ -194,7 +194,7 @@ class JdbcEventInboxTest {
 
         InboxMessage changed = new InboxMessage(event.tenant(), event.source(), event.eventId(), event.type(),
                 event.instanceId(), event.correlationKey(), "{\"ok\":false}");
-        assertThrows(IllegalStateException.class, () -> receive(changed));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed));
     }
 
     @Test
@@ -279,10 +279,10 @@ class JdbcEventInboxTest {
         var duplicate = inbox.receive(event, Instant.now().plusSeconds(600));
         assertFalse(duplicate.created()); assertEquals(first.retainUntil(), duplicate.retainUntil());
         InboxMessage otherRoute = message(row, event.eventId(), "wait:2");
-        assertThrows(IllegalStateException.class, () -> receive(otherRoute));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(otherRoute));
         InboxMessage changed = new InboxMessage(event.tenant(), event.source(), event.eventId(), event.type(),
                 event.instanceId(), event.correlationKey(), "{\"ok\":false}");
-        assertThrows(IllegalStateException.class, () -> receive(changed));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed));
         assertEquals(Optional.of(event), inbox.match(row.tenant(), row.id(), "wait:1", event.type()));
     }
 
@@ -356,7 +356,7 @@ class JdbcEventInboxTest {
             assertEquals(takesEvents ? 2 : 1, messages(row.tenant()), status.name());
             assertFalse(receive(known).created(), status.name());
             InboxMessage changed = message(row, "known", "wait:2");
-            assertThrows(IllegalStateException.class, () -> receive(changed), status.name());
+            assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed), status.name());
         }
     }
 

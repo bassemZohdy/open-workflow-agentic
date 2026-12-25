@@ -137,7 +137,19 @@ public class InstanceService {
      */
     public StartResult start(StartRequest request, InstanceStore.InsertHook onCreate) {
         Objects.requireNonNull(request, "request");
-        return startAs(request, REASON_REQUESTED, request.owner(), onCreate);
+        return start(request, REASON_REQUESTED, request.owner(), onCreate);
+    }
+
+    /**
+     * As {@link #start(StartRequest, InstanceStore.InsertHook)}, for a start that somebody other than the owner caused.
+     *
+     * @param reason why the instance starts, for its first history row
+     * @param cause  who caused the start; the actor of that row
+     */
+    public StartResult start(StartRequest request, String reason, Subject cause, InstanceStore.InsertHook onCreate) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cause, "cause");
+        return startAs(request, reason, cause, onCreate);
     }
 
     /**

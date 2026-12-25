@@ -4,6 +4,10 @@ Requester and proposed lifecycle/storage producer: GPT. Identity, policy and
 audit producer: Claude. Status: **proposal only; not approved, implemented or
 activated**. WP-107, WP-105, T13 and T16 remain partial/open.
 
+Update 2026-12-25: starts by events are implemented in another way
+([ADR 0033](../../adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md)). The
+[handoff](../claude/WP-107-event-starts.md) answers the list of evidence below. The V83 prototype is not used.
+
 ## Observed boundary and current integration
 
 `runtime/event/EventIngress` authorizes a deployment-bound producer and commits

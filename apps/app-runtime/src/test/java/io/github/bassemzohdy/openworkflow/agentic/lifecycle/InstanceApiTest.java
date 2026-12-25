@@ -182,6 +182,11 @@ class InstanceApiTest {
                 .statusCode(400);
         given().header("X-Tenant", tenant).header("X-Subject", "alice").contentType("application/json")
                 .body("not an object").when().post("/instances").then().statusCode(400);
+        given().header("X-Tenant", tenant).header("X-Subject", "alice").header("X-Scopes", "oa.operate")
+                .contentType("application/json").body("""
+                        {"definitionId": "%s", "definitionVersion": "%s", "idempotencyKey": "%s", "input": {"n": 1e999}}"""
+                        .formatted(LifecycleSupport.DEFINITION_ID, LifecycleSupport.DEFINITION_VERSION, newKey()))
+                .when().post("/instances").then().statusCode(400);
         assertEquals(0, engine.prepares());
     }
 

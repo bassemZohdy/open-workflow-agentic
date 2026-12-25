@@ -78,6 +78,6 @@ attempt, and the cancellation is checked again under the lock of the instance. R
 
 ## Not done
 
-- Events that start a workflow, resolving an event by hand, retention of used events, and the compensation part of T13.
+- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)), resolving an event by hand, retention of used events, and the compensation part of T13.
 - An approval that is withdrawn takes effect at the next start of the process, not at once.
 - Whether the caller's authority still holds at the very moment of the commit of a receipt (remaining task 4 of WP-107).

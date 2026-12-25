@@ -15,6 +15,7 @@ import io.quarkus.runtime.StartupEvent;
 public class EventPolicyProducer {
     void validateBindings(@Observes StartupEvent event, EventIngressSettings settings) {
         new ProducerBindings(settings); // Does not load the native policy engine, which an unused ingress never needs.
+        new StartRoutes(settings);
     }
 
     @Produces @Singleton @EventPolicy

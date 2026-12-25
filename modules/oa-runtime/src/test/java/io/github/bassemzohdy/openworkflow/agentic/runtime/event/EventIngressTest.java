@@ -54,6 +54,7 @@ class EventIngressTest {
             public Duration retention() { return Duration.ofHours(1); }
             public String policyFolder() { return "policy/events"; }
             public Duration deliveryInterval() { return Duration.ofSeconds(2); }
+            public Map<String, Start> starts() { return Map.of(); }
             public Map<String, Producer> producers() { return Map.of("orders", new Producer() {
                 public String tenant() { return "tenant"; } public SubjectKind kind() { return SubjectKind.USER; }
                 public String subject() { return "alice"; } public String source() { return "urn:test:orders"; }
@@ -136,6 +137,7 @@ class EventIngressTest {
                 public Duration retention() { return given.retention(); }
                 public Duration deliveryInterval() { return given.deliveryInterval(); }
                 public Map<String, Producer> producers() { return Map.of(); }
+                public Map<String, Start> starts() { return Map.of(); }
                 public String policyFolder() { throw new AssertionError("startup binding validation must not load policy"); }
             };
             if (given.valid()) new EventPolicyProducer().validateBindings(null, empty);
@@ -169,6 +171,7 @@ class EventIngressTest {
             public Duration retention() { return Duration.ofHours(1); }
             public String policyFolder() { return "policy/events"; }
             public Duration deliveryInterval() { return Duration.ofSeconds(2); }
+            public Map<String, Start> starts() { return Map.of(); }
             public Map<String, Producer> producers() { return Map.of("reserved", new Producer() {
                 public String tenant() { return original.tenant(); }
                 public SubjectKind kind() { return original.kind(); }

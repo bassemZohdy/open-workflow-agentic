@@ -34,11 +34,16 @@ step by its name. An event for a workflow that has ended is refused with 410. Se
 [ADR 0031](adr/0031-answer-listens-for-approved-producers-only-from-the-inbox.md) and the
 [handoff](handoffs/claude/WP-107-event-delivery.md).
 
-This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`,
-events that start a workflow, resolving an event by hand and the retention of used events are open. So is the failed compensation of
-T13. The owner still has to confirm rules 1, 2 and 8 of ADR 0031.
+An event can also start a workflow. The deployment decides which event starts which version of a definition, and in the name of which
+service it runs. One event starts one workflow, however often it is sent, also after a crash. See [lifecycle, 12.6](lifecycle.md),
+[ADR 0033](adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) and the
+[handoff](handoffs/claude/WP-107-event-starts.md).
 
-**Not active in the shipped configuration:** no producer is approved.
+This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`,
+resolving an event by hand and the retention of used events are open. So is the failed compensation of T13. The owner still has to
+confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
+
+**Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.
 
 ## The end of a workflow after a crash (WP-109)
 

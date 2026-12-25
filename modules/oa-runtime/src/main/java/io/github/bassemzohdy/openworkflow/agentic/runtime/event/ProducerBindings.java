@@ -45,6 +45,9 @@ final class ProducerBindings {
                 }
                 values.forEach(value -> Checks.requireText("producer route", value, 256));
             }
+            if (correlations.contains(EventStarts.CORRELATION)) {
+                throw new IllegalArgumentException("no step can get the events that started a workflow");
+            }
         }
 
         private boolean sends(String tenant, String source, String type, String correlation) {

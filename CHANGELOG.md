@@ -1,5 +1,9 @@
 # Changelog
 
+- Let events start workflows. An approved producer sends the event to `POST /events` with the scope `oa.events.start`, and its data becomes the input. The deployment names the definition, the version and the service in whose name the workflow runs (`agentic.events.starts`). One event starts one workflow, however often it is sent, also after a crash. Nothing is approved by default. A deployment with its own event policy needs a rule for these starts. See [docs/lifecycle.md](docs/lifecycle.md), section 12.6.
+
+- Refuse a start whose input has a number that is out of range, such as `1e999`, with 400. Before, it was stored as the text "Infinity", which the workflow would have found after a restart.
+
 - Start a workflow again if a crash interrupted its start. If the process stopped after the workflow had got its engine id and before the engine had stored it, the workflow ended as `FAILED` after three attempts, or its row stayed `RUNNING` for ever. The registry now shows that none of its steps has run, and the reconciler starts it again under the same id. Every repeated start counts towards `agentic.reconciler.start-max-attempts`. This holds for one replica and for workflows that this version has started. Migration V77.17 adds `task.instance.engine_start`. See [docs/lifecycle.md](docs/lifecycle.md), section 9.15.
 
 - Escalate human tasks by timer. A step that is approved with `escalate-after` gives its task to the next person on the escalation path when nobody has decided it for that long. Everyone who gets the task has the whole time, also if the application was down meanwhile. The task shows the time as `escalatesAt`. Nobody is notified. Without the setting only people escalate, as before. Migration V77.16. See [docs/human-tasks.md](docs/human-tasks.md).

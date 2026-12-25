@@ -47,6 +47,15 @@ public class JdbcEventInbox {
         LateEventException() { super("the instance takes no new events"); }
     }
 
+    /** The tenant used this source and id before, for other content or for something else. */
+    public static final class UsedEventException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        UsedEventException() { super("event source/id is bound to different content or routing"); }
+    }
+
+    /** What the inbox knows about an event for good, also when its content is gone. */
+    record Receipt(Ulid instance, String fingerprint) { }
+
     @Inject
     public JdbcEventInbox(DataSource dataSource) { this(dataSource, Clock.systemUTC()); }
     public JdbcEventInbox(DataSource dataSource, Clock clock) {
@@ -155,7 +164,8 @@ public class JdbcEventInbox {
 
     /**
      * Internal transaction seam: caller owns the connection and must commit or roll back all related work. It does not
-     * authorize a producer, match a wait, deliver a callback or prove a checkpoint. No endpoint uses this seam.
+     * authorize a producer, match a wait, deliver a callback or prove a checkpoint. {@link EventStarts} uses it to store an
+     * event together with the instance that it starts.
      */
     Received receiveInTransaction(Connection connection, InboxMessage message, Instant retainUntil) throws SQLException {
         validateReceipt(message, retainUntil);
@@ -163,6 +173,19 @@ public class JdbcEventInbox {
         if (connection.getAutoCommit()) throw new IllegalArgumentException("an existing transaction is required");
         status(connection, message.tenant(), message.instanceId());
         return receiveValidated(connection, message, retainUntil);
+    }
+
+    /** The receipt of an event with this source and id; empty if there was none, or if it has been deleted. */
+    Optional<Receipt> receipt(String tenant, String source, String eventId) {
+        return Transactions.inTransaction(dataSource, c -> {
+            try (PreparedStatement s = c.prepareStatement("select instance_id, fingerprint from inbox.message "
+                    + "where tenant=? and source=? and event_id=?")) {
+                s.setString(1, tenant); s.setString(2, source); s.setString(3, eventId);
+                try (ResultSet r = s.executeQuery()) {
+                    return r.next() ? Optional.of(new Receipt(Ulid.parse(r.getString(1)), r.getString(2))) : Optional.empty();
+                }
+            }
+        });
     }
 
     private void validateReceipt(InboxMessage message, Instant retainUntil) {
@@ -195,9 +218,7 @@ public class JdbcEventInbox {
             identity(s, message);
             try (ResultSet r = s.executeQuery()) {
                 if (!r.next()) throw new IllegalStateException("committed inbox message missing");
-                if (!message.fingerprint().equals(r.getString(1))) {
-                    throw new IllegalStateException("event source/id is bound to different content or routing");
-                }
+                if (!message.fingerprint().equals(r.getString(1))) throw new UsedEventException();
                 return new Received(message, r.getTimestamp(2).toInstant(), inserted == 1);
             }
         }

@@ -62,11 +62,7 @@ public class EventIngress {
     }
 
     public JdbcEventInbox.Received receive(CallerAuthority authority, Ulid instance, String correlation, StructuredEvent event) {
-        CallerContext caller = authority == null ? null : authority.caller();
-        if (caller == null || (!caller.verified() && !authority.trustedDevelopment()) || caller.subject() == null) {
-            throw new ProblemException(403, "verified event caller required");
-        }
-        if (authority.delegated()) throw new ProblemException(403, "delegated event callers are not supported");
+        CallerContext caller = verified(authority);
         current(authority, Set.of(), "nothing was received");
         if (event != null && ProducerBindings.reserved(event.source(), Set.of(event.type()))) {
             throw new ProblemException(403, "event source or type is reserved for internal use");
@@ -135,7 +131,17 @@ public class EventIngress {
         return received;
     }
 
-    private static void current(CallerAuthority authority, Set<String> scopes, String consequence) {
+    /** Who sends the event. Only the producer itself can, not somebody it delegated to. */
+    static CallerContext verified(CallerAuthority authority) {
+        CallerContext caller = authority == null ? null : authority.caller();
+        if (caller == null || (!caller.verified() && !authority.trustedDevelopment()) || caller.subject() == null) {
+            throw new ProblemException(403, "verified event caller required");
+        }
+        if (authority.delegated()) throw new ProblemException(403, "delegated event callers are not supported");
+        return caller;
+    }
+
+    static void current(CallerAuthority authority, Set<String> scopes, String consequence) {
         if (authority.trustedDevelopment()) return;
         try { authority.requireCurrent(scopes); }
         catch (AuthorityLostException gone) {

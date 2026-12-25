@@ -53,4 +53,4 @@ The platform received events from outside, checked their producers and stored th
 
 For the product owner: confirm that producers address steps by name (rule 2), that an approval takes the listen away from the engine's transport (rule 1), and the answer to late events (rule 8).
 
-Not decided here: `foreach` and `until`, events that start a workflow, resolving an event by hand, and how long the content of used events is kept.
+Not decided here: `foreach` and `until`, events that start a workflow ([ADR 0033](0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md)), resolving an event by hand, and how long the content of used events is kept.
