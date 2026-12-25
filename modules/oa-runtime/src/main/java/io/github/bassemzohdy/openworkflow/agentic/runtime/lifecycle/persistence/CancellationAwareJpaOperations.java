@@ -42,12 +42,22 @@ public class CancellationAwareJpaOperations extends StepRecordingOperations {
         } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
+    /**
+     * Locks the workflow for the record of a step. The engine reports the end of a workflow before it removes the records
+     * under the same lock, so a step that it had given up cannot bring back a part of them.
+     */
+    private void lockForStep(WorkflowContextData workflow) {
+        lock(workflow, false);
+        WorkflowStatus status = workflow.instanceData().status();
+        if (status == WorkflowStatus.COMPLETED || status == WorkflowStatus.FAULTED) throw new LateStepException();
+    }
+
     /** Takes the SDK checkpoint advisory lock before registry/owner locks in the caller's active JTA transaction. */
     public void lockForOwnerFence(WorkflowContextData workflow) { lock(workflow, true); }
 
     @Override public void writeInstanceData(WorkflowContextData w) { lock(w,false); super.writeInstanceData(w); }
-    @Override public void writeCompletedTask(WorkflowContextData w, TaskContextData t) { lock(w,false); super.writeCompletedTask(w,t); }
-    @Override public void writeRetryTask(WorkflowContextData w, TaskContextData t) { lock(w,false); super.writeRetryTask(w,t); }
+    @Override public void writeCompletedTask(WorkflowContextData w, TaskContextData t) { lockForStep(w); super.writeCompletedTask(w,t); }
+    @Override public void writeRetryTask(WorkflowContextData w, TaskContextData t) { lockForStep(w); super.writeRetryTask(w,t); }
     @Override public void writeStatus(WorkflowContextData w, WorkflowStatus s) { lock(w,false); super.writeStatus(w,s); }
     @Override public void clearStatus(WorkflowContextData w) { lock(w,false); super.clearStatus(w); }
     @Override public void removeProcessInstance(WorkflowContextData w) { lock(w,true); super.removeProcessInstance(w); }

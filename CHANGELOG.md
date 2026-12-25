@@ -1,5 +1,9 @@
 # Changelog
 
+- Let a step that ends after its time limit change nothing. If a service answered too late, its answer still counted: it could change the context of the workflow, and after a restart the workflow went on behind the step instead of in the `catch`. If the workflow had already ended, the late answer stopped all workflows of the process until a restart. Now a late result has no effect in the workflow, and the log names the step. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
+
+- Keep time limits exact while the database is slow. After a time limit or the delay of a retry, the engine went on in the only timer thread of the JVM. Until the next checkpoint was stored, no other time limit in the process could end.
+
 - Do not let one failing service block the calls of all workflows. The HTTP client had one circuit breaker for all calls. When 10 of 20 had failed, it refused every call for 5 seconds, also to services that worked, and a workflow definition could not handle that. It is now off. `quarkus.flow.http.client.resilience.circuit-breaker.enabled=true` brings it back. See [docs/lifecycle.md](docs/lifecycle.md), section 9.8.
 
 - Do not start with a workflow definition that cannot be used. The application now loads every definition first and otherwise stops with a message that names each such definition and the reason. Before, it only logged a warning and served the others, although the documentation said that it does not start: a start of this workflow got 422, and after a restart its running workflows were not restored.

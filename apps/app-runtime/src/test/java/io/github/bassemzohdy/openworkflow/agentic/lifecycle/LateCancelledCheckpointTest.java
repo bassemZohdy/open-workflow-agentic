@@ -7,7 +7,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
-import io.serverlessworkflow.api.WorkflowReader;
+import io.serverlessworkflow.api.*;
 import io.serverlessworkflow.impl.*;
 import io.serverlessworkflow.impl.events.*;
 import io.serverlessworkflow.impl.lifecycle.*;
@@ -22,8 +22,10 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
-/** Deterministically orders an actual JPA task checkpoint after committed SDK cancellation/cleanup. */
+/** Deterministically orders an actual JPA task checkpoint after the committed end of its workflow. */
 @QuarkusTest
 class LateCancelledCheckpointTest {
     @Inject JpaInstanceWriter writer;
@@ -96,6 +98,46 @@ class LateCancelledCheckpointTest {
                 assertTrue(gate.status().healthy());
             } finally { release.complete(null); }
         }
+    }
+
+    /** The time of the step ends while its checkpoint waits for the store. The workflow fails, and its records are removed. */
+    @ParameterizedTest @ValueSource(strings={"taskCompleted","taskRetried"})
+    void aCheckpointThatWaitedUntilItsWorkflowFailedIsRefusedAndCannotStopOtherWorkflows(String checkpoint) throws Exception {
+        String step=checkpoint.equals("taskCompleted") ? "set: { ok: true }" : """
+                try: [ fails: { raise: { error: { type: 'https://example.com/errors/broken', status: 500 } } } ],
+                catch: { retry: { limit: { attempt: { count: 2 } } } }""";
+        var release=new CompletableFuture<Void>(); var late=new CompletableFuture<Throwable>();
+        var first=new AtomicBoolean(); String appId="late-step-checkpoint-"+UUID.randomUUID();
+        PersistenceInstanceWriter delayed=(PersistenceInstanceWriter)Proxy.newProxyInstance(PersistenceInstanceWriter.class.getClassLoader(),
+                new Class<?>[]{PersistenceInstanceWriter.class},(proxy,method,args)-> {
+                    if(method.getName().equals("close")) return null;
+                    if(method.getName().equals(checkpoint) && first.compareAndSet(false,true)) {
+                        var actual=release.thenCompose(__-> {
+                            var workflow=(WorkflowContextData)args[0]; var task=(TaskContextData)args[1];
+                            return checkpoint.equals("taskCompleted") ? writer.taskCompleted(workflow,task) : writer.taskRetried(workflow,task);
+                        });
+                        actual.whenComplete((__,error)->late.complete(error)); return actual;
+                    }
+                    try { return method.invoke(writer,args); }
+                    catch(InvocationTargetException error) { throw error.getCause(); }
+                });
+        try(var gate=new PersistenceCommitGate(Duration.ofSeconds(15),Clock.systemUTC());
+            var app=WorkflowApplication.builder().withId(appId).disableLifeCycleCEPublishing().disableStatusChangePublishing()
+                    .withListener(new WorkflowPersistenceListener(new CheckpointingWriter(delayed,gate,(op,id)->{}))).build()) {
+            var definition=app.workflowDefinition(WorkflowReader.readWorkflowFromString("""
+                    document: { dsl: '1.0.3', namespace: agentic, name: late-step-checkpoint-test, version: '1.0.0' }
+                    do: [ slow: { %s, timeout: { after: { milliseconds: 200 } } } ]
+                    """.formatted(step),WorkflowFormat.YAML));
+            var end=definition.instance(Map.of()).start();
+            assertThrows(ExecutionException.class,()->end.get(10,TimeUnit.SECONDS)); assertNoSdkRows(appId);
+            assertTrue(first.get(),"the checkpoint waits"); release.complete(null);
+            Throwable refusal=late.get(10,TimeUnit.SECONDS);
+            while(refusal.getCause()!=null) refusal=refusal.getCause();
+            assertInstanceOf(LateStepException.class,refusal); assertNoSdkRows(appId);
+            assertTrue(gate.status().healthy(),()->gate.status().toString());
+            var successor=app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath("lifecycle/cancel-successor.yaml"));
+            successor.instance(Map.of()).start().get(10,TimeUnit.SECONDS);
+        } finally { release.complete(null); }
     }
 
     @Test void anAlreadyQueuedStartCannotResurrectSdkStateAfterCancellationCleanup() throws Exception {

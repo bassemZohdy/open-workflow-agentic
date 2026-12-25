@@ -118,7 +118,7 @@ class PersistenceCommitGateTest {
 
     /** The registry records a cancellation before the SDK hears of it, and the SDK ends a step by its time limit only later. */
     @ParameterizedTest
-    @ValueSource(classes = {CancelledCheckpointException.class, OverdueCheckpointException.class})
+    @ValueSource(classes = {CancelledCheckpointException.class, OverdueCheckpointException.class, LateStepException.class})
     void aCheckpointThatIsRefusedAsObsoleteHoldsOnlyItsOwnStage(Class<? extends ObsoleteCheckpointException> kind)
             throws Exception {
         ObsoleteCheckpointException obsolete = kind.getConstructor().newInstance();

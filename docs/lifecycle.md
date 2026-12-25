@@ -608,20 +608,28 @@ Limits:
 
 Tests: `LifecycleRecoveryIT` stops the packaged application at each point of a start before the first step and starts it again. `InterruptedStartTest` checks with the real engine that each step runs once, that the first record and `STARTED` share a transaction, and that a late beginning is refused. `ReconcilerRepairTest` has the rules, and `EngineStartMigrationTest` the upgrade.
 
-### 9.16 The time limit of a group of steps
+### 9.16 Time limits of steps and groups
 
-A step with steps inside it (`do`, `for`, `fork`, `try`) can have a time limit. A `try` can also limit the time of each attempt and of all attempts together (`retry.limit`). When the time is over, Flow stops waiting for the group and the workflow goes another way. But Flow does not stop the group: whenever a step inside it ended, the next one began. So an effect could come long after the workflow had gone another way, and after a retry the steps of two attempts could run at the same time.
+Every step can have a time limit, also a group, that is a step with steps inside it (`do`, `for`, `fork`, `try`). A `try` can also limit the time of each attempt and of all attempts together (`retry.limit`). When the time is over, Flow stops waiting for the step: the workflow goes another way, or it fails. But Flow does not stop the step. With Flow alone:
 
-Flow runs no step before its listeners have answered. `TimeLimitGuard` is the first of them, and it never answers for a step whose group is out of time. So the step does not begin, and the other listeners do not hear of it. The log has one INFO line with the step and the group. This also holds for groups inside groups, for the next pass of a loop, for each branch of a `fork`, and for the steps of a `catch` when all attempts together are out of time.
+- Whenever a step inside a group ended, the next one began. So an effect could come long after the workflow had gone another way, and after a retry the steps of two attempts could run at the same time.
+- A step that ended too late still changed the context of the workflow (`export`) and was recorded as completed. After a restart the workflow then went on behind this step, although it had already gone the other way.
+- If the workflow had ended by then, the step could not be recorded. This counted as a lost checkpoint and stopped the whole process (12.1).
 
-The time counts from the start of the group or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the group. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
+Flow waits for its listeners before it runs a step, and again when the step has ended. `TimeLimitGuard` is among the first of them, and it never answers if the time of the step or of a group around it is over. So a step does not begin, or its end is not recorded, and the other listeners do not hear of it. The answer to a late call is dropped even before `export`. The log names the step and the one whose time is over: with INFO if the step did not begin, and with WARN if its result does not count, because then its effect has probably happened. This also holds for groups inside groups, for the next pass of a loop, for each branch of a `fork`, and for the steps of a `catch` when all attempts together are out of time.
+
+The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
+
+After a time limit, and after the delay of a retry, Flow goes on in the only timer thread of the JVM. While a listener worked there, for example on a checkpoint, no other time limit in the process could end. `TimerThreadGuard`, also among the first listeners, lets the workflow go on in a thread of the application.
 
 Limits:
 
-- **A step that has begun is not stopped.** Its effect can still come after the time limit, and then the step is recorded as completed.
+- **A step that has begun is not stopped.** Its effect can still come after the time limit. The workflow does not know of it, only the log does.
+- **The time limit can end while the step is being recorded.** Then the record stays, although the workflow goes the other way. If the process stops before the first step of the `catch` is recorded, the workflow goes on behind the step after the restart, as if it had been in time.
+- **`export` of a late step that is not a call**, such as `listen` or `run`, still changes the context.
 - **Sub-workflows** are not reached (9.9, item 9).
 
-Tests: `TimeLimitGuardTest` has the cases with the real engine, and `GroupTimeLimitTest` runs a workflow in the application and checks that the late step has no effect.
+Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
 
 ## 10. Outbox and projection (WP-105b)
 
@@ -928,7 +936,7 @@ storage recovers; an uncertain in-flight commit needs that same recovery path.
 The gate does not cancel a database operation already executing. Health exposes
 operation/error class/time and counts, never workflow data or credentials.
 
-Two refusals do not stop the process, because the checkpoint is obsolete, not lost:
+Three refusals do not stop the process, because the checkpoint is obsolete, not lost:
 
 - It comes too late for the time limit of its step (12.3). The gate holds only this
   run of the step.
@@ -936,9 +944,12 @@ Two refusals do not stop the process, because the checkpoint is obsolete, not lo
   continue. The gate holds only this workflow, and the cancellation removes its engine
   rows. This counts only if the registry row was read under the lock that also orders
   the cancellation.
+- The workflow has ended, and the engine had given up the step before because of a time
+  limit (9.16). The gate holds only this run of the step. This counts only if the end was
+  read under the lock that also orders the removal of the engine rows.
 
-All other workflows run on. A timeout of the gate, a lost or expired lease, a completed
-or failed instance and every storage failure still stop the process.
+All other workflows run on. A timeout of the gate, a lost or expired lease, an end that
+only the registry knows and every storage failure still stop the process.
 
 Two threads acknowledge the receipts of consumed events after a checkpoint. If
 more work arrives than they and their queue of 16 can take, the threads that wrote

@@ -9,6 +9,7 @@ import io.serverlessworkflow.api.WorkflowReader;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowModel;
+import io.serverlessworkflow.impl.lifecycle.TaskCompletedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskRetriedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskStartedEvent;
 import io.serverlessworkflow.impl.lifecycle.WorkflowExecutionCompletableListener;
@@ -24,17 +25,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The guard with the real engine. A step whose name begins with "slow" takes as long as the test wants, so its group is out
- * of time before the step ends, however busy the machine is.
+ * of time before the step ends, however busy the machine is. One whose name begins with "stored" ends at once, but then it
+ * takes as long as the test wants to record it.
  */
 @Timeout(60)
 class TimeLimitGuardTest {
 
     /** The steps that other listeners heard of. The second run of "a" is "a 2". */
     private final List<String> began = new CopyOnWriteArrayList<>();
+    private final List<String> ended = new CopyOnWriteArrayList<>();
+    /** What the guard held: "a" is the start of a step, "a ends" its end. */
     private final List<String> held = new CopyOnWriteArrayList<>();
     private final Map<String, CompletableFuture<Void>> slow = new ConcurrentHashMap<>();
     private volatile WeakReference<Object> group;
@@ -44,23 +49,28 @@ class TimeLimitGuardTest {
     private final class Recorded extends TimeLimitGuard {
         @Override
         public CompletableFuture<?> onTaskStarted(TaskStartedEvent event) {
-            return note(super.onTaskStarted(event), event.taskContext());
+            return note(super.onTaskStarted(event), event.taskContext().taskName());
         }
 
         @Override
         public CompletableFuture<?> onTaskRetried(TaskRetriedEvent event) {
-            return note(super.onTaskRetried(event), event.taskContext());
+            return note(super.onTaskRetried(event), event.taskContext().taskName());
         }
 
-        private CompletableFuture<?> note(CompletableFuture<?> answer, TaskContextData step) {
+        @Override
+        public CompletableFuture<?> onTaskCompleted(TaskCompletedEvent event) {
+            return note(super.onTaskCompleted(event), event.taskContext().taskName() + " ends");
+        }
+
+        private CompletableFuture<?> note(CompletableFuture<?> answer, String event) {
             if (!answer.isDone()) {
-                held.add(step.taskName());
+                held.add(event);
             }
             return answer;
         }
     }
 
-    /** Any other listener. A step runs after it has answered. */
+    /** Any other listener. The engine goes on after it has answered. */
     private final class Other implements WorkflowExecutionCompletableListener {
         @Override
         public CompletableFuture<?> onTaskStarted(TaskStartedEvent event) {
@@ -70,6 +80,17 @@ class TimeLimitGuardTest {
         @Override
         public CompletableFuture<?> onTaskRetried(TaskRetriedEvent event) {
             return begin(event.taskContext());
+        }
+
+        @Override
+        public CompletableFuture<?> onTaskCompleted(TaskCompletedEvent event) {
+            String name = event.taskContext().taskName();
+            ended.add(name);
+            if (name.equals("kept")) {
+                sleep(300);
+            }
+            return name.startsWith("stored") ? slow.computeIfAbsent(name, key -> new CompletableFuture<>())
+                    : CompletableFuture.completedFuture(null);
         }
 
         private synchronized CompletableFuture<?> begin(TaskContextData step) {
@@ -134,16 +155,18 @@ class TimeLimitGuardTest {
     }
 
     /**
-     * Ends a slow step of a group that is out of time and expects that only these steps are held. The workflow must still
-     * run then: the engine starts nothing in one that has ended.
+     * Ends a step that is out of time, or whose group is, and expects that only this is held. The workflow must still run
+     * then: the engine starts nothing in one that has ended.
      */
-    private void assertHeldAfter(String slowStep, String... steps) {
+    private void assertHeldAfter(String step, String... events) {
         assertFalse(result.isDone(), "the workflow has ended");
         List<String> before = List.copyOf(began);
-        end(slowStep);
-        until(() -> held.size() >= steps.length, "nothing holds " + List.of(steps) + "; began: " + began);
-        assertEquals(List.of(steps), held);
-        assertEquals(before, began, "no other listener hears of a step that is held");
+        List<String> recorded = List.copyOf(ended);
+        end(step);
+        until(() -> held.size() >= events.length, "nothing holds " + List.of(events) + "; began: " + began + "; ended: " + ended);
+        assertEquals(List.of(events), held);
+        assertEquals(before, began, "no other listener hears of a step that does not start");
+        assertEquals(recorded, ended, "no other listener hears of the end of a step that is too late");
     }
 
     private void endWorkflow() throws Exception {
@@ -170,7 +193,16 @@ class TimeLimitGuardTest {
                     + "catch: { retry: { limit: { duration: { milliseconds: 100 }, attempt: { duration: { seconds: 60 } } } } } }",
             "{ try: [ fails: { raise: { error: { type: 'https://example.com/errors/broken', status: 500 } } } ], "
                     + "catch: { do: [ slow: { set: { n: 1 } }, next: { set: { n: 2 } } ], retry: short } }"})
-    void noStepOfAGroupStartsAfterItsTime(String group) throws Exception {
+    void noStepOfAGroupCountsOrStartsAfterItsTime(String group) throws Exception {
+        assertHeldInGroup(group, "slow", "slow ends");
+        close();
+        began.clear();
+        held.clear();
+        slow.clear();
+        assertHeldInGroup(group.replace("slow:", "stored:"), "stored", "next");
+    }
+
+    private void assertHeldInGroup(String group, String step, String event) throws Exception {
         start("""
                 - hurry:
                     try: [ group: %s ]
@@ -178,23 +210,23 @@ class TimeLimitGuardTest {
                 - slowLast: { set: { ended: true } }
                 """.formatted(group));
         untilBegan("slowLast");
-        assertTrue(began.containsAll(List.of("slow", "instead")), began.toString());
+        assertTrue(began.containsAll(List.of(step, "instead")), began.toString());
         assertEquals(List.of(), held);
-        assertHeldAfter("slow", "next");
+        assertHeldAfter(step, event);
         endWorkflow();
     }
 
+    @ParameterizedTest
+    @CsvSource({"slow, slow ends", "stored, stored"})
+    void noRoundOfALoopCountsOrStartsAfterItsTime(String step, String event) throws Exception {
+        assertHeldInGroup("{ for: { each: n, in: '[1, 2]' }, do: [ %s: { set: { n: 1 } } ], timeout: short }".formatted(step),
+                step, event);
+    }
+
+    /** Here the step itself has a limit, and the group has none. */
     @Test
-    void noRoundOfALoopStartsAfterItsTime() throws Exception {
-        start("""
-                - hurry:
-                    try: [ group: { for: { each: n, in: '[1, 2]' }, do: [ slow: { set: { n: 1 } } ], timeout: short } ]
-                    catch: { do: [ instead: { set: { late: true } } ] }
-                - slowLast: { set: { ended: true } }
-                """);
-        untilBegan("slowLast");
-        assertHeldAfter("slow", "slow");
-        endWorkflow();
+    void aStepDoesNotCountAfterItsOwnTime() throws Exception {
+        assertHeldInGroup("{ do: [ slow: { set: { n: 1 }, timeout: short }, next: { set: { n: 2 } } ] }", "slow", "slow ends");
     }
 
     @Test
@@ -212,14 +244,14 @@ class TimeLimitGuardTest {
                 - slowLast: { set: { ended: true } }
                 """);
         untilBegan("slowLast");
-        assertHeldAfter("slow1", "next1");
-        assertHeldAfter("slow2", "next1", "next2");
+        assertHeldAfter("slow1", "slow1 ends");
+        assertHeldAfter("slow2", "slow1 ends", "slow2 ends");
         endWorkflow();
     }
 
     /** The attempt that was given up and the next one can run at the same time. */
     @Test
-    void noStepOfAnAttemptStartsAfterItsTime() throws Exception {
+    void noStepOfAnAttemptCountsAfterItsTime() throws Exception {
         end("slow 2");
         start("""
                 - hurry:
@@ -229,7 +261,7 @@ class TimeLimitGuardTest {
                 """);
         untilBegan("slowLast");
         assertEquals(List.of("hurry", "slow", "slow 2", "next", "slowLast"), began);
-        assertHeldAfter("slow", "next");
+        assertHeldAfter("slow", "slow ends");
         endWorkflow();
     }
 
@@ -267,7 +299,7 @@ class TimeLimitGuardTest {
         untilBegan("slowLast");
         assertEquals(List.of("rounds", "hurry", "group", "slow", "instead", "hurry 2", "group 2", "slow 2", "next", "slowLast"),
                 began);
-        assertHeldAfter("slow", "next");
+        assertHeldAfter("slow", "slow ends");
         endWorkflow();
     }
 
@@ -281,7 +313,16 @@ class TimeLimitGuardTest {
                 """);
         result.get(20, TimeUnit.SECONDS);
         assertEquals(List.of("hurry", "group", "busy", "instead"), began);
-        assertEquals(List.of("next"), held);
+        assertEquals(List.of("busy ends"), held);
+    }
+
+    /** The timer of the engine for these limits ends with the last step inside the try. So nothing would end a try that is held. */
+    @ParameterizedTest
+    @ValueSource(strings = {"duration: { milliseconds: 100 }", "attempt: { duration: { milliseconds: 100 } }"})
+    void aTryIsNotHeldIfTheTimeOfItsAttemptsEndsAfterItsLastStep(String limit) throws Exception {
+        start("- hurry: { try: [ kept: { set: { ended: true } } ], catch: { retry: { limit: { %s } } } }".formatted(limit));
+        assertEquals(Map.of("ended", true), result.get(20, TimeUnit.SECONDS).asMap().orElseThrow());
+        assertEquals(List.of(), held);
     }
 
     /** For the engine, the limits of a retry are none if they are zero. A million days are too many for a clock of nanoseconds. */
@@ -316,7 +357,7 @@ class TimeLimitGuardTest {
                 - slowLast: { set: { ended: true } }
                 """.formatted(definition));
         untilBegan("slowLast");
-        assertHeldAfter("slow", "next");
+        assertHeldAfter("slow", "slow ends");
         endWorkflow();
         until(() -> {
             System.gc();

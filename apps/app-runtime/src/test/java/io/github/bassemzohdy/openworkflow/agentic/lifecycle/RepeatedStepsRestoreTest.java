@@ -4,13 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CheckpointingWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.quarkus.test.junit.QuarkusTest;
+import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
+import io.serverlessworkflow.api.types.Workflow;
+import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowInstance;
@@ -30,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Restores a workflow from the application's own PostgreSQL records after a crash at every checkpoint. The workflow has
@@ -46,7 +52,7 @@ class RepeatedStepsRestoreTest {
     @Inject JpaInstanceReader reader;
     @Inject DataSource data;
 
-    /** One process: a workflow application whose writer stops answering after a number of checkpoints. */
+    /** One process: a workflow application whose writer stops answering at one of its checkpoints. */
     private final class Process implements AutoCloseable {
         final CompletableFuture<Void> crashed = new CompletableFuture<>();
         final AtomicInteger checkpoints = new AtomicInteger();
@@ -55,6 +61,11 @@ class RepeatedStepsRestoreTest {
         final WorkflowDefinition definition;
 
         Process(String id, int crashAfter) throws Exception {
+            this(id, WorkflowReader.readWorkflowFromClasspath("lifecycle/repeated-steps.yaml"), crashAfter, null);
+        }
+
+        /** @param crashAt the step whose checkpoint is not answered any more, or null */
+        Process(String id, Workflow workflow, int crashAfter, String crashAt) {
             var crashing = (PersistenceInstanceWriter) Proxy.newProxyInstance(getClass().getClassLoader(),
                     new Class<?>[] {PersistenceInstanceWriter.class}, (proxy, method, arguments) -> {
                         switch (method.getName()) {
@@ -63,7 +74,8 @@ class RepeatedStepsRestoreTest {
                             case "close":
                                 return null;
                             case "taskRetried", "taskCompleted":
-                                if (checkpoints.incrementAndGet() > crashAfter) {
+                                if (checkpoints.incrementAndGet() > crashAfter
+                                        || ((TaskContextData) arguments[1]).taskName().equals(crashAt)) {
                                     crashed.complete(null);
                                     return new CompletableFuture<>();
                                 }
@@ -73,10 +85,9 @@ class RepeatedStepsRestoreTest {
                         }
                     });
             application = WorkflowApplication.builder().withId(id).disableLifeCycleCEPublishing()
-                    .disableStatusChangePublishing().withListener(new WorkflowPersistenceListener(
+                    .disableStatusChangePublishing().withListener(new TimeLimitGuard()).withListener(new WorkflowPersistenceListener(
                             new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { }))).build();
-            definition = application.workflowDefinition(
-                    WorkflowReader.readWorkflowFromClasspath("lifecycle/repeated-steps.yaml"));
+            definition = application.workflowDefinition(workflow);
         }
 
         /** Runs until the crash, or until the end. */
@@ -157,6 +168,37 @@ class RepeatedStepsRestoreTest {
             }
             assertEquals(PATH + PATH, path, "crashed after " + first + " checkpoints");
             assertEquals(expected, completed(workflow), "crashed after " + first + " checkpoints");
+        }
+    }
+
+    /** When the step ends, the workflow is already in the catch. After a restart it goes on there, and not behind the step. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "slow: { wait: { milliseconds: 300 }, timeout: { after: { milliseconds: 100 } } }",
+            "group: { do: [ slow: { wait: { milliseconds: 300 } } ], timeout: { after: { milliseconds: 100 } } }"})
+    void aStepThatEndsAfterItsTimeLimitDoesNotCount(String step) throws Exception {
+        Workflow workflow = WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: too-late, version: '1.0.0' }
+                do:
+                  - ask:
+                      try: [ %s ]
+                      catch:
+                        do:
+                          - instead: { set: { path: i } }
+                          - pause: { wait: { milliseconds: 600 } }
+                          - more: { set: { path: '${ .path + "m" }' } }
+                  - last: { set: { path: '${ .path + "l" }' } }
+                """.formatted(step), WorkflowFormat.YAML);
+        String application = newApplication();
+        String id;
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, "pause")) {
+            var instance = process.definition.instance(Map.of());
+            assertEquals(null, process.run(instance));
+            id = instance.id();
+        }
+        assertEquals(List.of("do/0/ask/catch/do/0/instead"), completed(id));
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null)) {
+            assertEquals("iml", process.run(reader.find(process.definition, id).orElseThrow()));
         }
     }
 

@@ -33,7 +33,19 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter {
             return Objects.requireNonNull(action.get(),"actual checkpoint future").thenCompose(
                     __->Objects.requireNonNull(prepared.afterCommit(),"checkpoint finalization future"));
         }, () -> observer.committed(op, checkpoint),
-                () -> op == ABORTED || workflow.instanceData().status() != io.serverlessworkflow.impl.WorkflowStatus.CANCELLED);
+                () -> required(op, workflow, task));
+    }
+
+    /**
+     * Of a cancelled workflow, only the cleanup counts. When it has ended in another way, its steps do not count any more: one
+     * that ends now was given up before, because of a time limit.
+     */
+    private static boolean required(PersistenceCommitGate.Operation op, WorkflowContextData workflow, TaskContextData task) {
+        return switch (workflow.instanceData().status()) {
+            case CANCELLED -> op == ABORTED;
+            case COMPLETED, FAULTED -> task == null;
+            default -> true;
+        };
     }
     public CompletableFuture<Void> started(WorkflowContextData w) { return write(STARTED, w, null, () -> delegate.started(w)); }
     public CompletableFuture<Void> completed(WorkflowContextData w) { return write(COMPLETED, w, null, () -> delegate.completed(w)); }

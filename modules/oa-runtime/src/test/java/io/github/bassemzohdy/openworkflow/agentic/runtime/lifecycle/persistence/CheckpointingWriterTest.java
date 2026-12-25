@@ -9,6 +9,8 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class CheckpointingWriterTest {
     private record Contexts(WorkflowContextData workflow,TaskContextData task) { }
@@ -137,6 +139,29 @@ class CheckpointingWriterTest {
                 assertFalse(gate.status().healthy());assertEquals(snapshotFailure?0:1,writes.get());
                 assertEquals(0,after.get());assertEquals(0,observed.get());
             }
+        }
+    }
+
+    /** After a time limit the engine goes on without a step. That can end the workflow, and its end is always recorded. */
+    @ParameterizedTest
+    @EnumSource(value = WorkflowStatus.class, names = {"COMPLETED", "FAULTED"})
+    void aStepThatEndsAfterItsWorkflowIsNotWrittenAndHarmsNothing(WorkflowStatus end) {
+        var status = new java.util.concurrent.atomic.AtomicReference<>(WorkflowStatus.RUNNING);
+        var c = contexts(new AtomicInteger(1), status::get); var writes = new AtomicInteger();
+        var pending = new CompletableFuture<Void>();
+        try (var gate = new PersistenceCommitGate(Duration.ofSeconds(2), Clock.systemUTC())) {
+            var writer = new CheckpointingWriter(writing(pending, writes), gate, (op, id) -> fail("nothing is recorded"));
+            var before = writer.taskCompleted(c.workflow, c.task);
+            status.set(end);
+            var after = List.of(writer.taskCompleted(c.workflow, c.task), writer.taskRetried(c.workflow, c.task));
+            assertEquals(1, writes.get());
+            pending.completeExceptionally(new IllegalStateException("the records of the workflow are gone"));
+            assertFalse(before.isDone()); assertTrue(after.stream().noneMatch(CompletableFuture::isDone));
+            assertTrue(gate.status().healthy()); assertEquals(3, gate.status().heldCalls());
+
+            if (end == WorkflowStatus.COMPLETED) writer.completed(c.workflow);
+            else writer.failed(c.workflow, new IllegalStateException("workflow failure"));
+            assertEquals(2, writes.get()); assertFalse(gate.status().healthy());
         }
     }
 

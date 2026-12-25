@@ -20,7 +20,7 @@ workflow had taken the way of the timeout, or twice.
 ## For whoever upgrades the engine
 
 - The guard tells the attempts of a `try` apart by the object that the engine hands from step to step within an attempt. Nothing else
-  separates two attempts that run at the same time. `TimeLimitGuardTest.noStepOfAnAttemptStartsAfterItsTime` fails if a new version
+  separates two attempts that run at the same time. `TimeLimitGuardTest.noStepOfAnAttemptCountsAfterItsTime` fails if a new version
   changes this.
 - If the engine one day stops the steps of a group by itself, the guard can go. `TimeLimitGuardTest` then still has to pass without it.
 
@@ -40,7 +40,8 @@ limit of centuries, and were noticed after a case for it was added.
 
 ## Not done
 
-- A step that has already begun is not stopped, as in the engine.
+- A step that has already begun is not stopped, as in the engine. Its late result does not count: see
+  [the handoff about late steps](WP-109-late-steps.md).
 - The time limit of a whole workflow (`timeout` at the top of a definition) has no effect. The engine does not enforce it: a workflow
   with a limit of 200 ms ran for 700 ms and completed. The documentation called this limit "a second guard"; that is corrected.
 - A sub-workflow (`run: workflow`) goes on after a time limit or a cancellation of its parent. This was tried with the engine alone. The

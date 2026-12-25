@@ -60,11 +60,12 @@ registry now shows that the engine had not begun it, and the workflow is started
 This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
 before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
 
-## Time limits of groups of steps (WP-109)
+## Time limits of steps and groups (WP-109)
 
 When a group of steps ran out of time and the workflow went another way, the engine still ran the rest of the group. After a retry
 the steps of two attempts could run at the same time. These steps no longer start. A step that has already begun is not stopped, and
-neither is a sub-workflow. See [lifecycle, 9.16](lifecycle.md).
+neither is a sub-workflow. But if such a step ends too late, its result no longer counts. Before, it could send the workflow another
+way after a restart. See [lifecycle, 9.16](lifecycle.md) and the [handoff](handoffs/claude/WP-109-late-steps.md).
 
 ## One failing service blocked all workflows (WP-110)
 
@@ -74,9 +75,9 @@ load limits are still open in WP-110. See [lifecycle, 9.8](lifecycle.md).
 
 ## Faults that stopped the whole process
 
-While connecting the workflows, author tests found five faults in the checkpoint path. Each could stop every workflow of a process, and
+While connecting the workflows, author tests found six faults in the checkpoint path. Each could stop every workflow of a process, and
 some did so again after a restart: a cancellation during a checkpoint, many events at the same time, a repeated step, a completed retry,
-and a value that two records share. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
+a value that two records share, and a service that answers after its workflow has ended. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
 [handoff](handoffs/claude/WP-106.md).
 
 ## Verification on 2026-12-25

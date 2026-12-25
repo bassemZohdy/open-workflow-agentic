@@ -5,10 +5,10 @@ import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.LifecycleSupp
 import static io.github.bassemzohdy.openworkflow.agentic.lifecycle.OperationsSupport.scalar;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimerThreadGuard;
 import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -33,9 +33,11 @@ class GroupTimeLimitTest {
     @Inject DataSource dataSource;
 
     @Test
-    void theGuardComesBeforeAllOtherListeners() {
-        assertInstanceOf(TimeLimitGuard.class, application.listeners().iterator().next());
-        assertEquals(1, application.listeners().stream().filter(listener -> listener.priority() == 0).count());
+    void theGuardsComeBeforeAllOtherListeners() {
+        var first = application.listeners().stream().filter(listener -> listener.priority() <= 0).toList();
+        assertEquals(2, first.size(), first.toString());
+        assertTrue(first.stream().anyMatch(TimeLimitGuard.class::isInstance));
+        assertTrue(first.stream().anyMatch(TimerThreadGuard.class::isInstance));
     }
 
     @Test
