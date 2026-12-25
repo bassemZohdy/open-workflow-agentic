@@ -84,9 +84,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,672 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,163, test support 204, application 1,044, packaged process 21 |
-| The previous commit (`14a7230`), built the same way | Pass: 2,644 tests |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,748 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,218, test support 204, application 1,065, packaged process 21 |
+| An earlier commit (`fbd240a`), built the same way | Pass: 2,672 tests |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |

@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancellableRestoredWorkflowInstance;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.InterruptedStart;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
 import io.quarkiverse.flow.persistence.common.FlowPersistenceConfig;
@@ -135,6 +136,8 @@ public class FlowWorkflowEngine implements WorkflowEngine {
         WorkflowDefinition pinned = definition(definition).orElse(null);
         if (pinned == null) return false;
         WorkflowInstance held = pinned.activeInstance(engineInstanceId).orElse(null);
+        // This one can be cancelled before its start. If that fails, its records are still there, and the next request repeats it.
+        if (held instanceof CancellableRestoredWorkflowInstance) return false;
         if (held != null) return endPending(pinned, held);
         RestoredWorkflowInstance.end(pinned, engineInstanceId);
         return true;

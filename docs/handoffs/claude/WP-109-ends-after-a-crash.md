@@ -49,6 +49,10 @@ New: `CancelRestartTest`, `RecordedEndTest`, `EndWithoutStartTest`, `EngineEndMi
 - `CancellableRestoredWorkflowInstance`, `CancellablePersistenceReader`, `PendingCancellationReceiptWriter`,
   `PendingCancellationReceiptRecovery` and `db/proposed/V81` are unchanged. The owner-lease tests and the Kubernetes experiments use them.
   With one replica nothing needs them any more.
+- `CancellableRestoredWorkflowInstance` can be cancelled before its start, so `FlowWorkflowEngine.end` leaves it alone. At first it did not:
+  after a failed removal the same pass of the reconciler removed the records a second time, and the registry could show the end before the
+  receipt was stored. The application does not use this class. The fault showed in a full build, as a test that failed now and then
+  (`reconcilerReissuesFailedCancellationAndObserverConfirmsIt`). The test now counts the removals and fails on the old code each time.
 
 ## Not done
 
