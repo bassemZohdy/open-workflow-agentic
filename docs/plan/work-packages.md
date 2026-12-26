@@ -545,6 +545,7 @@ Implementation status: **partial**.
 - Implemented: A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.
 - Implemented: A loop around a listen handles events one by one, also after a crash. A listen with foreach is refused for all events, because the engine runs its steps at the same time and loses their failures (ADR 0043). ExternalEventWorkflowTest, ExternalEventRestartTest and GovernedListensTest cover it.
 - Implemented: Delivery under load with two replicas (ReplicaEventTest): 400 events for 200 workflows, sent to any of the two, also while one replica or its connection is lost; each event is used once. Fixed: the pause between two looks for events of other replicas grew with the number of events. Each process serves 4 workflows at a time.
+- Implemented: Fixed: the event that ends a collection was taken as a part of it if it came while the step took others (ExternalEventWorkflowTest).
 
 Remaining gates:
 

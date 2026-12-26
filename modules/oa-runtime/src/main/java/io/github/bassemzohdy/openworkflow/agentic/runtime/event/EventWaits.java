@@ -560,6 +560,12 @@ public class EventWaits {
         if (filter.hasNews()) {
             List<JdbcEventInbox.Candidate> page = inbox.candidates(filter.wait, filter.seen, PAGE);
             for (JdbcEventInbox.Candidate event : page) {
+                if (event.sequence() > filter.newest) {
+                    // It came after all filters of the step were looked up. The one that ends the collection comes first, and may
+                    // not know it yet.
+                    filter.seen = filter.newest;
+                    return Optional.empty();
+                }
                 if (accepts(filter, event.sequence(), event.message())) {
                     return Optional.of(new Match(filter, filter.occurrence(event.message()), event.sequence(), event.message(), null));
                 }

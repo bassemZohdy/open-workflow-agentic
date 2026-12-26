@@ -316,6 +316,31 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
         read(instance, "m1", 4).statusCode(410);
     }
 
+    /** The filter that ends the collection has looked already when it comes, and another one accepts it, too. */
+    @Test
+    void theLastEventEndsTheCollectionAlsoIfItComesWhileOthersAreTaken() throws Exception {
+        List<Integer> before = IntStream.rangeClosed(1, 12).boxed().toList();
+        List<String> all = startAll(60, READINGS, readings("PT5M"));
+        List<Future<?>> sent = new ArrayList<>();
+        try (var producers = Executors.newFixedThreadPool(6)) {
+            for (String instance : all) {
+                sent.add(producers.submit(() -> {
+                    for (int value : before) {
+                        read(instance, "m1", value).statusCode(202);
+                    }
+                    return send(instance, "readings", "meter.read", Map.of("meter", "m1", "value", 0, "last", true)).statusCode(202);
+                }));
+            }
+        }
+        for (Future<?> one : sent) {
+            one.get();
+        }
+        for (String instance : all) {
+            assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+            assertEquals(List.of(before.toString().replace(" ", "")), effects(tenant(), instance));
+        }
+    }
+
     @Test
     void whatComesAfterTheLastEventIsNotCollected() throws Exception {
         // More of them than the step looks at in one pass, before it begins to wait.
