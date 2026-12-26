@@ -183,8 +183,8 @@ as well.
 - The records are damaged, or gone without a recorded end: nobody can tell automatically how far the workflow was. Look at it with
   `GET /operations/instances/{id}`, and cancel it if it is not to go on.
 
-`agentic_workflows_absent` is counted in each full pass of the reconciler. It is `NaN` before the first one, and with several replicas,
-because then another replica can have the workflow. So there is no such alert with several replicas.
+`agentic_workflows_absent` is counted in each full pass of the reconciler. It is `NaN` before the first one. With several
+replicas each one counts all workflows that no replica runs, so take the maximum and not the sum.
 
 ## Verification and remaining gates
 

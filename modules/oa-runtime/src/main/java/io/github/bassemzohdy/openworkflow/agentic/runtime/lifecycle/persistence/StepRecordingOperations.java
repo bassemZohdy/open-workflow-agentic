@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
@@ -77,6 +78,7 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     private static final ObjectWriter ASCII = JSON.writer().with(JsonWriteFeature.ESCAPE_NON_ASCII);
 
     @Inject DataSource dataSource;
+    @Inject WorkflowHolders holders;
     @Inject EntityManager entities;
     @Inject WorkflowBufferFactory buffers;
     @Inject HashFactory hashes;
@@ -259,7 +261,10 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         }
     }
 
-    /** A workflow that cannot be restored is left out and logged. The reconciler reports it as absent. */
+    /**
+     * Without the workflows that another process holds. One that cannot be restored is left out and logged. The reconciler
+     * reports it as absent.
+     */
     @Override
     public Stream<PersistenceWorkflowInfo> scanAll(String applicationId, WorkflowDefinition definition) {
         var id = definition.id();
@@ -269,12 +274,13 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
                         order by x.startedAt""", String.class)
                 .setParameter(1, applicationId).setParameter(2, id.namespace()).setParameter(3, id.name())
                 .setParameter(4, id.version()).getResultList());
-        return workflows.stream().flatMap(workflow -> {
+        return workflows.stream().filter(workflow -> holders.mayRestore(applicationId, workflow)).flatMap(workflow -> {
             try {
                 return read(definition, new WorkflowInstanceKey(workflow, applicationId)).stream();
             } catch (UnrestorableStepsException refused) {
                 WorkflowLog.aboutEngine(workflow, null,
                         () -> LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage()));
+                holders.notRestored(workflow);
                 return Stream.empty();
             }
         });

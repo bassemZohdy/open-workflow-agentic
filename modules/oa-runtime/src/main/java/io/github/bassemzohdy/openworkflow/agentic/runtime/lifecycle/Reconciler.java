@@ -25,12 +25,14 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -131,6 +133,11 @@ public class Reconciler {
     private RegistryScan.StaleRef startingCursor;
     private RegistryScan.StaleRef cancelCursor;
     private String agentCursor = "";
+    private final Holders holders;
+    /** Workflows that another process goes on with, while the engine here still has them. By the id of the engine. */
+    private volatile Set<String> lost = Set.of();
+    /** Workflows that this process cannot go on with. Another one may have the definition for them. */
+    private final Set<String> notRestorable = ConcurrentHashMap.newKeySet();
     private final ResumeGate gate;
     private final RestoreCheckpointGate checkpoints;
     private final ScheduledExecutorService executor;
@@ -141,9 +148,10 @@ public class Reconciler {
     @Inject
     public Reconciler(InstanceStore store, WorkflowEngine engine, EngineStatusSync sync, RegistryScan scan,
                       RepairStore repairs, LifecycleSettings settings, DataSource dataSource, ResumeGate gate,
-                      RestoreCheckpointGate checkpoints, StartAdmission coordinationBudget) {
+                      RestoreCheckpointGate checkpoints, StartAdmission coordinationBudget, WorkflowHolders holders) {
         this(store, engine, sync, scan, repairs, settings, dataSource, Clock.systemUTC(), tenant -> true, gate,
-                checkpoints, Objects.requireNonNull(coordinationBudget, "coordinationBudget"));
+                checkpoints, Objects.requireNonNull(coordinationBudget, "coordinationBudget"),
+                Objects.requireNonNull(holders, "holders"));
     }
 
     /** Existing explicit callers can provide a shared budget via the full constructor. */
@@ -185,6 +193,15 @@ public class Reconciler {
                       RepairStore repairs,LifecycleSettings settings,DataSource dataSource,Clock clock,
                       Predicate<String> tenantScope,ResumeGate gate,RestoreCheckpointGate checkpoints,
                       StartAdmission coordinationBudget) {
+        this(store, engine, sync, scan, repairs, settings, dataSource, clock, tenantScope, gate, checkpoints, coordinationBudget,
+                Holders.unrecorded(settings.multiReplica));
+    }
+
+    public Reconciler(InstanceStore store, WorkflowEngine engine, EngineStatusSync sync, RegistryScan scan,
+                      RepairStore repairs, LifecycleSettings settings, DataSource dataSource, Clock clock,
+                      Predicate<String> tenantScope, ResumeGate gate, RestoreCheckpointGate checkpoints,
+                      StartAdmission coordinationBudget, Holders holders) {
+        this.holders = Objects.requireNonNull(holders, "holders");
         this.gate = Objects.requireNonNull(gate, "gate");
         this.checkpoints=Objects.requireNonNull(checkpoints,"checkpoints");
         this.store = Objects.requireNonNull(store, "store");
@@ -227,10 +244,10 @@ public class Reconciler {
 
     /**
      * How many workflows should run and do not, because the engine does not have them, as the last full pass found it. Empty
-     * before the first one, and with several replicas, because then another one can have them.
+     * before the first one. With several replicas each one counts all those that no replica runs.
      */
     public OptionalInt absent() {
-        return settings.multiReplica ? OptionalInt.empty() : absent;
+        return holders.areKnown() ? absent : OptionalInt.empty();
     }
 
     /**
@@ -328,6 +345,7 @@ public class Reconciler {
         if (observer != null) observer.retryCancellationReports();
         ReconcileReport report = new ReconcileReport();
         Instant now = clock.instant();
+        lostWorkflows(report);
         startingRows(report, now);
         deadlinesPassed(report, now);
         lifetimesExceeded(report, now);
@@ -337,6 +355,65 @@ public class Reconciler {
         stuckCancels(report, now);
         agentRuns(report, now);
         return report;
+    }
+
+    // ---- which process goes on with a workflow --------------------------------------------------------------------
+
+    /** Stops the workflows that another process took over, because this one did not renew its lease in time. */
+    private void lostWorkflows(ReconcileReport report) {
+        Set<String> lostNow = new HashSet<>();
+        for (DefinitionRef definition : engine.definitions()) {
+            for (String engineId : holders.lost(engine.activeInstanceIds(definition))) {
+                lostNow.add(engineId);
+                report.bump("lost");
+                if (!lost.contains(engineId)) {
+                    WorkflowLog.aboutEngine(engineId, null, () -> LOG.warnf(
+                            "another process goes on with the workflow with the engine id %s; it ends here", engineId));
+                    engine.abandon(definition, engineId);
+                }
+            }
+        }
+        lost = Set.copyOf(lostNow);
+    }
+
+    /** Whether this process decides about the workflow. It takes one over whose process is gone. */
+    private boolean isHeldHere(InstanceRecord row) {
+        if (lost.contains(String.valueOf(row.engineInstanceId())) || settings.multiReplica && !canGoOn(row)) return false;
+        return holders.claim(row.id().value()) != Holders.Claim.ELSEWHERE;
+    }
+
+    /** Otherwise another replica may have the definition for it. */
+    private boolean canGoOn(InstanceRecord row) {
+        return engine.hasDefinition(row.definition()) && !notRestorable.contains(String.valueOf(row.engineInstanceId()));
+    }
+
+    /** What the engine here has of the workflow. It restores one that this process takes over. */
+    private Optional<WorkflowEngine.ActiveInstance> here(InstanceRecord row) {
+        String engineId = row.engineInstanceId();
+        if (lost.contains(engineId)) return Optional.empty();
+        Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
+        if (view.isPresent() || !canGoOn(row)
+                || holders.claim(row.id().value()) != Holders.Claim.TAKEN || scan.engineEnd(row.id().value()).isPresent()) {
+            return view;
+        }
+        boolean restored;
+        try {
+            restored = engine.restore(row.definition(), engineId);
+        } catch (RuntimeException unavailable) {
+            holders.release(row.id().value()); // The next pass tries again.
+            throw unavailable;
+        }
+        if (restored) {
+            repairs.record("takeover", row.id().value(), "restored", "the process that ran it is gone");
+            return engine.activeInstance(row.definition(), engineId);
+        }
+        if (settings.multiReplica && !scan.isPrepared(row.id().value())) {
+            notRestorable.add(engineId);
+            WorkflowLog.about(row.id(), null, () -> LOG.warnf("instance %s lost its process and cannot go on in this one; "
+                    + "another replica can try", row.id()));
+            holders.release(row.id().value());
+        }
+        return view;
     }
 
     // ---- (i) STARTING rows: retry the start, bounded, or fail the row ---------------------------------------------
@@ -360,13 +437,13 @@ public class Reconciler {
             return;
         }
         if (row.engineInstanceId() != null) {
-            Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), row.engineInstanceId());
+            Optional<WorkflowEngine.ActiveInstance> view = here(row);
             if (endedInEngine(row, view)) return;
             if (view.isPresent()) {
                 adopt(row, view.get());
                 return;
             }
-            if (settings.multiReplica) {
+            if (!isHeldHere(row)) {
                 // An absent local view does not establish whether another replica accepted the recorded start.
                 auditOnce("start", row.id().value(), "unconfirmed", "engine instance is not local", now);
                 return;
@@ -613,7 +690,7 @@ public class Reconciler {
             return;
         }
         if (row.status() == InstanceStatus.STARTING) {
-            var view = engine.activeInstance(row.definition(), row.engineInstanceId());
+            var view = here(row);
             if (endedInEngine(row, view)) return;
             // A missing local engine view cannot prove another replica never accepted the start.
             store.replace(row.successor(now, InstanceStatus.CANCEL_REQUESTED, row.engineInstanceId(), row.startAttempts(),
@@ -631,10 +708,10 @@ public class Reconciler {
                                String detail) {
         String engineId = row.engineInstanceId();
         Optional<WorkflowEngine.ActiveInstance> view = engineId == null ? Optional.empty()
-                : engine.activeInstance(row.definition(), engineId);
+                : here(row);
         if (endedInEngine(row, view)) return;
         if (view.isEmpty()) {
-            if (engineId != null && settings.multiReplica) {
+            if (engineId != null && !isHeldHere(row)) {
                 // A different replica may still own this engine instance. Preserve the cancellation request
                 // until that owner (or a later restore) can report its actual outcome.
                 store.replace(row.successor(now, InstanceStatus.CANCEL_REQUESTED, engineId, row.startAttempts(),
@@ -668,9 +745,10 @@ public class Reconciler {
             if (page.isEmpty()) {
                 return;
             }
+            Set<String> elsewhere = holders.runElsewhere(page.stream().map(RegistryScan.Ref::id).toList());
             for (RegistryScan.Ref ref : page) {
                 cursor = ref.id();
-                if (!tenantScope.test(ref.tenant())) {
+                if (!tenantScope.test(ref.tenant()) || elsewhere.contains(ref.id())) {
                     continue;
                 }
                 examine(report, ref.id(), "running.examined", () -> repairRegistryRow(report, ref, now, false));
@@ -690,11 +768,13 @@ public class Reconciler {
         if (engineId == null) {
             return;
         }
-        Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
+        Optional<WorkflowEngine.ActiveInstance> view = here(row);
         if (endedInEngine(row, view)) return;
         if (view.isEmpty()) {
+            boolean isHeldHere = isHeldHere(row);
+            if (!isHeldHere && !holders.runElsewhere(Set.of(row.id().value())).isEmpty()) return;
             // The engine reports RUNNING before it stores its first record of the workflow, so a crash can come in between.
-            if (!settings.multiReplica && scan.isPrepared(row.id().value())
+            if (isHeldHere && scan.isPrepared(row.id().value())
                     && (!force && isRecent(row, now) || !startIsDue(row, now, force) || startAgain(row, now))) return;
             report.bump("absent");
             auditOnce("instance.absent", row.id().value(), "unknown-outcome", "status " + row.status()
@@ -867,9 +947,9 @@ public class Reconciler {
      * and before the engine deleted its own records. With several replicas another one may be deleting them.
      */
     private void removeLeftover(ReconcileReport report, RegistryScan.Ref ref, DefinitionRef definition, String engineId) {
-        if (settings.multiReplica || !tenantScope.test(ref.tenant()) || !isLeftover(ref, definition, engineId)) return;
+        if (lost.contains(engineId) || !tenantScope.test(ref.tenant()) || !isLeftover(ref, definition, engineId)) return;
         report.bump(withInstance(ref.id(), () -> {
-            if (!isLeftover(ref, definition, engineId)) return;
+            if (!isLeftover(ref, definition, engineId) || holders.claim(ref.id()) == Holders.Claim.ELSEWHERE) return;
             boolean removed = engine.end(definition, engineId);
             repairs.record("engine.leftover", ref.id(), removed ? "removed" : "refused",
                     "status " + load(ref).status() + "; the engine still had its records");
@@ -935,7 +1015,7 @@ public class Reconciler {
                     "cancel requested before the engine id was recorded", now);
             return;
         }
-        Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
+        Optional<WorkflowEngine.ActiveInstance> view = here(row);
         if (endedInEngine(row, view)) return;
         if (view.filter(held -> ENDED.contains(held.status())).isPresent()) {
             sync.observe(engineId, view.get().status(), "polled");
@@ -981,7 +1061,7 @@ public class Reconciler {
      * it, or if there are other replicas. It may have ended if the engine does not hold it and nothing says how it ended.
      */
     private boolean isOnlyHere(InstanceRecord row, Optional<WorkflowEngine.ActiveInstance> view) {
-        return !settings.multiReplica && (view.isPresent() ? view.get().status() == EngineStatus.PENDING
+        return isHeldHere(row) && (view.isPresent() ? view.get().status() == EngineStatus.PENDING
                 : scan.engineEnd(row.id().value()).isEmpty());
     }
 

@@ -8,9 +8,9 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 
 | Status | Tests |
 |---|---:|
-| automated | 7 |
+| automated | 8 |
 | not-started | 28 |
-| planned | 4 |
+| planned | 3 |
 
 ## Requirement coverage
 
@@ -18,7 +18,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 |---|---|---|---|---|
 | M01 Process semantics and definition validation | Mandatory | T01, T29 | WP-101, WP-104, WP-601 | automated |
 | M02 Bounded agent autonomy and risk controls | Mandatory | T01, T06, T25, T33, T34 | WP-101, WP-104, WP-202, WP-301, WP-601 | automated |
-| M03 Durable execution and checkpoint recovery | Mandatory | T08, T12, T18, T26, T37 | WP-003, WP-004, WP-005, WP-109, WP-201, WP-208 | planned |
+| M03 Durable execution and checkpoint recovery | Mandatory | T08, T12, T18, T26, T37 | WP-003, WP-004, WP-005, WP-109, WP-201, WP-208 | automated |
 | M04 Durable triggers, timers and lifecycle | Mandatory | T12, T13 | WP-003, WP-105, WP-107, WP-109 | automated |
 | M05 Authorized human interaction | Mandatory | T02, T12, T37 | WP-106, WP-208 | automated |
 | M06 Events, business effects and compensation | Mandatory | T03, T13, T27 | WP-107, WP-108, WP-602 | automated |

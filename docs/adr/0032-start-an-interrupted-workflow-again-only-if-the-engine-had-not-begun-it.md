@@ -2,6 +2,8 @@
 
 **Status:** Proposed; implemented for one replica
 
+**Changed by:** [ADR 0042](0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md). With several replicas, rule 5 now applies only to workflows that another replica holds.
+
 **Date:** 2026-12-25
 
 **Owners:** WP-109 (timers, deadlines and failover); extends [ADR 0019](0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md)

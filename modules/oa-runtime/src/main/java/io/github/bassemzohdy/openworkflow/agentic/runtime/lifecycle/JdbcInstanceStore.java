@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import javax.sql.DataSource;
 
 /**
@@ -153,6 +154,11 @@ public class JdbcInstanceStore implements InstanceStore {
 
     @Override
     public InstanceRecord replace(InstanceRecord next, long expectedVersion, String reason, Subject actor) {
+        return replace(next, expectedVersion, reason, actor, null);
+    }
+
+    @Override
+    public InstanceRecord replace(InstanceRecord next, long expectedVersion, String reason, Subject actor, UUID process) {
         Objects.requireNonNull(next, "next");
         Objects.requireNonNull(actor, "actor");
         if (next.version() != expectedVersion + 1) {
@@ -162,10 +168,17 @@ public class JdbcInstanceStore implements InstanceStore {
         return Transactions.inTransaction(dataSource, connection -> {
             InstanceRecord current;
             try (PreparedStatement lock = connection.prepareStatement(
-                    SELECT_COLUMNS + " where id = ? for update")) {
+                    SELECT_COLUMNS + " where id = ?" + (process == null ? "" : " and (holder is null or holder = ?)")
+                            + " for update")) {
                 lock.setString(1, next.id().value());
+                if (process != null) {
+                    lock.setObject(2, process);
+                }
                 try (ResultSet rs = lock.executeQuery()) {
                     if (!rs.next()) {
+                        if (process != null) {
+                            throw new StaleVersionException("instance " + next.id(), expectedVersion, expectedVersion);
+                        }
                         throw new IllegalStateException("instance " + next.id() + " does not exist");
                     }
                     current = read(rs);

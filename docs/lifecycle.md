@@ -252,8 +252,8 @@ execution atomic or fence in-flight effects. How an event starts a workflow is i
 | `STARTING`, no engine id, unchanged for `start-stale-after` | Check authority, prepare and record the engine id, then recheck authority, checkpoint repair and lifetime before starting; denied work remains pending | `ReconcilerRepairTest.aStartingRowWithNoEngineIdIsPreparedAndStarted`; `ReconcilerRestoreGateTest` |
 | `STARTING`, engine start threw | Count the attempt, keep the engine id, retry after backoff (doubling, capped at 10 minutes); the engine's instance is adopted if it exists | `ReconcilerRepairTest.aStartThatFailedOnceIsRetriedAndThenAccepted` |
 | `STARTING`, engine holds the instance PENDING | Start it (no epoch change: the first start) | `ReconcilerRepairTest.aStartingRowTheEngineHoldsAsPendingIsStartedWithoutAnEpochChange` |
-| `STARTING`, `RUNNING` or held in `WAITING`, no recorded end, engine holds nothing and had not begun the workflow | Start it again under the same engine id and count the attempt (9.15). Not in multi-replica mode | `ReconcilerRepairTest.aStartThatACrashInterruptedIsRepeated`, `aStartThatIsInterruptedEachTimeIsGivenUp`, `InterruptedStartTest`, `LifecycleRecoveryIT` |
-| `STARTING`, engine holds nothing for the engine id and may have begun the workflow | By default count the attempt and eventually fail; in multi-replica mode leave the recorded start unconfirmed without consuming attempts. Never prepare a second engine id. | `ReconcilerRepairTest.aWorkflowThatTheEngineMayHaveBegunIsNotStartedAgain`, `remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt` |
+| `STARTING`, `RUNNING` or held in `WAITING`, no recorded end, engine holds nothing and had not begun the workflow | Start it again under the same engine id and count the attempt (9.15). With several replicas only the one that holds or takes the workflow does this (9.22) | `ReconcilerRepairTest.aStartThatACrashInterruptedIsRepeated`, `aStartThatIsInterruptedEachTimeIsGivenUp`, `InterruptedStartTest`, `LifecycleRecoveryIT` |
+| `STARTING`, engine holds nothing for the engine id and may have begun the workflow | By default count the attempt and eventually fail; with several replicas only the one that holds or takes the workflow does this (9.22). Never prepare a second engine id. | `ReconcilerRepairTest.aWorkflowThatTheEngineMayHaveBegunIsNotStartedAgain`, `remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt` |
 | `RUNNING` or `WAITING`, engine instance PENDING (restored) | Increment `resume_epoch` (history row written), then `startRestored`. The task runs again with the new epoch. | `ReconcilerRepairTest.aPendingRestoredInstanceIsStartedAndItsEpochGoesUp`; process scenario A |
 | `RUNNING` or `WAITING`, engine holds the instance in another state | Record the engine's status (poll; catches a missed report) | `ReconcilerRepairTest.theEngineStatusIsWrittenToTheRowThroughTheObserverPath` |
 | Any live status, engine recorded an end, and holds nothing or the instance is PENDING | Complete the row with the recorded end (repair kind `end`). This comes before every other rule for such an instance, also after a deadline and with several replicas | `ReconcilerRepairTest.aWorkflowGetsTheEndThatTheEngineRecorded`, `RecordedEndTest`, `CancelRestartTest` |
@@ -262,12 +262,12 @@ execution atomic or fence in-flight effects. How an event starts a workflow is i
 | `CANCEL_REQUESTED` unchanged for `cancel-reissue-after`, engine holds it | Send cancel again. Move to CANCELLED only when the engine reports it. | `ReconcilerRepairTest.aStuckCancelIsSentAgainAndCompletesOnlyWhenTheEngineReports` |
 | `CANCEL_REQUESTED`, engine holds the instance PENDING, or holds nothing and recorded no end | End it without a start (9.14); the engine's report makes the row CANCELLED | `ReconcilerRepairTest.aCancelledWorkflowThatWasNotStartedAgainIsEnded`, `CancelRestartTest` |
 | `CANCEL_REQUESTED`, no recorded end, engine does not have the definition | `CANCELLED` (repair kind `cancel`, outcome `ended`). The engine's records stay until the definition is back, and are then removed as a leftover | `ReconcilerRepairTest.aCancelledWorkflowWithoutItsDefinitionEndsUnlessAnotherReplicaCanRunIt`, `CancelRestartTest` |
-| The same three cases in multi-replica mode, or the engine holds nothing and the end is `UNKNOWN` | Audit `cancel.unconfirmed` or `cancel` `refused` once an hour; wait for the report | `ReconcilerRepairTest.aCancelledWorkflowThatMayHaveEndedOrRunElsewhereWaitsForItsReport` |
-| Terminal row, engine holds the instance PENDING | The process stopped before the engine deleted its records. End it without a start (repair kind `engine.leftover`); not in multi-replica mode | `ReconcilerRepairTest.aWorkflowThatHasEndedIsRemovedFromTheEngineThatBroughtItBack`, `CancelRestartTest` |
+| The same three cases while another replica holds the workflow, or the engine holds nothing and the end is `UNKNOWN` | Audit `cancel.unconfirmed` or `cancel` `refused` once an hour; wait for the report | `ReconcilerRepairTest.aCancelledWorkflowThatMayHaveEndedOrRunElsewhereWaitsForItsReport` |
+| Terminal row, engine holds the instance PENDING | The process stopped before the engine deleted its records. End it without a start (repair kind `engine.leftover`), unless another replica holds it | `ReconcilerRepairTest.aWorkflowThatHasEndedIsRemovedFromTheEngineThatBroughtItBack`, `CancelRestartTest` |
 | `CANCEL_REQUESTED` with no engine id (rows written before amendment 4 only) | Audit `cancel.unconfirmed`; not finished automatically. No new row can reach this state (issue #24) | Not covered by a test |
 | `STARTING`, no engine id, row changed while the reconciler prepared the engine instance | The prepared instance is not started, and the engine is asked to discard it; refusal or failure is logged. Audit `start` `superseded`; the row keeps the operator's state | `ReconcilerRepairTest.aRowCancelledWhileThePreparedInstanceIsBeingMadeIsNeverStarted`, `InstanceLifetimePinTest.cancelledDuringRecoveryPreparationDiscardsTheUnregisteredEngineInstance` |
 | `WAITING` with `wait_deadline` in the past, engine holds it | Record `CANCEL_REQUESTED` first (so the engine's CANCELLED report finds it), then ask the engine to cancel | `ReconcilerRepairTest.aWaitPastItsDeadlineIsCancelledAndTheRequestIsRecordedFirst` |
-| `WAITING` past its deadline, no recorded end, engine holds nothing | By default `FAILED` with `deadline.no-engine-instance`; in multi-replica mode a recorded engine id remains `CANCEL_REQUESTED`. | `ReconcilerRepairTest.aWaitPastItsDeadlineWithNoEngineInstanceFailsTheRow`, `remoteOwnerReceivesAnOverdueWaitCancellationInsteadOfAFalseFailure` |
+| `WAITING` past its deadline, no recorded end, engine holds nothing | By default `FAILED` with `deadline.no-engine-instance`; while another replica holds the workflow the row becomes `CANCEL_REQUESTED`, and that replica cancels it. | `ReconcilerRepairTest.aWaitPastItsDeadlineWithNoEngineInstanceFailsTheRow`, `remoteOwnerReceivesAnOverdueWaitCancellationInsteadOfAFalseFailure` |
 | Agent run `RUNNING` or `RESUMING`, lease missing or expired | `AgentRunPolicy`: bridge A or B left to the workflow; bridge C would be restarted, but no restarter is registered in 105c (WP-201); unknown bridge reported; live lease untouched. Audited as `agent.run`. | `AgentRunPolicyTest` (the rule). Not run against `agent_task` rows: there is no insert path yet. |
 
 Every repair writes a row in `task.repair_event` (actor `agentic-runtime`). Conditions that repeat without change are audited once per hour per subject, not on every pass.
@@ -302,7 +302,8 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it |
 | `agentic.reconciler.max-lifetime` | unset (no limit) | If a definition limits the whole workflow, the shorter limit counts (9.17). Maximum age from creation for `RUNNING` or `WAITING` instances; minimum one microsecond. New instances started with a limit retain an immutable absolute deadline, rounded down to database precision. A later tighter setting applies too, but a larger or removed setting cannot extend that original deadline. After the effective deadline, the reconciler requests cancellation or applies the missing-engine rule below (repair kind `lifetime`). |
 | `agentic.reconciler.starting-lifetime-enabled` | `false` | Enable lifetime expiry for `STARTING` only after every start writer is upgraded to use the same instance advisory lock. An expired start with no engine id is cancelled; with an engine id, cancellation is requested even if this replica cannot see it. |
-| `agentic.reconciler.multi-replica` | `false` | When `true`, an overdue instance with an engine id absent locally remains `CANCEL_REQUESTED` until its owning or restored engine reports an outcome. A `STARTING` instance with a recorded id absent locally also remains unconfirmed without consuming attempts. The default keeps the existing single-replica failure rules. |
+| `agentic.reconciler.multi-replica` | `false` | Whether several processes run at the same time on this database (9.22). Set it in all of them. Without it, a process that starts replaces all others |
+| `agentic.replicas.lease` | `PT30S` | How long a process keeps its workflows without renewing its lease, from one second to ten minutes. It renews the lease every third of this time (9.22) |
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
 | `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most its maximum pool size minus one; a one-connection pool is rejected. When full, a new start key is rejected with 503 before insertion and a repair reports busy; a matching existing key remains readable. |
 | `agentic.dev.fault.crash-at` | unset | Dev only: halt the process (`137`) at `after-insert`, `after-prepare`, `before-first-record` or `before-accept` |
@@ -326,14 +327,11 @@ Manually constructed reconcilers must be passed the same `StartAdmission` as the
 An in-flight start can pass its deadline while holding the lock: expiry waits until a later reconciliation pass and
 does not interrupt engine work. A request with an unconfirmed engine id can remain `CANCEL_REQUESTED` until the
 engine confirms cancellation; absence from one replica's engine is not proof of termination. Enforcement depends on
-reconciliation running. Two-replica failover evidence remains outside this limit's current scope. Human tasks have
+reconciliation running. Human tasks have
 timers of their own ([human-tasks.md](human-tasks.md), section 7).
 
-For coordinated multi-replica use, upgrade all reconcilers and enable `multi-replica` consistently before allowing
-them to repair shared instances; an older or differently configured reconciler can still mark a remotely owned
-instance `FAILED`. Stop reconciliation during a mixed-version rollout. This setting prevents a missing local view
-from being treated as a confirmed global failure, including during start; it does not implement a distributed owner lease, guarantee that
-an owner will return, or establish two-replica failover. An unavailable owner may leave cancellation pending.
+Several replicas share one database only with `agentic.reconciler.multi-replica=true` in all of them (9.22). Stop all processes
+of a version before V77.24 first: they neither record nor check which process holds a workflow.
 
 Lifetime and overdue-wait scans rotate through a stable deadline and instance-id ordering across passes, so locked older rows do not
 permanently consume the whole batch while the reconciler continues running. The cursor is held in each reconciler's
@@ -348,8 +346,8 @@ the exact deadline instant. The reconciler requests cancellation or marks the in
 deadline scan has not reached it; a cancellation request is not proof that the engine stopped. This check is not an atomic fence around the engine start or a multi-replica lease.
 
 The pinned Flow SDK refuses to cancel a restored `PENDING` instance. With one replica the runtime ends such an instance
-itself, and a crash during a cancellation is repaired (9.14). With several replicas this still needs the owner lease
-described below. The earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
+itself, and a crash during a cancellation is repaired (9.14). With several replicas the
+one that holds the workflow does this (9.22). An earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
 writer and consumer, which are off by default and refused outside the `itest` profile. They pass the Kubernetes failover
 scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md). Never start expired work merely to
 make cancellation succeed.
@@ -494,7 +492,7 @@ A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
 4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
-6. **An interrupted start is not always repeated.** With several replicas, and for a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
+6. **An interrupted start is not always repeated.** For a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
 8. **Dev switches.** `agentic.dev.fault.crash-at` and `agentic.dev.lifecycle-probes` exist for tests. They are off by default and must never be set in a deployment.
 9. **A sub-workflow is on its own.** For Flow, the workflow that a `run: workflow` step starts is a workflow like any other. Neither a time limit nor a cancellation of its parent stops it, and nothing enforces a `timeout` at the top of its own definition. The registry does not know it, so it has no owner, authority or deadline here, and its steps cannot ask a person. Do not use it for work that needs any of these.
@@ -519,7 +517,7 @@ Results on the committed tree (`mvn -B verify` exit 0, `BUILD SUCCESS`):
 These are for the owner. The ADRs were not edited.
 
 - ADR 0019, Cancel: "a reconciler moves rows stuck in `CANCEL_REQUESTED`". This is incomplete. When the engine holds no instance and sends no report, CANCELLED and COMPLETED cannot be told apart, and the ADR needs a rule for that outcome. Amendment 4 (2026-10-19) gives the rule for a row with no engine id (`CANCELLED` directly, issue #24). [ADR 0030](adr/0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md) proposes the rule for the others and is implemented (9.14); the owner has not confirmed it.
-- ADR 0019, Deadlines: record the request before cancelling the engine; the default rule marks an instance `FAILED` when the engine holds nothing. Multi-replica mode preserves an unconfirmed cancellation for a recorded engine id.
+- ADR 0019, Deadlines: record the request before cancelling the engine; the default rule marks an instance `FAILED` when the engine holds nothing. While another replica holds the workflow, the cancellation is only requested, and that replica carries it out.
 - ADR 0019, Start: records RUNNING after `start()` returns. The engine's report can arrive first, so the registry follows the engine's report when both happen. The ADR should say so.
 - The resume epoch remains diagnostic. WP-108 keys use a persisted logical operation occurrence and remain unchanged across restart (section 9.7).
 - ADR 0019, Retries: states the rule for the OWS retry. It does not say that the Flow default also repeats a 500 response (9.8).
@@ -577,7 +575,7 @@ Three rules close these gaps ([ADR 0030](adr/0030-record-the-end-of-a-workflow-w
 
 Limits:
 
-- **One replica.** Rules 2 and 3 are off with `agentic.reconciler.multi-replica=true`, because a workflow that this replica has not started can run in another one. This needs the owner lease (WP-109). Rule 1 holds there too, and it also keeps a second replica from going on with a workflow that has ended.
+- **Several replicas.** Rules 2 and 3 hold for the replica that holds or takes the workflow (9.22). Rule 1 holds for each one, and it also keeps a second replica from going on with a workflow that has ended.
 - **Upgrade.** Migration V77.15 marks the workflows that are live at that moment as `UNKNOWN`. If the engine no longer has one of them, its end stays unknown (9.9, item 3). Stop the old version before the new one starts: it does not record ends.
 - **A stopped commit gate.** If a required checkpoint has failed (12.1), the engine's records can no longer be deleted either. The next start restores the workflow, and it goes on or ends then.
 - An overdue wait whose instance could not be restored still becomes `FAILED` (9.2). Its records in the engine stay until they can be read, and are then removed as a leftover.
@@ -606,7 +604,7 @@ If a workflow is `PREPARED`, the engine does not hold it and no end is recorded,
 
 Limits:
 
-- **One replica.** With `agentic.reconciler.multi-replica=true` nothing is started again, because another replica could be about to start it. This needs the owner lease (WP-109).
+- **Several replicas.** Only the replica that holds or takes the workflow starts it again (9.22).
 - **Upgrade.** A version before V77.17 did not record any of this. If it prepared a workflow and the engine does not hold it, the old rules apply (9.2).
 - Definitions that `quarkus.flow.persistence.exclude-workflows` names are never started again: Flow stores nothing of their workflows, so nothing would show that they have begun.
 
@@ -785,6 +783,28 @@ A workflow goes on with the definition it began with ([ADR 0039](adr/0039-contin
 - This was tested with one replica that is replaced as a whole. For several replicas with different releases, see 9.2.
 
 Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `DefinitionContentTest` covers what counts as a change.
+
+### 9.22 Several replicas
+
+Several processes can share the workflows of one database, and each workflow runs in one of them ([ADR 0042](adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md)). Set `agentic.reconciler.multi-replica=true` in all of them.
+
+1. **One lease for each process.** `task.runtime_process` has a row for each process. The process renews its lease every third of `agentic.replicas.lease`, and gives it up when it stops. Only the clock of the database counts.
+2. **One holder for each workflow.** `task.instance.holder` names the process. It is written with the engine's first record.
+3. **Takeover.** If the holder has stopped or its lease has expired, the reconciler of another replica takes the workflow, restores it from the engine's records and goes on with it as after a restart (repair kinds `takeover` and `resume`). With the defaults this takes at most about a minute, and after an orderly stop at most half a minute.
+4. **A process that lost a workflow stores nothing for it.** Every checkpoint checks the holder in its own transaction. This also holds for a process that was paused and does not know of its loss. Its other workflows go on. Its reconciler ends the lost workflow in its memory and logs `another process goes on with the workflow`.
+5. **A short outage of the database takes nothing away.** If nobody took the workflows, the process renews its lease and goes on.
+
+With one replica (the default) a new process does not wait: when it starts, it declares all others ended. An old one that still runs can then store nothing. It logs `another process has replaced this one`, and it has to be stopped.
+
+Limits:
+
+- A step that was running when its process was lost runs again, with a higher resume epoch (9.7). A paused process can still finish a call that it had begun, but it cannot record the step.
+- A workflow that nobody holds is left alone for `agentic.reconciler.start-stale-after`, because another replica could be about to begin it.
+- With several replicas, a workflow that another one runs as a step is not restored. The step of the outer workflow starts a new one.
+- A replica that cannot restore a workflow, for example without its definition, gives it back and does not try again until it is restarted.
+- Workflows do not move from a busy replica to an idle one.
+
+Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced.
 
 ## 10. Outbox and projection (WP-105b)
 

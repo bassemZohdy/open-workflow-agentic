@@ -3,7 +3,9 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancellableRestoredWorkflowInstance;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.InterruptedStart;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
 import io.quarkiverse.flow.persistence.common.FlowPersistenceConfig;
+import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowDefinitionId;
@@ -38,6 +40,9 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     /** Not known to an explicit binding. */
     @Inject
     FlowPersistenceConfig persistence;
+
+    @Inject
+    JpaInstanceReader records;
 
     public FlowWorkflowEngine() { }
     /** Explicit application binding for isolated runtimes; CDI keeps the existing injected application. */
@@ -147,6 +152,27 @@ public class FlowWorkflowEngine implements WorkflowEngine {
         if (held != null) return endPending(pinned, held);
         RestoredWorkflowInstance.end(pinned, engineInstanceId);
         return true;
+    }
+
+    @Override
+    public boolean restore(DefinitionRef definition, String engineInstanceId) {
+        WorkflowDefinition pinned = definition(definition).orElse(null);
+        if (pinned == null || records == null) return false;
+        try {
+            return records.find(pinned, engineInstanceId).isPresent();
+        } catch (UnrestorableStepsException refused) {
+            WorkflowLog.aboutEngine(engineInstanceId, null,
+                    () -> LOG.errorf(refused, "Workflow %s of %s is not restored: %s", engineInstanceId, pinned.id(),
+                            refused.getMessage()));
+            return false;
+        }
+    }
+
+    @Override
+    public void abandon(DefinitionRef definition, String engineInstanceId) {
+        definition(definition).ifPresent(pinned -> pinned.activeInstance(engineInstanceId).ifPresent(held -> {
+            if (!endPending(pinned, held)) held.cancel();
+        }));
     }
 
     private static boolean endPending(WorkflowDefinition definition, WorkflowInstance held) {

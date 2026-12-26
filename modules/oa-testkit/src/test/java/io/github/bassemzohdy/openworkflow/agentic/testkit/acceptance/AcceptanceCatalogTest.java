@@ -40,7 +40,8 @@ class AcceptanceCatalogTest {
         assertEquals(Set.of("M01", "M02", "M12", "M14"), catalog.verifies("T01"));
         assertTrue(catalog.hasRequirement("M03"));
         assertFalse(catalog.hasRequirement("M99"));
-        assertEquals("planned", catalog.status("T12").status());
+        assertEquals("automated", catalog.status("T12").status());
+        assertEquals("planned", catalog.status("T16").status());
         assertEquals("not-started", catalog.status("T40").status());
     }
 

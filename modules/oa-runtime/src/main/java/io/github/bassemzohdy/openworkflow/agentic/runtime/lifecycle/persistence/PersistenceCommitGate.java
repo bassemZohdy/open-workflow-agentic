@@ -107,6 +107,8 @@ public class PersistenceCommitGate implements AutoCloseable {
             actual.whenComplete((ignored, error) -> {
                 inFlight.decrementAndGet(); watchdog.cancel(false);
                 if (!phase.compareAndSet(0, error == null ? 1 : 2)) return;
+                // Another process holds the records now, so nothing is left to clean up here.
+                if (operation == Operation.ABORTED && heldElsewhere(error)) { result.succeed(); return; }
                 if (!required.getAsBoolean() || obsolete(operation, error)) { heldCalls.incrementAndGet(); return; }
                 if (error != null) { fail(operation, error); return; }
                 if (closed.get()) return;
@@ -116,7 +118,8 @@ public class PersistenceCommitGate implements AutoCloseable {
         } catch (RuntimeException writeFailure) {
             inFlight.decrementAndGet(); watchdog.cancel(false);
             if (phase.compareAndSet(0, 2)) {
-                if (required.getAsBoolean() && !obsolete(operation, writeFailure)) fail(operation, writeFailure);
+                if (operation == Operation.ABORTED && heldElsewhere(writeFailure)) result.succeed();
+                else if (required.getAsBoolean() && !obsolete(operation, writeFailure)) fail(operation, writeFailure);
                 else heldCalls.incrementAndGet();
             }
         }
@@ -124,9 +127,13 @@ public class PersistenceCommitGate implements AutoCloseable {
     }
 
     private static boolean obsolete(Operation operation, Throwable error) {
-        if (operation == Operation.ABORTED) return false;
+        return operation != Operation.ABORTED && isCausedBy(ObsoleteCheckpointException.class, error);
+    }
+    private static boolean heldElsewhere(Throwable error) { return isCausedBy(HeldElsewhereException.class, error); }
+
+    private static boolean isCausedBy(Class<? extends Throwable> type, Throwable error) {
         for (int depth = 0; error != null && depth < 16; depth++, error = error.getCause()) {
-            if (error instanceof ObsoleteCheckpointException) return true;
+            if (type.isInstance(error)) return true;
         }
         return false;
     }

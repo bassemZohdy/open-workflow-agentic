@@ -4,6 +4,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineEnd;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.FlowEngineObserver;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleFaults;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.serverlessworkflow.impl.TaskContextData;
@@ -39,6 +40,7 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
     @Inject DataSource registry;
     @Inject LifecycleFaults faults;
     @Inject CancellationAwareJpaOperations records;
+    @Inject WorkflowHolders holders;
 
     /** The engine runs no step before this transaction is committed. */
     @Override
@@ -54,14 +56,16 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
      */
     private void begin(String engineId) {
         try (var connection = registry.getConnection(); var update = connection.prepareStatement("""
-                update task.instance set engine_start = 'STARTED'
-                  from (select id, engine_start, engine_end, status from task.instance
+                update task.instance set engine_start = 'STARTED', holder = ?
+                  from (select id, engine_start, engine_end, status, holder from task.instance
                          where engine_instance_id = ? for update) before
                  where instance.id = before.id
                 returning before.engine_start = 'STARTED' or before.engine_end is not null
                        or before.status in ('COMPLETED', 'FAILED', 'CANCELLED')
+                       or (before.holder <> instance.holder) is true
                 """)) {
-            update.setString(1, engineId);
+            update.setObject(1, holders.id());
+            update.setString(2, engineId);
             // The registry does not hold a workflow that another one runs as a step.
             try (var late = update.executeQuery()) {
                 if (late.next() && late.getBoolean(1)) {

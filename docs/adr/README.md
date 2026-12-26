@@ -49,5 +49,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0039](0039-continue-a-workflow-only-with-the-definition-it-began-with.md) | Continue a workflow only with the definition it began with | Proposed; implemented |
 | [0040](0040-undo-a-call-with-a-step-of-the-workflow.md) | Undo a call with a step of the workflow | Proposed; implemented for `call: http` |
 | [0041](0041-collect-events-until-another-one-comes.md) | Collect events until another one comes | Proposed; implemented for events that end the collection |
+| [0042](0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md) | Only the process that holds a workflow goes on with it | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

@@ -58,8 +58,19 @@ registry now shows that the engine had not begun it, and the workflow is started
 [lifecycle, 9.15](lifecycle.md) and
 [ADR 0032](adr/0032-start-an-interrupted-workflow-again-only-if-the-engine-had-not-begun-it.md).
 
-This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
-before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
+With several replicas this holds for the one that runs the workflow (see below). The old version must be stopped before the new one
+starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
+
+## Several copies side by side (WP-109)
+
+Several processes can share the workflows of one database, and each workflow runs in one of them. If a process is lost, another one goes
+on with its workflows, after about a minute with the default settings. A process that was only paused can store nothing for the workflows
+that it has lost. This is off by default. See [lifecycle, 9.22](lifecycle.md),
+[ADR 0042](adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md) and the
+[handoff](handoffs/claude/WP-109-several-replicas.md).
+
+T12 is automated with two real processes on one database: one is killed while its workflows wait for a person and for a time limit.
+Kubernetes, a network partition and a rolling update are not tested. The owner still has to decide how fast a takeover must be.
 
 ## Starts at fixed times (WP-105)
 
