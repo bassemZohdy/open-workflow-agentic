@@ -36,6 +36,8 @@ again and again. The log now tells when a replica cannot go on with a workflow.
 the loss: `RuntimeProcess` names the sessions, and `WorkflowHolders.endLostSessions` ends them. And it called services although it could
 not record the answers: `WorkflowHolders.mayCall` closes the queue of `ServiceCalls`. With 150 workflows on each process, a takeover took 10
 to 12 seconds with a lease of 5 seconds. A process that was lost or cut off had 22 calls repeated, two cut off together 59.
+In the CI it was 89 once, with 80 allowed. The bound was wrong: an answer frees its place before it is recorded, so new calls begin until the first
+checkpoint fails. The test now lets each process find out about the loss with one answer, before the service answers all others.
 
 Two deliberately broken versions are noticed: one without the check in checkpoints, in which the old process deletes the records of the
 workflow, and one that takes workflows although the lease is valid.

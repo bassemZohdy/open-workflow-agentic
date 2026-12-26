@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -31,6 +32,7 @@ final class SlowService implements AutoCloseable {
     private final Map<String, String> bodies = new ConcurrentHashMap<>();
     private final Map<String, String> traces = new ConcurrentHashMap<>();
     private final Map<String, CountDownLatch> gates = new ConcurrentHashMap<>();
+    private final Set<String> released = ConcurrentHashMap.newKeySet();
     private volatile CountDownLatch gate = new CountDownLatch(0);
 
     SlowService() throws IOException {
@@ -48,7 +50,10 @@ final class SlowService implements AutoCloseable {
                 Optional.ofNullable(exchange.getRequestHeaders().getFirst("Idempotency-Key")).ifPresent(keys::add);
                 Optional.ofNullable(exchange.getRequestHeaders().getFirst("traceparent")).ifPresent(
                         trace -> traces.put(request, trace));
-                gates.getOrDefault(request, gate).await(120, TimeUnit.SECONDS);
+                CountDownLatch closed = gates.getOrDefault(request, gate);
+                for (int i = 0; i < 6_000 && !released.contains(request) && !closed.await(20, TimeUnit.MILLISECONDS); i++) {
+                    // Nobody has opened it yet.
+                }
                 Answer answer = answers.getOrDefault(request, new Answer(200, "application/json", "{}"));
                 if (answer.type() != null) {
                     exchange.getResponseHeaders().add("Content-Type", answer.type());
@@ -93,6 +98,11 @@ final class SlowService implements AutoCloseable {
     /** This request gets no answer. */
     void stopAnswering(String request) {
         gates.put(request, new CountDownLatch(1));
+    }
+
+    /** Answers this request, although the others still wait. */
+    void answer(String request) {
+        released.add(request);
     }
 
     /** Answers all who wait, and all others at once. */

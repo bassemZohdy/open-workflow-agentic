@@ -60,6 +60,21 @@ class ReplicaLoadTest {
             until(name + " is ready", () -> Files.exists(notes.resolve(name + "-ready")));
         }
 
+        /** Lets it find out that it cannot record an answer. */
+        void loseACheckpoint() throws Exception {
+            // All places are taken, and so the last one of these calls still waits for its answer.
+            service.answer(service.requests().stream().filter(request -> request.startsWith(name + "-")
+                    && !request.endsWith("/two")).reduce((earlier, later) -> later).orElseThrow());
+            until("the lost checkpoint of " + name, () -> {
+                try {
+                    return HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/q/health/ready"))
+                            .timeout(Duration.ofSeconds(20)).build(), HttpResponse.BodyHandlers.ofString()).body().contains("errorClass");
+                } catch (IOException silent) {
+                    return false;
+                }
+            });
+        }
+
         /** The status, or 0 if there is no answer within the time that a platform waits. */
         int health(String what) throws InterruptedException {
             try {
@@ -241,7 +256,10 @@ class ReplicaLoadTest {
         for (Replica replica : both) {
             replica.cable.cut();
         }
-        service.answer(); // Nobody can record these answers.
+        for (Replica replica : both) {
+            replica.loseACheckpoint();
+        }
+        service.answer(); // Nobody can record these answers, and nobody may ask for more of them.
         for (Replica replica : both) {
             until("the end of readiness", () -> replica.health("ready") != 200);
             assertEquals(200, replica.health("live"), "a new process could not work either");
@@ -256,7 +274,7 @@ class ReplicaLoadTest {
         both.get(0).kill();
         var next = new Replica("three", 0);
         both.get(1).kill();
-        allEndWithEachStepDone(2 * CALLS);
+        allEndWithEachStepDone(2 * (CALLS + 1)); // The one answer let one more call begin in each.
         assertEquals(200, next.health("ready"));
     }
 }
