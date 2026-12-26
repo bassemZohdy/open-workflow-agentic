@@ -58,8 +58,8 @@ class RequestLimitsApiTest extends WorkflowApiSupport {
         try (var service = new SlowService()) {
             int taken = exhaust("ann", tenant);
             assertTrue(taken >= 60 && taken < 75, "a share and what filled up meanwhile: " + taken);
-            // Until the next second begins, a request can be taken again. So the second one of two is refused.
-            start("ann", tenant, "early", service);
+            // Within a second one more request is taken. The one directly after it is refused.
+            until("the next share", () -> start("ann", tenant, "early", service).statusCode() == 202);
             Response refused = start("ann", tenant, "late", service);
             refused.then().statusCode(429).header("Retry-After", "1").contentType("application/problem+json")
                     .body("title", equalTo("Too Many Requests"))
