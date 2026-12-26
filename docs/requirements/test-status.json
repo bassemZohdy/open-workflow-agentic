@@ -31,6 +31,10 @@
     "status": "automated",
     "where": "apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing"
   },
+  "T28": {
+    "status": "automated",
+    "where": "apps/app-runtime:VersionRolloutTest#aWorkflowGoesOnWithTheDefinitionItBeganWith"
+  },
   "T34": {
     "status": "planned",
     "where": "poc item 3"

@@ -73,7 +73,7 @@ Deploy behind legacy facade, compare shadow decisions, switch cohort, reverse sa
 | Test | Description | Verifies | Owner WP | Status | Automated in |
 |---|---|---|---|---|---|
 | T27 | Shadow execution never causes live side effects; reconciliation and rollback work | M06, M23 | WP-602 | not-started | - |
-| T28 | Existing versions finish while new versions activate and a release rollback occurs | M09, M21 | WP-302 | not-started | - |
+| T28 | Existing versions finish while new versions activate and a release rollback occurs | M09, M21 | WP-302 | automated | apps/app-runtime:VersionRolloutTest#aWorkflowGoesOnWithTheDefinitionItBeganWith |
 
 ## S7 · Design-to-production lifecycle
 

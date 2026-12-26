@@ -1,5 +1,7 @@
 # Changelog
 
+- Continue a workflow only with the definition it began with. If a release has other content under the same version, the running workflows of this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps, and nobody was told. (WP-302, M09, ADR 0039, migration V77_22)
+
 - Give all log lines about one workflow its ID as a field, and the step if there is one. Until now many named it in their text only, so a log system could not find them by it. (WP-112)
 
 - Fix: a step no longer fails now and then although its service answered correctly. The JSON reader of Quarkus uses the context of the request while another thread clears it, and failed if that happened at the wrong moment. The platform now reads JSON answers itself. (WP-110, M07)

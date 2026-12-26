@@ -6,7 +6,7 @@ The project remains in active implementation. This check started from
 | Tracking source | Current result |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
-| Acceptance scenarios | 5 of 39 automated: T01, T02, T03, T07 and T17 |
+| Acceptance scenarios | 6 of 39 automated: T01, T02, T03, T07, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
 
@@ -137,6 +137,17 @@ it. The text of an error can contain data, so it appears only at the level DEBUG
 Five alerts and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
 in Grafana yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
+
+All other log lines about one workflow now have its ID and step as fields, too.
+
+## Releases and running workflows (WP-302)
+
+A workflow goes on with the definition it began with. If a release has other content under the same version, the running workflows of
+this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps. T28
+shows this, a rollout and a rollback with five releases one after the other. Replicas with different releases at the same time are not
+covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](lifecycle.md),
+[ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md) and the
+[handoff](handoffs/claude/WP-302-definition-content.md).
 
 ## Faults that stopped the whole process
 

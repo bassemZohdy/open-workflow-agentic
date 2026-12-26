@@ -9,14 +9,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 
 /**
- * Two lives of the application, each in a process of its own, on the same new database. The first one ends in a crash. What
- * they do are two tests of one class, which gets its settings from {@link #settings()} and passes on what the second life
+ * Two or more lives of the application, each in a process of its own, on the same new database. All but the last one end in a
+ * crash. What they do are tests of one class, which gets its settings from {@link #settings()} and passes on what the next life
  * has to know with {@link #crash(Properties)} and {@link #known()}.
  */
 public final class RestartRun {
@@ -26,12 +28,17 @@ public final class RestartRun {
     /** The same for both, because a workflow keeps the address of its effects. */
     private static final String PORT = "RESTART_PORT";
     private static final String IDP_PORT = "RESTART_IDP_PORT";
+    private static final String LIFE = "RESTART_LIFE";
     private static final int KILLED = 137;
 
     /** Looks at the database, and changes it, while the application does not run. */
     @FunctionalInterface
     public interface Look {
         void at(Connection database, Properties known) throws Exception;
+    }
+
+    /** One test of the class, and a look at the database after it. */
+    public record Life(String test, Look afterwards) {
     }
 
     /** The application of an earlier test class can still run in the process of the test, with its identity provider. */
@@ -55,6 +62,11 @@ public final class RestartRun {
 
     /** Runs the two tests of this class, and returns what the two processes printed. */
     public static String of(Class<?> phases, String before, Look between, String after, Look afterwards) throws Exception {
+        return String.join("", of(phases, new Life(before, between), new Life(after, afterwards)));
+    }
+
+    /** The same for any number of lives. Returns what each of them printed. */
+    public static List<String> of(Class<?> phases, Life... lives) throws Exception {
         String name = "owa_restart_" + UUID.randomUUID().toString().replace("-", "");
         String server = setting("DB_URL", "jdbc:postgresql://localhost:5432/agentic");
         String url = server.substring(0, server.lastIndexOf('/') + 1);
@@ -62,17 +74,19 @@ public final class RestartRun {
         try (Connection admin = connect(url + "postgres"); var statement = admin.createStatement()) {
             statement.execute("create database " + name);
             try {
-                Map<String, String> environment = environment(url + name, manifest);
-                String printed = HumanQuarkusProcessRunner.run(phases.getName() + "#" + before, environment, KILLED);
-                // Its statements may go on in the database.
-                statement.execute("select pg_terminate_backend(pid) from pg_stat_activity where datname = '" + name + "'");
-                Properties known = read(manifest);
-                try (Connection database = connect(url + name)) {
-                    between.at(database, known);
-                }
-                printed += HumanQuarkusProcessRunner.run(phases.getName() + "#" + after, environment, 0);
-                try (Connection database = connect(url + name)) {
-                    afterwards.at(database, known);
+                Map<String, String> environment = new HashMap<>(environment(url + name, manifest));
+                List<String> printed = new ArrayList<>();
+                for (Life life : lives) {
+                    boolean last = printed.size() == lives.length - 1;
+                    environment.put(LIFE, Integer.toString(printed.size() + 1));
+                    printed.add(HumanQuarkusProcessRunner.run(phases.getName() + "#" + life.test(), environment, last ? 0 : KILLED));
+                    if (!last) {
+                        // Its statements may go on in the database.
+                        statement.execute("select pg_terminate_backend(pid) from pg_stat_activity where datname = '" + name + "'");
+                    }
+                    try (Connection database = connect(url + name)) {
+                        life.afterwards().at(database, read(manifest));
+                    }
                 }
                 return printed;
             } finally {
@@ -94,6 +108,11 @@ public final class RestartRun {
     public static Map<String, String> settings() {
         return new HashMap<>(Map.of("quarkus.datasource.jdbc.url", System.getenv(DATABASE),
                 "quarkus.http.test-port", System.getenv(PORT)));
+    }
+
+    /** 1 for the first process. */
+    public static int life() {
+        return Integer.parseInt(System.getenv(LIFE));
     }
 
     /** Whether this process is the one that will crash. */

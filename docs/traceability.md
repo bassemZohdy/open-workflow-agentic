@@ -8,8 +8,8 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 
 | Status | Tests |
 |---|---:|
-| automated | 5 |
-| not-started | 29 |
+| automated | 6 |
+| not-started | 28 |
 | planned | 5 |
 
 ## Requirement coverage
@@ -24,7 +24,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 | M06 Events, business effects and compensation | Mandatory | T03, T13, T27 | WP-107, WP-108, WP-602 | automated |
 | M07 Resilience under dependency failure and overload | Mandatory | T03, T17 | WP-108, WP-110 | automated |
 | M08 Backup, restore and disaster recovery | Mandatory | T18 | WP-401 | not-started |
-| M09 Version-safe in-flight work | Mandatory | T14, T28, T32 | WP-003, WP-302 | not-started |
+| M09 Version-safe in-flight work | Mandatory | T14, T28, T32 | WP-003, WP-302 | automated |
 | M10 Governed publication and activation | Mandatory | T14, T19, T30, T31 | WP-303 | not-started |
 | M11 Authentication, delegation and secret handling | Mandatory | T02, T07, T15, T19, T36 | WP-005, WP-006, WP-102, WP-207 | automated |
 | M12 External policy and safe denial | Mandatory | T01, T07, T23 | WP-006, WP-103 | automated |
@@ -36,7 +36,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 | M18 Supply-chain integrity and AI inventory | Mandatory | T10, T19, T31 | WP-301, WP-303, WP-307 | not-started |
 | M19 Agent context, memory and state governance | Mandatory | T08, T15, T26 | WP-004, WP-201, WP-206 | not-started |
 | M20 Emergency containment and AI incident handling | Mandatory | T11, T23, T31, T38 | WP-305 | not-started |
-| M21 Safe platform upgrades | Mandatory | T24, T28 | WP-402 | not-started |
+| M21 Safe platform upgrades | Mandatory | T24, T28 | WP-402 | automated |
 | M22 Provider-independent deployability | Mandatory | T21, T39 | WP-001, WP-403, WP-503 | not-started |
 | M23 Enterprise and external-agent interoperability | Mandatory | T05, T27 | WP-007, WP-113, WP-204, WP-207, WP-602 | not-started |
 | M24 Tenant safety where used | Mandatory | T20 | WP-404 | not-started |

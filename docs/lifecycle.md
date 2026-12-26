@@ -559,7 +559,7 @@ Limits:
 - A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
-A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
+A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, belong to other content of the definition (9.21), or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
 
 Tests: `StepHistoryTest` crashes in memory after every checkpoint of definitions with loops, retries, functions and parallel branches, and compares the steps and the result with an undisturbed run. `RepeatedStepsRestoreTest` does this against PostgreSQL, with a second crash soon after the first.
 
@@ -733,6 +733,25 @@ One caller, or one tenant, cannot take all the time of the application ([ADR 003
 - **What to watch:** `agentic.requests.refused` with the tag `limit` (`caller` or `tenant`).
 
 Tests: `RequestLimitsTest`, `RequestLimitsApiTest`.
+
+### 9.21 Releases, rollbacks and changed definitions
+
+A workflow goes on with the definition it began with ([ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md)). This is what a restart with another release does to the running workflows:
+
+| The release has | Running workflows |
+|---|---|
+| Their version with the same content, and maybe newer ones | Go on. Both versions run side by side |
+| Their version no longer, for example after a rollback | Stay as they are, and are reported as `instance.absent`. They go on when a release has the version again. A new start gets 422 |
+| Their version with other content | The same. The log has an error for each of them: `its definition has other content now than when it began, under the same version` |
+
+- **Keep each version in the releases until its last workflow has ended.** `select definition_id, definition_version, count(*) from task.instance where status not in ('COMPLETED', 'FAILED', 'CANCELLED') group by 1, 2` shows which are still needed.
+- **Never change the content of a version that has been released.** Comments and the format may change.
+- A workflow that is held does not run, but its time limits go on. By default one that waits fails at its deadline (9.2). It can be cancelled at any time.
+- `task.definition_content` shows what a version said when a workflow began with it.
+- Prompts, models, tools, policies and settings are not held. A new release changes them for running workflows, too.
+- This was tested with one replica that is replaced as a whole. For several replicas with different releases, see 9.2.
+
+Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `DefinitionContentTest` covers what counts as a change.
 
 ## 10. Outbox and projection (WP-105b)
 

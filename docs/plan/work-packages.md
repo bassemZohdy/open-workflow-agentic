@@ -1049,13 +1049,15 @@ Deliverables:
 
 Implementation status: **partial**.
 - Implemented: Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations.
+- Implemented: Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.
 
 Remaining gates:
 
 - Pin prompt, model, tool, policy and configuration versions to each instance.
-- Run v1 and v2 definitions concurrently through rollout and rollback; automate T14 and T28.
+- Automate T14, which also needs pinned models and configuration.
+- Prove a rolling release, in which replicas with different releases run at the same time.
 
-Evidence: [docs/lifecycle.md](../../docs/lifecycle.md), [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md)
+Evidence: [docs/lifecycle.md](../../docs/lifecycle.md), [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md](../../docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md), [docs/handoffs/claude/WP-302-definition-content.md](../../docs/handoffs/claude/WP-302-definition-content.md)
 
 Reuse: Flow definition versions
 
