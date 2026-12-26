@@ -571,10 +571,11 @@ Implemented scope:
 - T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses.
 - A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.
 - A loop around a listen handles events one by one, also after a crash. A listen with foreach is refused for all events, because the engine runs its steps at the same time and loses their failures (ADR 0043). ExternalEventWorkflowTest, ExternalEventRestartTest and GovernedListensTest cover it.
+- Delivery under load with two replicas (ReplicaEventTest): 400 events for 200 workflows, sent to any of the two, also while one replica or its connection is lost; each event is used once. Fixed: the pause between two looks for events of other replicas grew with the number of events. Each process serves 4 workflows at a time.
 
 Additional closure/integration tasks:
 
-- [ ] Prove the delivery of events under load with several replicas, and with a network partition: ReplicaLoadTest covers calls, and LifecycleRecoveryIT a single event that a process receives after it has lost the workflow (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.
+- [ ] Prove the delivery of events with a database behind a real network. ReplicaEventTest covers two replicas on one machine with 400 events, the loss of one and of its connection to the database (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.
 - [ ] Establish commit-time event authority across blocked database commits, beyond the last application-level check.
 - [ ] Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.
 - [ ] Have the product owner confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033. Then decide about the V83 prototype, which is not used any more.

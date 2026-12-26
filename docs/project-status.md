@@ -40,8 +40,9 @@ service it runs. One event starts one workflow, however often it is sent, also a
 [handoff](handoffs/claude/WP-107-event-starts.md).
 
 This covers steps that listen to one, any or all of several events, or collect up to 128 of them until another one comes
-or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)), with one replica. A loop handles
+or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)). A loop handles
 events one by one; `foreach` is refused, because the engine does not run it reliably ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)).
+With two replicas, 400 events for 200 workflows are each used once, also if one replica is lost meanwhile.
 The package stays partial. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
@@ -138,7 +139,7 @@ alone for up to five minutes. No call fails because of that. One caller can send
 above that the answer is 429 with the time to wait ([lifecycle, 9.20](lifecycle.md),
 [ADR 0038](adr/0038-limit-the-requests-of-each-caller-and-tenant.md)). These numbers are defaults that the owner still has to confirm.
 
-WP-110 stays partial: shared retry budgets for models and agents, and overload with several replicas, are open.
+WP-110 stays partial: shared retry budgets for models and agents are open.
 
 Tests also stop the process and the database while many workflows run, and all workflows complete. After a lost checkpoint a process must
 be replaced. Its liveness check asks for that as soon as the database works again. This helps only where a platform watches the check.

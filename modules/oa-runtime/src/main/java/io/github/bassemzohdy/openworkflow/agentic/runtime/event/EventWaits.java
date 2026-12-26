@@ -41,7 +41,14 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -52,7 +59,7 @@ import org.jboss.logging.Logger;
  * that waits takes the events that match its filters from the inbox, in the order of their receipt, and has them delivered.
  * One that listens {@code until} something takes each event as it arrives, and gets all of them with the last one.
  *
- * <p>One thread does this for the process, in passes: at once when a step begins to wait or this process receives an event,
+ * <p>The process does this in passes, for several workflows at a time: at once when a step begins to wait or this process receives an event,
  * and regularly for events that another replica received and for what has to be tried again. Nothing is lost with the process:
  * events are stored, and so is which step took them, and a restored workflow waits again.
  */
@@ -61,6 +68,8 @@ import org.jboss.logging.Logger;
 public class EventWaits {
 
     static final int BATCH = 1_000;
+    /** So many workflows are served at a time. Each needs a connection to the database for it. */
+    static final int WORKFLOWS = 4;
     /** The most steps that one pass gets to know, so that after a restart the events do not wait for all of them. */
     static final int OPENINGS = 100;
     /** How many events for one filter are read at once. */
@@ -79,7 +88,7 @@ public class EventWaits {
 
     private static final Logger LOG = Logger.getLogger(EventWaits.class);
 
-    /** What this process knows about one waiting step. Only the thread of the passes uses it. */
+    /** What this process knows about one waiting step. Only one thread at a time uses it. */
     private static final class Step {
         private final WaitingStep waiting;
         private final Retry retry = new Retry();
@@ -188,7 +197,8 @@ public class EventWaits {
     private final WaitingLoop loop;
     private final Map<WaitingStep, Step> steps = new HashMap<>();
     private final Set<String> received = ConcurrentHashMap.newKeySet();
-    private final Set<String> warned = new HashSet<>();
+    private final Set<String> warned = ConcurrentHashMap.newKeySet();
+    private final ExecutorService workers;
     private volatile WaitingSteps waiting;
     private long nextLook = System.nanoTime();
 
@@ -207,6 +217,8 @@ public class EventWaits {
         this.interval = settings.deliveryInterval();
         this.application = Objects.requireNonNull(application, "application");
         this.loop = new WaitingLoop("event-waits", "deliver events to the workflows that wait for them", interval, this::pass);
+        this.workers = Executors.newFixedThreadPool(WORKFLOWS,
+                Thread.ofPlatform().name("event-delivery-", 1).daemon().factory());
     }
 
     /** Restored workflows begin to wait only after this event. */
@@ -226,6 +238,7 @@ public class EventWaits {
         if (!loop.stop()) {
             LOG.warn("an event was still being delivered at the end; the next start completes it");
         }
+        workers.shutdown();
     }
 
     /** An event for this instance is in the inbox now. Returns at once and never fails, so every thread can call it. */
@@ -242,29 +255,68 @@ public class EventWaits {
         List<WaitingStep> listening = waiting.listening();
         steps.keySet().retainAll(new HashSet<>(listening));
         int opened = 0;
+        List<Step> opening = new ArrayList<>();
         for (WaitingStep one : listening) {
             Step step = steps.computeIfAbsent(one, Step::new);
             if (!one.isCurrent()) {
                 leave(step);
             } else if (!step.known && step.isDue() && opened++ < OPENINGS) {
-                open(step);
+                opening.add(step);
             }
-            step.curious |= step.instance != null && told.contains(step.instance);
         }
+        together(opening, this::open);
+        steps.values().forEach(step -> step.curious |= step.instance != null && told.contains(step.instance));
         long begin = System.nanoTime();
         boolean regular = begin - nextLook >= 0;
-        look(steps.values().stream().filter(step -> step.known && step.isDue() && (step.curious || regular)).toList());
+        List<Step> curious = steps.values().stream().filter(step -> step.known && step.isDue() && (step.curious || regular)).toList();
+        look(curious);
         if (regular) {
-            // With very many waiting steps this must not keep the database busy.
+            // With very many waiting steps this must not keep the database busy. What it finds does not count: the more events
+            // there are, the later they would come.
             Duration pause = Duration.ofNanos(10 * (System.nanoTime() - begin));
             nextLook = System.nanoTime() + (pause.compareTo(interval) < 0 ? interval : pause).toNanos();
         }
-        steps.values().stream().filter(step -> step.isComplete() && step.isDue()).toList().forEach(this::deliver);
+        together(curious, this::take);
+        together(steps.values().stream().filter(step -> step.isComplete() && step.isDue()).toList(), this::deliver);
         return opened > OPENINGS || steps.values().stream().anyMatch(step -> step.curious && step.known && step.isDue())
                 ? Optional.of(Duration.ZERO)
                 : Stream.concat(Stream.of(Duration.ofNanos(nextLook - System.nanoTime())), steps.values().stream()
                         .filter(step -> !step.done && step.retry.failures() > 0).map(step -> step.retry.left()))
                         .min(Comparator.naturalOrder());
+    }
+
+    /**
+     * Does this for all steps, several at a time, but only one of a workflow. Returns when all are done.
+     *
+     * @throws RuntimeException the first one that {@code work} threw. What had not begun by then was left out.
+     */
+    private void together(List<Step> all, Consumer<Step> work) {
+        AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        List<Callable<Void>> workflows = all.stream().collect(Collectors.groupingBy(step -> step.waiting.workflow().instanceData().id()))
+                .values().stream().<Callable<Void>>map(ofOne -> () -> {
+                    for (Step step : ofOne) {
+                        if (failure.get() == null) {
+                            try {
+                                work.accept(step);
+                            } catch (RuntimeException failed) {
+                                failure.compareAndSet(null, failed);
+                            }
+                        }
+                    }
+                    return null;
+                }).toList();
+        try {
+            for (Future<Void> done : workers.invokeAll(workflows)) {
+                done.get();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException broken) {
+            throw new IllegalStateException(broken.getCause());
+        }
+        if (failure.get() != null) {
+            throw failure.get();
+        }
     }
 
     /** The instances that got events since the last pass. */
@@ -415,7 +467,6 @@ public class EventWaits {
             }
         }
         look(batch);
-        curious.forEach(this::take);
     }
 
     private void look(Collection<Filter> batch) {

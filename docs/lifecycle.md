@@ -1347,10 +1347,14 @@ not go on, for example because its delegation grant has ended.
 is 24 hours by default, also if the time limit of its step is longer. After that it is
 cancelled. An event that a step has taken has 30 days to reach it.
 
-One thread per process delivers the events, one after the other. In a single
-measurement, with the sender, the application and PostgreSQL on one machine with 4 CPUs,
-it delivered 59 events per second to 400 workflows that each waited for one, and 14 to
-33 per second to one workflow that takes them in a loop.
+Each process serves up to 4 workflows at a time, and one workflow in order. With very many
+waiting steps the regular look is less frequent, so that it takes at most a tenth of the
+time.
+
+Two processes, their service and PostgreSQL on one machine with 4 CPUs delivered 400 events
+to 200 workflows in 13 seconds. Half of the events went to the wrong process, and each
+workflow called a service after each event. The computer was the limit, so measure it in
+your own installation.
 
 ### 12.3 Time limits of waiting steps
 
@@ -1399,6 +1403,7 @@ these: `event.receive.attempt`, then `event.received`, `event.receive.duplicate`
 |---|---|
 | `ExternalEventWorkflowTest` (app-runtime) | Real workflows over HTTP: early, repeated, late, unreadable and foreign events; `one`, `any` and `all`; loops, parallel branches, a function, steps that gave up; a delegation grant that has ended; events that meet a cancellation or a time limit |
 | `ExternalEventRestartTest` (app-runtime) | The application is stopped at five points between the receipt of an event and the next step, and in the middle of 24 more events and 16 starts by events. The next start continues each workflow once, and each of the 16 events has one workflow |
+| `ReplicaEventTest` (app-runtime) | Two processes, 200 workflows and 400 events that reach any of the two. One process is lost, or its connection to the database, in the middle of it. Each workflow gets its own events, and each event is used once |
 | `EventStartWorkflowTest` (app-runtime) | Events start real workflows over HTTP: repeated, changed, at the same time, not approved; an interrupted start; the event and its workflow are stored together or not at all |
 | `EventStartsTest`, `StartRoutesTest` | Every refusal of a start, also when policy, audit or database are not available or the token expires meanwhile; which approvals are accepted |
 | `TakenEventsTest` (app-runtime) | Taking, taking over and giving back an event, also at the same time, against PostgreSQL |

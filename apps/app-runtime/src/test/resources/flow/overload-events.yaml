@@ -1,0 +1,33 @@
+# Waits for two events, one after the other, and tells a service what came with each. The service is told of each once.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: two-events
+  version: '1.0.0'
+do:
+  - paid:
+      listen:
+        to:
+          one:
+            with:
+              type: order.paid
+  - one:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "paid-" + .[0].number }
+        body: {}
+  - delivered:
+      listen:
+        to:
+          one:
+            with:
+              type: order.delivered
+  - two:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "delivered-" + .[0].number }
+        body: {}
