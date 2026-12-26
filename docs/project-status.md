@@ -166,7 +166,8 @@ network and database. During the run of `40bf529` the memory ran out, so 16 appl
 ran again by themselves. The two real-Keycloak classes report no tests in this run, because their profile is opt-in. The T02 comparison
 with the two copies ran on 2026-12-24.
 
-These are the author's checks. CI has not run for these changes yet, and no independent review is claimed.
+CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
+Windows check. After that commit only this document changed. No independent review is claimed.
 
 ## Check of 2026-11-19
 
