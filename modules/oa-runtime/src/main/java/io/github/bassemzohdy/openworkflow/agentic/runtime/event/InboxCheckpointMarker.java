@@ -3,6 +3,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxTaskClaim;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.OverdueCheckpointException;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContext;
@@ -84,8 +85,9 @@ public record InboxCheckpointMarker(InboxWait occurrence, String receiptFingerpr
      */
     void requireTimeToCommit() {
         if (limit.isPresent() && !Instant.now().isBefore(limit.get().commitBy())) {
-            LOG.warnf("the checkpoint of step %s (run %d, engine instance %s) comes too late for its time limit and is rolled back",
-                    occurrence.taskPosition(), occurrence.iteration(), occurrence.engineInstanceId());
+            WorkflowLog.aboutEngine(occurrence.engineInstanceId(), occurrence.taskPosition(),
+                    () -> LOG.warnf("the checkpoint of step %s (run %d, engine instance %s) comes too late for its time limit and is rolled back",
+                            occurrence.taskPosition(), occurrence.iteration(), occurrence.engineInstanceId()));
             throw new OverdueCheckpointException();
         }
     }

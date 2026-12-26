@@ -15,7 +15,8 @@ do:
                 uri: ${ $workflow.input.service + "charge" }
               body: { order: 7 }
             timeout:
-              after: { milliseconds: 1500 }
+              # The call is repeated after one second and after three, and would be after seven. A busy computer only makes it later.
+              after: { milliseconds: 6500 }
       catch:
         do:
           - tell:

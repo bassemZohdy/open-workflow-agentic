@@ -1,5 +1,19 @@
 # Changelog
 
+- A step can collect the events of approved producers until another event comes or a condition holds (`listen` to `any` with `until`), up to 128. The collection survives a crash and the time limit of a run. ([ADR 0041](docs/adr/0041-collect-events-until-another-one-comes.md), WP-107)
+- A workflow step can undo what an earlier service call did, for example pay money back (`agentic.effects.calls.<name>.undoes`). It is sent only if the earlier call was done, and once, also after a crash. If the service refuses, the earlier call still counts as done; an alert and the new `unresolvedCalls` in `GET /operations/instances/{id}` show that somebody has to act. This completes the scenario T13 for one replica. ([ADR 0040](docs/adr/0040-undo-a-call-with-a-step-of-the-workflow.md), WP-107, WP-108, M06)
+- With the new setting `agentic.inbox.used-retention`, the retention sweep of the inbox also removes the content of events that steps have used, so long after the end of their workflow. Without it, nothing changes. (WP-107)
+- Operators with `oa.recover` can set aside a received event that no step has used, so that no step takes it later. The inspection shows who did it and why. Migration `V77_23`. (WP-107)
+- Add an alert for workflows that should run and are not in the engine, for example because a release has changed their definition. Until now only the log told. The metric is `agentic_workflows_absent`. It does not work with several replicas. (WP-112, WP-302)
+
+- Fix: after a crash during an operator's request its `Idempotency-Key` can be used again. Until now each repeat was refused with 409 for ever. Now a repeat runs the operation again once five minutes are over, and does nothing twice. (WP-105, M04)
+
+- Show operators where a workflow is. `GET /operations/instances/{id}` now has `progress`: the latest finished steps, the step after each, and what is still open, such as a human task, a service call with an unknown outcome or the pause before the next attempt. It shows no data of the workflow. (WP-105, M16, M28)
+
+- Continue a workflow only with the definition it began with. If a release has other content under the same version, the running workflows of this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps, and nobody was told. (WP-302, M09, ADR 0039, migration V77_22)
+
+- Give all log lines about one workflow its ID as a field, and the step if there is one. Until now many named it in their text only, so a log system could not find them by it. (WP-112)
+
 - Fix: a step no longer fails now and then although its service answered correctly. The JSON reader of Quarkus uses the context of the request while another thread clears it, and failed if that happened at the wrong moment. The platform now reads JSON answers itself. (WP-110, M07)
 
 - Fix: the metrics about service calls belong to the running application. If a process ran several applications one after the other, as the tests do, they still watched the first one, and disappeared once that was gone. (WP-112)

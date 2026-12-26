@@ -20,8 +20,8 @@
     "where": "poc item 4"
   },
   "T13": {
-    "status": "planned",
-    "where": "poc item 5"
+    "status": "automated",
+    "where": "apps/app-runtime:PurchaseTest#eventsThatComeTwiceOrLateCancellationsAndARefusedRefundLeaveNoFalseRecord"
   },
   "T16": {
     "status": "planned",
@@ -30,6 +30,10 @@
   "T17": {
     "status": "automated",
     "where": "apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing"
+  },
+  "T28": {
+    "status": "automated",
+    "where": "apps/app-runtime:VersionRolloutTest#aWorkflowGoesOnWithTheDefinitionItBeganWith"
   },
   "T34": {
     "status": "planned",

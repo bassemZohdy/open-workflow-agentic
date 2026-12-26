@@ -380,14 +380,17 @@ public class InstanceService {
             // pending instance behind.
             try {
                 if (!launch.discard()) {
-                    LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
-                            launch.engineInstanceId(), row.id());
+                    WorkflowLog.about(row.id(), null,
+                            () -> LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
+                                    launch.engineInstanceId(), row.id()));
                 }
             } catch (RuntimeException discardFailed) {
-                LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
-                        launch.engineInstanceId());
+                WorkflowLog.about(row.id(), null,
+                        () -> LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
+                                launch.engineInstanceId()));
             }
-            LOG.infof("instance %s changed while its engine instance was prepared; not started", row.id());
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.infof("instance %s changed while its engine instance was prepared; not started", row.id()));
             return new StartResult(store.find(row.tenant(), row.id()).orElse(row), true);
         }
         faults.hit(LifecycleFaults.AFTER_PREPARE);
@@ -418,8 +421,9 @@ public class InstanceService {
     private boolean currentStartAuthority(InstanceRecord row) {
         try { return Objects.requireNonNull(startAuthority.check(row)).proceeds(); }
         catch (RuntimeException unavailable) {
-            LOG.warnf("start authority unavailable for instance %s (%s); execution is held", row.id(),
-                    unavailable.getClass().getSimpleName());
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.warnf("start authority unavailable for instance %s (%s); execution is held", row.id(),
+                            unavailable.getClass().getSimpleName()));
             return false;
         }
     }
@@ -453,7 +457,8 @@ public class InstanceService {
         if (error.isEmpty()) {
             error = cause.getClass().getName();
         }
-        LOG.warnf(cause, "engine start attempt %d failed for instance %s", row.startAttempts() + 1, row.id());
+        WorkflowLog.about(row.id(), null,
+                () -> LOG.warnf(cause, "engine start attempt %d failed for instance %s", row.startAttempts() + 1, row.id()));
         InstanceRecord next = row.successor(now(), InstanceStatus.STARTING, row.engineInstanceId(),
                 row.startAttempts() + 1, truncate(error), row.waitDeadline());
         try {

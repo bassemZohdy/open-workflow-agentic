@@ -48,7 +48,9 @@ more events are arriving. A run of a step that gave up before the crash (`half`)
 (`withdrawn`) are in it too.
 
 The requirements R1 and R3 of the [earlier handoff](WP-107.md) hold: deliveries run as `system:event-recovery` with an audit record for each
-attempt, and the cancellation is checked again under the lock of the instance. R2, the manual resolution, is open.
+attempt, and the cancellation is checked again under the lock of the instance. R2, the manual resolution, is done as setting an unused
+event aside: `POST /operations/instances/{id}/events/set-aside`, the policy resource `operation:set-aside-event` (planned as
+`resolve-signal`) and the scope `oa.recover`. See [lifecycle, 11.3](../../lifecycle.md).
 
 ## Changed tests
 
@@ -69,16 +71,22 @@ attempt, and the cancellation is checked again under the lock of the instance. R
 
 ## For later work
 
-- **`foreach`, `until`, several events of one type:** `GovernedListens` refuses them when the step begins to wait. The group records (V71, V72,
+- **`until` another event** was added later, see [ADR 0041](../../adr/0041-collect-events-until-another-one-comes.md). It does not use the group
+  records. `ExternalEventWorkflowTest` and `ExternalEventRestartTest` cover it, and notice three broken copies: one that also collects what comes
+  after the end, one that does not look for the end first, and one that forgets a collection after a restart. No test covers the rule that all
+  filters of a step are looked up in one statement; that race is too narrow. In one run, 128 collected events were delivered within a second.
+- **`until` with a condition** works the same way. `EventWaits` evaluates it with the predicate of the engine. The engine evaluates it again at the
+  delivery, so a condition that depends on the time can leave the step waiting.
+  `ExternalEventRestartTest` notices a copy that ignores the order of receipt when an event comes back after a restart.
+- **`foreach`, `all` with several events of one type:** `GovernedListens` refuses them when the step begins to wait. The group records (V71, V72,
   `JdbcListenGroups`) and `ListenGroupSnapshots` are unchanged and still not connected.
 - **Several replicas:** the leases and the database rules fence a second process, and the regular look finds events that another process received.
   Nothing has tested this with two processes that run the same workflow. WP-109 decides who runs it.
-- **Used events:** only `human.wake_stage` refers to `inbox.signal`. A retention rule can therefore remove or redact the messages of used events
-  once their workflow has ended.
+- **Used events:** their content can be redacted after the end of their workflow (`agentic.inbox.used-retention`, off by default). The rows stay.
 - **More throughput:** the numbers in [lifecycle, 12.2](../../lifecycle.md) are for one delivery thread. The leases allow more.
 
 ## Not done
 
-- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)), resolving an event by hand, retention of used events, and the compensation part of T13.
+- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)) and the compensation part of T13.
 - An approval that is withdrawn takes effect at the next start of the process, not at once.
 - Whether the caller's authority still holds at the very moment of the commit of a receipt (remaining task 4 of WP-107).

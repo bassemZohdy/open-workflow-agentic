@@ -81,8 +81,9 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
         long now = System.nanoTime();
         TaskContext over = outOfTime((TaskContext) step, now);
         if (over != null) {
-            LOG.infof("workflow %s: step %s does not start, because the time of %s is over", workflow.instanceData().id(),
-                    step.position().jsonPointer(), over.position().jsonPointer());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.infof("workflow %s: step %s does not start, because the time of %s is over", workflow.instanceData().id(),
+                            step.position().jsonPointer(), over.position().jsonPointer()));
             return new CompletableFuture<>();
         }
         Limits limits = Limits.of((WorkflowContext) workflow, (TaskContext) step, now);
@@ -97,8 +98,9 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
     private <T> CompletableFuture<T> end(WorkflowContextData workflow, TaskContextData step, T result) {
         TaskContext over = outOfTime((TaskContext) step, System.nanoTime());
         if (over != null) {
-            LOG.warnf("workflow %s: step %s has ended, but its result does not count, because the time of %s is over",
-                    workflow.instanceData().id(), step.position().jsonPointer(), over.position().jsonPointer());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.warnf("workflow %s: step %s has ended, but its result does not count, because the time of %s is over",
+                            workflow.instanceData().id(), step.position().jsonPointer(), over.position().jsonPointer()));
             return new CompletableFuture<>();
         }
         return CompletableFuture.completedFuture(result);

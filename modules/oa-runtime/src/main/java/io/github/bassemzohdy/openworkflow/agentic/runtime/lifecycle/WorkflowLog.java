@@ -66,6 +66,24 @@ public class WorkflowLog implements WorkflowExecutionListener {
                 row.definition().version()));
     }
 
+    /** Gives one line of the log the workflow that it is about. The work around it does not see that. */
+    public static void about(Object instance, String step, Runnable log) {
+        about(AuthorityScope.MDC_INSTANCE, instance.toString(), step, log);
+    }
+
+    /** The same where only the engine's name is known. The line about the start of the workflow has both. */
+    public static void aboutEngine(String engineInstance, String step, Runnable log) {
+        about(ENGINE_INSTANCE, engineInstance, step, log);
+    }
+
+    private static void about(String name, String workflow, String step, Runnable log) {
+        Map<String, String> fields = new HashMap<>(Map.of(name, workflow));
+        if (step != null) {
+            fields.put(STEP, step);
+        }
+        with(fields, log);
+    }
+
     @Override
     public void onWorkflowCompleted(WorkflowCompletedEvent event) {
         Map<String, String> fields = fields(event.workflowContext(), "completed", null);

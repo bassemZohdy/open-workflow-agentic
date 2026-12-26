@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -247,10 +248,12 @@ class ReconcilerRepairTest {
         engineStart(row, engineStart);
         Reconciler reconciler = reconciler(engine, tenant, 3);
 
+        assertEquals(OptionalInt.empty(), reconciler.absent());
         for (int pass = 0; pass < 3; pass++) {
             reconciler.reconcileOnce();
         }
         assertEquals(before, reload(tenant, row).status());
+        assertEquals(OptionalInt.of(before == InstanceStatus.STARTING ? 0 : 1), reconciler.absent());
         reconciler.reconcileOnce();
         // Nobody knows how a running workflow ended. One that never got further than its start is given up.
         assertEquals(before == InstanceStatus.STARTING ? InstanceStatus.FAILED : InstanceStatus.RUNNING,
@@ -339,10 +342,12 @@ class ReconcilerRepairTest {
         String tenant = newTenant();
         FakeEngine engine = new FakeEngine();
         InstanceRecord row = interrupted(newRow(tenant), InstanceStatus.RUNNING);
-        reconciler(engine, tenant, true).reconcileOnce();
+        Reconciler reconciler = reconciler(engine, tenant, true);
+        reconciler.reconcileOnce();
         assertEquals(List.of(), engine.preparedAgain);
         assertEquals(InstanceStatus.RUNNING, reload(tenant, row).status());
         assertEquals("unknown-outcome", repairs(row, "instance.absent"));
+        assertEquals(OptionalInt.empty(), reconciler.absent(), "another replica can have it");
     }
 
     @ParameterizedTest

@@ -1,0 +1,26 @@
+# Borrows something in a group and gives it back, twice.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: loan
+  version: '1.0.0'
+do:
+  - rounds:
+      for: { each: round, in: '${ [range(2)] }' }
+      do:
+        - group:
+            do:
+              - borrow:
+                  call: http
+                  with:
+                    method: post
+                    endpoint:
+                      uri: ${ $workflow.input.service + "borrow" }
+                    body: { order: 7 }
+        - return:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "return" }
+              body: { order: 7 }

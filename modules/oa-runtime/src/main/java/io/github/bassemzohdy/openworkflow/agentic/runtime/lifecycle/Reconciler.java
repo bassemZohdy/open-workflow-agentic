@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Executors;
@@ -135,6 +136,7 @@ public class Reconciler {
     private final ScheduledExecutorService executor;
     private final AtomicBoolean warmedUp = new AtomicBoolean();
     private volatile State state;
+    private volatile OptionalInt absent = OptionalInt.empty();
 
     @Inject
     public Reconciler(InstanceStore store, WorkflowEngine engine, EngineStatusSync sync, RegistryScan scan,
@@ -224,6 +226,14 @@ public class Reconciler {
     }
 
     /**
+     * How many workflows should run and do not, because the engine does not have them, as the last full pass found it. Empty
+     * before the first one, and with several replicas, because then another one can have them.
+     */
+    public OptionalInt absent() {
+        return settings.multiReplica ? OptionalInt.empty() : absent;
+    }
+
+    /**
      * Runs after Flow's restore, because of the later priority. Starts the startup pass on the reconciler's own
      * thread, so the warm-up thread is not held by repairs.
      */
@@ -295,11 +305,11 @@ public class Reconciler {
                 case WAITING -> {
                     repairDeadline(ref, now);
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now, true);
+                    repairRegistryRow(report, ref, now, true);
                 }
                 case RUNNING -> {
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now, true);
+                    repairRegistryRow(report, ref, now, true);
                 }
                 case CANCEL_REQUESTED -> repairCancel(ref, now, true);
                 default -> {
@@ -322,6 +332,7 @@ public class Reconciler {
         deadlinesPassed(report, now);
         lifetimesExceeded(report, now);
         registryRows(report, now);
+        absent = OptionalInt.of(report.count("absent"));
         unregisteredEngineInstances(report, now);
         stuckCancels(report, now);
         agentRuns(report, now);
@@ -458,12 +469,14 @@ public class Reconciler {
             // The prepared engine instance is never started; ask the engine to remove it as the start path does.
             try {
                 if (!launch.discard()) {
-                    LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
-                            launch.engineInstanceId(), row.id());
+                    WorkflowLog.about(row.id(), null,
+                            () -> LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
+                                    launch.engineInstanceId(), row.id()));
                 }
             } catch (RuntimeException discardFailed) {
-                LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
-                        launch.engineInstanceId());
+                WorkflowLog.about(row.id(), null,
+                        () -> LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
+                                launch.engineInstanceId()));
             }
             repairs.record("start", row.id().value(), "superseded", "row changed while prepared; not started");
             return;
@@ -641,7 +654,8 @@ public class Reconciler {
         boolean accepted = cancelInEngine(row, view);
         repairs.record(kind, row.id().value(), accepted ? "cancel-requested" : "cancel-refused", detail);
         if (!accepted) {
-            LOG.warnf("engine refused the cancel of %s (%s); the cancel is re-sent by the next pass", requested.id(), kind);
+            WorkflowLog.about(requested.id(), null,
+                    () -> LOG.warnf("engine refused the cancel of %s (%s); the cancel is re-sent by the next pass", requested.id(), kind));
         }
     }
 
@@ -659,7 +673,7 @@ public class Reconciler {
                 if (!tenantScope.test(ref.tenant())) {
                     continue;
                 }
-                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(ref, now, false));
+                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(report, ref, now, false));
             }
             if (page.size() < settings.batchSize) {
                 return;
@@ -667,7 +681,7 @@ public class Reconciler {
         }
     }
 
-    private void repairRegistryRow(RegistryScan.Ref ref, Instant now, boolean force) {
+    private void repairRegistryRow(ReconcileReport report, RegistryScan.Ref ref, Instant now, boolean force) {
         InstanceRecord row = load(ref);
         if (row.status() != InstanceStatus.RUNNING && row.status() != InstanceStatus.WAITING) {
             return;
@@ -682,6 +696,7 @@ public class Reconciler {
             // The engine reports RUNNING before it stores its first record of the workflow, so a crash can come in between.
             if (!settings.multiReplica && scan.isPrepared(row.id().value())
                     && (!force && isRecent(row, now) || !startIsDue(row, now, force) || startAgain(row, now))) return;
+            report.bump("absent");
             auditOnce("instance.absent", row.id().value(), "unknown-outcome", "status " + row.status()
                     + "; the engine holds no instance and its outcome is not recorded", now);
             return;
@@ -726,7 +741,8 @@ public class Reconciler {
             repairLifetime(ref, clock.instant());
             return resumable(row,store.find(row.tenant(),row.id()).orElseThrow()); // Cancellation may race the authority read too.
         } catch(RuntimeException failed) {
-            LOG.warnf("receipt restore gate failed for instance %s (%s); the instance is not resumed",row.id(),simpleName(failed));
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.warnf("receipt restore gate failed for instance %s (%s); the instance is not resumed",row.id(),simpleName(failed)));
             holdForAuthority(row,new ResumeGate.Decision(ResumeGate.Outcome.UNAVAILABLE,"checkpoint.receipt.unavailable"),now);
             return false;
         }
@@ -763,8 +779,9 @@ public class Reconciler {
             }
             return true;
         } catch (RuntimeException failed) {
-            LOG.warnf("post-epoch restore gate failed for instance %s (%s); the instance is not resumed",
-                    expected.id(), simpleName(failed));
+            WorkflowLog.about(expected.id(), null,
+                    () -> LOG.warnf("post-epoch restore gate failed for instance %s (%s); the instance is not resumed",
+                            expected.id(), simpleName(failed)));
             return false;
         }
     }
@@ -788,8 +805,9 @@ public class Reconciler {
         try {
             return gate.check(row);
         } catch (RuntimeException failed) {
-            LOG.warnf("resume gate failed for instance %s (%s); the instance is not resumed now", row.id(),
-                    simpleName(failed));
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.warnf("resume gate failed for instance %s (%s); the instance is not resumed now", row.id(),
+                            simpleName(failed)));
             return new ResumeGate.Decision(ResumeGate.Outcome.UNAVAILABLE, "gate.failed");
         }
     }
@@ -1025,7 +1043,8 @@ public class Reconciler {
             repair.run();
         } catch (RuntimeException failed) {
             report.bump("failed");
-            LOG.errorf(failed, "lifecycle reconciler: the repair of %s failed; the next pass tries it again", instanceId);
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.errorf(failed, "lifecycle reconciler: the repair of %s failed; the next pass tries it again", instanceId));
         }
     }
 

@@ -1,14 +1,14 @@
-# Project status — 2026-12-25
+# Project status — 2026-12-26
 
 The project remains in active implementation. This check started from
-`56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
+`c4e1bdb775980e3b99b1e48c8d0e44b58919823c`, which matched remote main after the merge of pull request 150.
 
 | Tracking source | Current result |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
-| Acceptance scenarios | 5 of 39 automated: T01, T02, T03, T07 and T17 |
+| Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
-| Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
+| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
 
 ## Human tasks (WP-106)
 
@@ -39,8 +39,9 @@ service it runs. One event starts one workflow, however often it is sent, also a
 [ADR 0033](adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) and the
 [handoff](handoffs/claude/WP-107-event-starts.md).
 
-This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`,
-resolving an event by hand and the retention of used events are open. So is the failed compensation of T13. The owner still has to
+This covers steps that listen to one, any or all of several events, or collect up to 128 of them until another one comes
+or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)), with one replica. The package stays partial:
+`foreach` is open. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.
@@ -84,6 +85,10 @@ The platform records the call first, sends the same key again after a crash or a
 has one. If nobody can know the outcome, the step waits until somebody records it. The interface for that is in pull request 149. See
 [lifecycle, 9.18](lifecycle.md), [ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md) and the
 [handoff](handoffs/claude/WP-105-effect-calls.md). OpenAPI and other kinds of calls are repeated as before.
+
+A step can also undo an earlier call, for example pay money back. It is sent only if that call was done. If the service refuses, the
+earlier call still counts as done, and operators see that somebody has to settle it. An entry cannot be closed by hand yet when the
+workflow has ended. See [ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md).
 
 **Not active in the shipped configuration:** no step is approved. The log names the steps that can change something.
 
@@ -134,9 +139,23 @@ default, and nobody has tried a real collector yet.
 The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
 it. The text of an error can contain data, so it appears only at the level DEBUG.
 
-Five alerts and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
+Six alerts for workflows and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
 in Grafana yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
+
+All other log lines about one workflow now have its ID and step as fields, too.
+
+Operators can ask where a workflow is: which steps are finished, which one follows, and what is still open, such as a human task or a
+service call with an unknown outcome. See [lifecycle, 11.1](lifecycle.md).
+
+## Releases and running workflows (WP-302)
+
+A workflow goes on with the definition it began with. If a release has other content under the same version, the running workflows of
+this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps. T28
+shows this, a rollout and a rollback with five releases one after the other. Replicas with different releases at the same time are not
+covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](lifecycle.md),
+[ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md) and the
+[handoff](handoffs/claude/WP-302-definition-content.md).
 
 ## Faults that stopped the whole process
 
@@ -145,17 +164,17 @@ some did so again after a restart: a cancellation during a checkpoint, many even
 a value that two records share, and a service that answers after its workflow has ended. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
 [handoff](handoffs/claude/WP-106.md).
 
-## Verification on 2026-12-25
+## Verification on 2026-12-26
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,996 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,355, test support 204, application 1,176, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | 3,060 tests for `9ea76ca`: one failed because of a test that was too tight, see below. Corrected, its class passes |
+| By part | Contracts 240, runtime 1,394, test support 204, application 1,201, packaged process 21 |
+| Earlier commits, built the same way | Pass: 3,054 tests (`c6c47d5`), 3,028 tests (`49d3dbd`; its library modules ran a second time, see below), 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
-| Acceptance status consistency | 15 annotated methods pass; T01, T02, T03, T07 and T17 are recorded as automated |
+| Acceptance status consistency | 17 annotated methods pass; T01, T02, T03, T07, T13, T17 and T28 are recorded as automated |
 | Generated requirement and progress documents | Pass |
 | Dependency boundaries and licence policy | Pass |
 | Python tooling suite | 91 tests pass |
@@ -169,7 +188,18 @@ with the two copies ran on 2026-12-24.
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
 Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
-Both are fixed, with seven new tests, which are not in the table above. No independent review is claimed.
+Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`, and for `8edcb74` and `7841b8c`. No independent review is claimed.
+
+In the full build of `49d3dbd` one test failed at first: it names the version of the bundled operator policy, which has a new rule. With the
+new version in the test, all library modules passed. The application parts had passed before, and were not repeated.
+
+In the full build of `9ea76ca` one test of `EffectCallsTest` failed. It expects a second call within a time limit of 1.5 seconds, and the first answer took
+496 milliseconds, so the second call was due when the limit ended. The product was right to send nothing. The test now has several seconds of
+room. With a service that needs 600 milliseconds for each answer the old test fails, and the new one passes.
+
+An earlier full build, of `fd694fe`, had one failure in 3,025 tests, in `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
+refused. If the next share of the caller comes between the two, it is the first one. The old test failed in 1 of 20 runs in the same way,
+the corrected one in none of 20.
 
 ## Check of 2026-11-19
 

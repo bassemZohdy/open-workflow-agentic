@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
@@ -49,6 +50,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
@@ -80,6 +82,62 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     @Inject HashFactory hashes;
     @Inject HashMappingInfoRepository hashedValues;
 
+    private final Map<WorkflowDefinition, DefinitionContent> contents = new ConcurrentHashMap<>();
+
+    @Override
+    public void writeInstanceData(WorkflowContextData workflow) {
+        super.writeInstanceData(workflow);
+        recordDefinition(workflow.definition().application().id(), workflow.instanceData().id(),
+                content((WorkflowDefinition) workflow.definition()));
+    }
+
+    private DefinitionContent content(WorkflowDefinition definition) {
+        return contents.computeIfAbsent(definition, one -> DefinitionContent.of(one.workflow()));
+    }
+
+    private void recordDefinition(String application, String workflow, DefinitionContent definition) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                with content as (insert into task.definition_content (digest, content) values (?, ?) on conflict do nothing)
+                insert into task.running_definition (application_id, workflow_id, digest) values (?, ?, ?) on conflict do nothing""")) {
+            s.setString(1, definition.digest());
+            s.setString(2, definition.json());
+            s.setString(3, application);
+            s.setString(4, workflow);
+            s.setString(5, definition.digest());
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        }
+    }
+
+    /**
+     * A workflow does not go on with a definition that says something else than the one it began with. For one that began before
+     * V77.22 nothing is recorded. It counts as unchanged now, and from now on it is not to change either.
+     */
+    private void requireSameDefinition(WorkflowDefinition definition, WorkflowInstanceKey workflow) {
+        DefinitionContent now = content(definition);
+        String began = null;
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                select content from task.running_definition join task.definition_content using (digest)
+                 where application_id = ? and workflow_id = ?""")) {
+            s.setString(1, workflow.getApplicationId());
+            s.setString(2, workflow.getInstanceId());
+            try (var r = s.executeQuery()) {
+                if (r.next()) {
+                    began = r.getString(1);
+                }
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        }
+        if (began == null) {
+            recordDefinition(workflow.getApplicationId(), workflow.getInstanceId(), now);
+        } else if (!now.saysTheSameAs(began)) {
+            throw new UnrestorableStepsException("its definition has other content now than when it began, under the same version. "
+                    + "Deploy the former content under this version again, and the new one under a new version");
+        }
+    }
+
     @Override
     public void writeRetryTask(WorkflowContextData workflow, TaskContextData task) {
         if (startedRetry(workflow, task) != null) {
@@ -109,9 +167,10 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         super.removeProcessInstance(workflow);
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?),
-                     replies as (delete from effect.reply where application_id = ? and workflow_id = ?)
+                     replies as (delete from effect.reply where application_id = ? and workflow_id = ?),
+                     definition as (delete from task.running_definition where application_id = ? and workflow_id = ?)
                 delete from task.step_place where application_id = ? and workflow_id = ?""")) {
-            for (int i = 0; i < 6; i += 2) {
+            for (int i = 0; i < 8; i += 2) {
                 s.setString(i + 1, workflow.definition().application().id());
                 s.setString(i + 2, workflow.instanceData().id());
             }
@@ -214,7 +273,8 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             try {
                 return read(definition, new WorkflowInstanceKey(workflow, applicationId)).stream();
             } catch (UnrestorableStepsException refused) {
-                LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage());
+                WorkflowLog.aboutEngine(workflow, null,
+                        () -> LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage()));
                 return Stream.empty();
             }
         });
@@ -230,8 +290,12 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     private Optional<PersistenceWorkflowInfo> read(WorkflowDefinition definition, WorkflowInstanceKey key) {
         return QuarkusTransaction.joiningExisting().call(() -> {
             try {
-                return Optional.ofNullable(entities.find(WorkflowInstanceEntity.class, key))
-                        .map(workflow -> new Records(definition, workflow).read());
+                WorkflowInstanceEntity workflow = entities.find(WorkflowInstanceEntity.class, key);
+                if (workflow == null) {
+                    return Optional.<PersistenceWorkflowInfo>empty();
+                }
+                requireSameDefinition(definition, key);
+                return Optional.of(new Records(definition, workflow).read());
             } catch (PersistenceException | StoreUnavailableException | UnrestorableStepsException known) {
                 throw known;
             } catch (RuntimeException unreadable) {

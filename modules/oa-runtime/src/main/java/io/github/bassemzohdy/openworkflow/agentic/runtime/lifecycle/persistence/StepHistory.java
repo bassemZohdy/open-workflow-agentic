@@ -90,6 +90,11 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
             return new Scope(step, run, otherPart, pass);
         }
 
+        /** The attempt whose failure this list handles. */
+        Scope attempt() {
+            return with(TRY);
+        }
+
         /** One of the attempts of a {@code try}. What handles a failure counts for itself. */
         boolean isAttempt() {
             return part.equals(TRY);

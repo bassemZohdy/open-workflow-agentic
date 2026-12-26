@@ -11,10 +11,13 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * WP-108: the bundled operations snapshot decides {@code operation:resolve-effect} with the real Cedar engine. The manual
- * decision on an unknown governed effect needs {@code oa.recover}; the scope that covers retry and recover
+ * WP-108, WP-107: the bundled operations snapshot decides {@code operation:resolve-effect} and
+ * {@code operation:set-aside-event} with the real Cedar engine. The manual decision on an unknown governed effect or an unused
+ * event needs {@code oa.recover}; the scope that covers retry and recover
  * ({@code oa.operate}), inspect or nothing does not, and neither does a service principal.
  */
 class ResolveEffectPolicyTest {
@@ -28,22 +31,23 @@ class ResolveEffectPolicyTest {
         return pdp;
     }
 
-    private static AuthorizationRequest resolve(Subject who, Set<String> scopes) {
-        return new AuthorizationRequest(who, ActionKind.OPERATION, Pep.InstanceOperation.RESOLVE_EFFECT.resource(),
+    private static AuthorizationRequest resolve(Pep.InstanceOperation operation, Subject who, Set<String> scopes) {
+        return new AuthorizationRequest(who, ActionKind.OPERATION, operation.resource(),
                 INSTANCE, new PolicyContext(scopes, null, null, null, null, null));
     }
 
-    @Test
-    void onlyAUserWithTheRecoverScopeMayResolveAnEffect() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = Pep.InstanceOperation.class, names = {"RESOLVE_EFFECT", "SET_ASIDE_EVENT"})
+    void onlyAUserWithTheRecoverScopeMayDecideByHand(Pep.InstanceOperation operation) throws Exception {
         var pdp = bundled();
         Subject user = new Subject(SubjectKind.USER, "ops-lead");
-        assertEquals(DecisionOutcome.ALLOW, pdp.decide(resolve(user, Set.of("oa.recover"))).outcome());
+        assertEquals(DecisionOutcome.ALLOW, pdp.decide(resolve(operation, user, Set.of("oa.recover"))).outcome());
         for (Set<String> scopes : java.util.List.of(Set.<String>of(), Set.of("oa.operate"), Set.of("oa.inspect"),
                 Set.of("oa.operate", "oa.inspect", "oa.agent.run"))) {
-            assertEquals(DecisionOutcome.DENY, pdp.decide(resolve(user, scopes)).outcome(), scopes.toString());
+            assertEquals(DecisionOutcome.DENY, pdp.decide(resolve(operation, user, scopes)).outcome(), scopes.toString());
         }
         assertEquals(DecisionOutcome.DENY,
-                pdp.decide(resolve(new Subject(SubjectKind.SERVICE, "svc"), Set.of("oa.recover"))).outcome());
+                pdp.decide(resolve(operation, new Subject(SubjectKind.SERVICE, "svc"), Set.of("oa.recover"))).outcome());
     }
 
     @Test

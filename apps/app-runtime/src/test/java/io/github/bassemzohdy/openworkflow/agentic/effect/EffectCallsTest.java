@@ -2,6 +2,8 @@ package io.github.bassemzohdy.openworkflow.agentic.effect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -78,6 +80,26 @@ class EffectCallsTest extends EffectSupport {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void anOperatorSeesWhereTheWorkflowIs() throws Exception {
+        RememberingService.plan(order, "ship", Behavior.ANSWER_LATER);
+        String instance = order("order", order);
+        until("the second step", () -> requests(order, "ship").size() == 1);
+        Map<String, Object> progress = progress(TENANT, instance);
+        assertEquals(1, progress.get("finished"), progress.toString());
+        Map<String, Object> charge = ((List<Map<String, Object>>) progress.get("latestSteps")).getFirst();
+        assertEquals(List.of("do/0/order/try/0/charge", 1, "do/0/order/try/1/ship"),
+                List.of(charge.get("step"), charge.get("run"), charge.get("next")));
+        Map<String, Object> ship = ((List<Map<String, Object>>) progress.get("open")).getFirst();
+        assertEquals(List.of("service call", "do/0/order/try/1/ship"), List.of(ship.get("kind"), ship.get("step")));
+        assertNull(ship.get("unknownSince"), "nobody has to look for the outcome yet");
+        assertTrue(!progress.toString().contains("receipt") && !progress.toString().contains(order), progress.toString());
+        RememberingService.answerNow(order);
+        assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
+        until("no progress after the end", () -> progress(TENANT, instance) == null);
+    }
+
+    @Test
     void theNextAttemptDoesNotRepeatWhatTheLastOneDid() throws Exception {
         RememberingService.plan(order, "ship", Behavior.REJECT, Behavior.REJECT, Behavior.ANSWER);
         String instance = order("order", order);
@@ -132,6 +154,10 @@ class EffectCallsTest extends EffectSupport {
         int port = freePort();
         String instance = start(TENANT, "effect-test/patient", Map.of("service", "http://localhost:" + port + "/"));
         until("the first attempts", () -> effectStates(instance, "charge").size() > 2);
+        Map<String, Object> next = until("a pause between two attempts", () -> open(TENANT, instance).stream()
+                .filter(item -> "next attempt".equals(item.get("kind"))).findAny().orElse(null));
+        assertEquals("do/0/order/try", next.get("step"));
+        assertNotNull(next.get("until"));
         HttpServer service = service(port, 200, new CopyOnWriteArrayList<>());
         try {
             assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
@@ -196,6 +222,7 @@ class EffectCallsTest extends EffectSupport {
         assertEquals(InstanceStatus.RUNNING, row(TENANT, instance).status());
         assertEquals(1, requests(order, "charge").size());
         assertEquals(1, unknownOutcomes(instance), "waiting adds nothing to the audit trail");
+        assertNotNull(open(TENANT, instance).getFirst().get("unknownSince"), "an operator sees that somebody has to look");
         new JdbcEffectLedger(dataSource, transactions, new EffectAuditProducer()).recordOutcome(key, outcome, "looked it up");
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
         assertEquals(1, requests(order, "charge").size());
@@ -220,7 +247,7 @@ class EffectCallsTest extends EffectSupport {
         RememberingService.plan(order, "charge", Behavior.LOSE_ANSWER);
         String instance = order("timed", order);
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
-        assertEquals(2, requests(order, "charge").size(), "at once and after a second, but not after three");
+        assertEquals(3, requests(order, "charge").size(), "at once, after one second and after three, but not after seven");
         assertEquals(List.of("timeout"), caught(order));
     }
 

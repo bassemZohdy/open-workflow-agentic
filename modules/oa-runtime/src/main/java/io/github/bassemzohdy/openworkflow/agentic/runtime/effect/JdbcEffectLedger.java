@@ -146,8 +146,30 @@ public class JdbcEffectLedger implements EffectLedger {
         return conservativeNow.isBefore(originalDeadline) && conservativeNow.isBefore(currentDeadline);
     }
 
+    /** For a workflow instance itself, and only while it runs and its wait is not over. */
+    public Prepared prepareCompensationScoped(EffectScope scope, EffectKey original, EffectCommand command, Duration window,
+                                              Instant now) {
+        scope.requireKey(original);
+        if (projection == null) throw new IllegalStateException("scoped effect audit producer is not configured");
+        return prepareCompensation(original, command, window, now, c -> {
+            projection.lockRoot(c, scope);
+            var origin = projection.compensationOrigin(c, original);
+            if (origin == null || !scope.equals(origin.scope())) {
+                throw new IllegalStateException("the original effect belongs to another scope");
+            }
+        });
+    }
+
     /** A compensation intent and its original link commit together, before any refund can be sent. */
     public Prepared prepareCompensation(EffectKey original, EffectCommand command, Duration window, Instant now) {
+        return prepareCompensation(original, command, window, now, c -> { });
+    }
+
+    private interface Check {
+        void require(Connection c) throws SQLException;
+    }
+
+    private Prepared prepareCompensation(EffectKey original, EffectCommand command, Duration window, Instant now, Check check) {
         if (!original.threadId().equals(command.key().threadId()) || original.equals(command.key())) {
             throw new IllegalArgumentException("compensation requires another key in the original scope");
         }
@@ -158,6 +180,7 @@ public class JdbcEffectLedger implements EffectLedger {
         Effect intent = new Effect(key.threadId(), key.nodeId(), key.idempotencyKey(), command.target(),
                 EffectState.INTENDED, null, now);
         return transaction(c -> {
+            check.require(c);
             if (locked(c, original).effect().state() == EffectState.INTENDED) {
                 throw new IllegalStateException("resolve original outcome first");
             }
@@ -281,9 +304,24 @@ public class JdbcEffectLedger implements EffectLedger {
     }
 
     public void requireManualResolution(EffectKey key, String reason) {
+        requireManualResolution(key, reason, true);
+    }
+
+    /** @param again whether to note it again if it is already open for this reason
+     *  @return whether it was noted */
+    boolean requireManualResolution(EffectKey key, String reason, boolean again) {
         Checks.requireText("reason", reason, 64);
-        transaction(c -> {
+        return transaction(c -> {
             Effect current = locked(c, key).effect();
+            if (!again) {
+                try (PreparedStatement s = c.prepareStatement("select 1 from effect.manual_resolution" + WHERE
+                        + " and closed_at is null and reason = ?")) {
+                    bind(s, key); s.setString(4, reason);
+                    try (ResultSet r = s.executeQuery()) {
+                        if (r.next()) return false;
+                    }
+                }
+            }
             try (PreparedStatement s = c.prepareStatement("""
                     insert into effect.manual_resolution (thread_name, node_id, idempotency_key, reason)
                     values (?, ?, ?, ?) on conflict (thread_name, node_id, idempotency_key) do update
@@ -292,7 +330,7 @@ public class JdbcEffectLedger implements EffectLedger {
                 bind(s, key); s.setString(4, reason); s.executeUpdate();
             }
             journal(c, key, current.state(), current.state(), reason);
-            return null;
+            return true;
         });
     }
 

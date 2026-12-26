@@ -1,0 +1,32 @@
+# Collects readings until one is lower than the one before, or until there are as many as the input says.
+# If the input says so, it begins only when the day is opened.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: peak
+  version: '1.0.0'
+do:
+  - opening:
+      if: ${ .opening == true }
+      listen:
+        to:
+          one:
+            with:
+              type: day.opened
+  - readings:
+      listen:
+        to:
+          any:
+            - with:
+                type: meter.read
+            - with:
+                type: meter.corrected
+          until: ${ (length > 1 and .[-1].value < .[-2].value) or length == $workflow.input.most }
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ map(.value) | tostring }

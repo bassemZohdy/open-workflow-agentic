@@ -39,7 +39,9 @@ public class DurableEffects {
     /** The most facts that one effect can have in the audit trail. */
     static final int MAX_FACTS = 128;
     private static final String METRIC = "agentic.effects.outcomes";
-    private static final List<String> OUTCOMES = List.of("confirmed", "failed", "unknown", "compensated");
+    /** Somebody has to take back what a call did, because the service refused to. */
+    private static final String NOT_UNDONE = "not_undone";
+    private static final List<String> OUTCOMES = List.of("confirmed", "failed", "unknown", "compensated", NOT_UNDONE);
     private final JdbcEffectLedger ledger;
     private final Clock clock;
     private final EffectTelemetry telemetry;
@@ -166,6 +168,47 @@ public class DurableEffects {
     /** Compensation has its own durable intent/key; loss of its acknowledgment is recovered like any other effect. */
     public Effect compensate(EffectKey original, EffectCommand compensation, EffectTarget target) {
         Effect result=telemetry.effect(EffectTelemetry.Operation.COMPENSATE,()->compensateCommand(original,compensation,target,null,null));
+        requireNotInterrupted();
+        return result;
+    }
+
+    /**
+     * For a workflow instance itself. An unknown outcome of the compensation is in the queue for somebody under its own key.
+     * If the target refused it, the original is in the queue.
+     *
+     * @return the original, which is COMPENSATED only if the compensation is CONFIRMED or somebody has recorded that
+     */
+    public Effect compensateScoped(EffectScope scope,EffectKey original,EffectCommand compensation,EffectTarget target,
+                                   EffectAuditHistory history) {
+        Objects.requireNonNull(scope);Objects.requireNonNull(history);
+        requireTarget(compensation, target);
+        Runnable auditOriginal=()->history.observedHistory(scope,original,MAX_FACTS);
+        Effect result=telemetry.effect(EffectTelemetry.Operation.COMPENSATE,()->{
+            requireNotInterrupted();
+            if (!slots.tryAcquire()) throw new JdbcEffectLedger.EffectBusyException();
+            try {
+                return ledger.exclusively(original, () -> {
+                    requireNotInterrupted();
+                    auditOriginal.run();
+                    Effect before = ledger.find(original).orElseThrow();
+                    if (before.state() == EffectState.COMPENSATED) return before;
+                    if (before.state() == EffectState.INTENDED) throw new IllegalStateException("resolve original first");
+                    Effect undo = ledger.exclusively(compensation.key(), () -> executePrepared(compensation, target,
+                            ledger.prepareCompensationScoped(scope, original, compensation, target.replayWindow(), clock.instant()),
+                            ()->history.observedHistory(scope,compensation.key(),MAX_FACTS)));
+                    if (undo.state() == EffectState.CONFIRMED) {
+                        ledger.recordOutcome(original, EffectState.COMPENSATED, "compensation.confirmed");
+                        count("compensated");
+                    } else if (undo.state() == EffectState.FAILED
+                            && ledger.requireManualResolution(original, "effect.compensation.unresolved", false)) {
+                        count(NOT_UNDONE);
+                        LOG.warnf("Effect was not undone: thread=%s node=%s", original.threadId(), original.nodeId());
+                    }
+                    auditOriginal.run();
+                    return ledger.find(original).orElseThrow();
+                });
+            } finally { slots.release(); }
+        });
         requireNotInterrupted();
         return result;
     }
