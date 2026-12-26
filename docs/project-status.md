@@ -8,7 +8,7 @@ The project remains in active implementation. This check started from
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
 | Acceptance scenarios | 6 of 39 automated: T01, T02, T03, T07, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
-| Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
+| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
 
 ## Human tasks (WP-106)
 
@@ -163,8 +163,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | 3,024 of 3,025 tests passed, none skipped. The failure was a fault of the test, see below. Its corrected class passes, and the full build has not been repeated since |
-| By part | Contracts 240, runtime 1,378, test support 204, application 1,182, packaged process 21 |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 3,028 tests, no failures, errors or skips, for `49d3dbd`. The library modules ran a second time, see below |
+| By part | Contracts 240, runtime 1,379, test support 204, application 1,184, packaged process 21 |
+| The change after that (content of used events), its test classes and all that use the inbox | Pass, with two new tests |
 | Earlier commits, built the same way | Pass: 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
@@ -185,7 +186,10 @@ Windows check. On 2026-12-26 it ran again for `013082e`, where only this documen
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
 Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`. No independent review is claimed.
 
-The failure in the full build came from `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
+In the full build of `49d3dbd` one test failed at first: it names the version of the bundled operator policy, which has a new rule. With the
+new version in the test, all library modules passed. The application parts had passed before, and were not repeated.
+
+An earlier full build, of `fd694fe`, had one failure in 3,025 tests, in `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
 refused. If the next share of the caller comes between the two, it is the first one. The old test failed in 1 of 20 runs in the same way,
 the corrected one in none of 20.
 
