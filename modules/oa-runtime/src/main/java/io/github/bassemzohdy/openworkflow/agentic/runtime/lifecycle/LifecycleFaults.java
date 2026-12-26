@@ -19,6 +19,8 @@ public class LifecycleFaults {
     public static final String AFTER_INSERT = "after-insert";
     /** After the engine id is recorded, before the engine is started. */
     public static final String AFTER_PREPARE = "after-prepare";
+    /** After the engine reported RUNNING, before it stores its first record of the workflow. No step has run. */
+    public static final String BEFORE_FIRST_RECORD = "before-first-record";
     /** After the engine accepted the start, before the registry records RUNNING. */
     public static final String BEFORE_ACCEPT = "before-accept";
 

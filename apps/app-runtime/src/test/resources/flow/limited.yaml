@@ -1,0 +1,30 @@
+# Would take longer than the whole workflow may take.
+document:
+  dsl: '1.0.0'
+  namespace: lifecycle-test
+  name: limited
+  version: '1.0.0'
+use:
+  timeouts:
+    short:
+      after: { seconds: 2 }
+timeout: short
+do:
+  - first:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: first
+  - pause:
+      wait: { minutes: 5 }
+  - last:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: last

@@ -1,0 +1,193 @@
+package io.github.bassemzohdy.openworkflow.agentic.runtime.effect;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
+import io.serverlessworkflow.api.WorkflowFormat;
+import io.serverlessworkflow.api.types.Workflow;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+/** The approved calls, checked against the definitions. It is read once, so it holds for the life of the process. */
+final class ApprovedCalls {
+
+    static final int MOST = 256;
+    static final int MOST_CONCURRENT = 4; // As many as one DurableEffects allows.
+    static final Duration LONGEST_WINDOW = Duration.ofDays(30);
+    static final Duration LONGEST_CALL = Duration.ofHours(1);
+    private static final Pattern HEADER = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}");
+    /** Headers that the client or the engine sets itself. */
+    private static final Set<String> TAKEN = Set.of("authorization", "connection", "content-length", "content-type", "cookie",
+            "host", "transfer-encoding");
+    private static final Set<String> READING = Set.of("GET", "HEAD", "OPTIONS");
+
+    private record Step(String definition, String version, String position) {
+    }
+
+    record Call(String name, String keyHeader, Duration replayWindow, Set<Integer> rejectedStatuses, Duration timeLimit,
+                int maxConcurrent) {
+    }
+
+    private final Map<Step, Call> calls = new HashMap<>();
+
+    /** @throws IllegalArgumentException naming the entry that cannot be used */
+    ApprovedCalls(EffectCallSettings settings) {
+        if (settings.calls().size() > MOST) {
+            throw new IllegalArgumentException("at most " + MOST + " calls can be approved with agentic.effects.calls");
+        }
+        settings.calls().forEach((name, call) -> {
+            try {
+                Step step = new Step(Checks.requireText("definition", call.definition(), 256),
+                        Checks.requireText("definition-version", call.definitionVersion(), 64),
+                        Checks.requireText("position", call.position(), 255));
+                if (calls.putIfAbsent(step, call(name, call)) != null) {
+                    throw new IllegalArgumentException("another entry approves the same step");
+                }
+            } catch (IllegalArgumentException | NullPointerException invalid) {
+                throw new IllegalArgumentException("agentic.effects.calls." + name + ": " + invalid.getMessage(), invalid);
+            }
+        });
+    }
+
+    private static Call call(String name, EffectCallSettings.Call call) {
+        String header = call.keyHeader();
+        if (!HEADER.matcher(header).matches() || TAKEN.contains(header.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("key-header is not usable: " + header);
+        }
+        if (call.replayWindow().isNegative() || call.replayWindow().compareTo(LONGEST_WINDOW) > 0) {
+            throw new IllegalArgumentException("replay-window must be from zero to " + LONGEST_WINDOW.toDays() + " days");
+        }
+        if (call.timeLimit().compareTo(Duration.ofSeconds(1)) < 0 || call.timeLimit().compareTo(LONGEST_CALL) > 0) {
+            throw new IllegalArgumentException("time-limit must be from 1 second to " + LONGEST_CALL.toHours() + " hour");
+        }
+        if (call.maxConcurrent() < 1 || call.maxConcurrent() > MOST_CONCURRENT) {
+            throw new IllegalArgumentException("max-concurrent must be from 1 to " + MOST_CONCURRENT);
+        }
+        Set<Integer> rejected = Set.copyOf(new TreeSet<>(call.rejectedStatuses().orElse(List.of())));
+        if (rejected.stream().anyMatch(status -> status < 400 || status > 599)) {
+            throw new IllegalArgumentException("rejected-statuses are error statuses, from 400 to 599");
+        }
+        return new Call(name, header, call.replayWindow(), rejected, call.timeLimit(), call.maxConcurrent());
+    }
+
+    boolean isEmpty() {
+        return calls.isEmpty();
+    }
+
+    /** How many database connections the calls can hold at the same time. */
+    int maxConcurrent() {
+        return calls.values().stream().mapToInt(Call::maxConcurrent).sum();
+    }
+
+    /**
+     * The HTTP client must not repeat a request by itself: the ledger would not know of it, and a service that gives no
+     * guarantee would be asked twice.
+     *
+     * @param retries how often each client repeats a request; the name of the default one is empty
+     */
+    void requireNoRetries(Map<String, Integer> retries) {
+        retries.forEach((client, times) -> {
+            if (!isEmpty() && times != 0) {
+                throw new IllegalArgumentException("agentic.effects.calls needs quarkus.flow.http.client."
+                        + (client.isEmpty() ? "" : "named." + client + ".") + "resilience.retry.max-retries=0, it is " + times);
+            }
+        });
+    }
+
+    Optional<Call> find(String definition, String version, String position) {
+        return Optional.ofNullable(calls.get(new Step(definition, version, position)));
+    }
+
+    /**
+     * Checks the entries against these definitions.
+     *
+     * @return the steps that can change something in a service and are not approved
+     * @throws IllegalArgumentException naming the entry that cannot be used
+     */
+    List<String> check(Iterable<Workflow> definitions) {
+        ObjectMapper json = WorkflowFormat.JSON.mapper();
+        Map<Step, Call> unseen = new HashMap<>(calls);
+        List<String> unapproved = new ArrayList<>();
+        for (Workflow workflow : definitions) {
+            var document = workflow.getDocument();
+            String definition = document.getNamespace() + "/" + document.getName();
+            JsonNode tree = json.valueToTree(workflow);
+            unseen.entrySet().removeIf(entry -> {
+                Step step = entry.getKey();
+                if (!step.definition().equals(definition) || !step.version().equals(document.getVersion())) {
+                    return false;
+                }
+                requireUsable(entry.getValue(), tree, step.position());
+                return true;
+            });
+            changes(tree, "", position -> {
+                if (find(definition, document.getVersion(), position).isEmpty()) {
+                    unapproved.add(definition + ":" + document.getVersion() + " " + position);
+                }
+            });
+        }
+        unseen.forEach((step, call) -> {
+            throw refused(call, "there is no definition " + step.definition() + " with the version " + step.version());
+        });
+        return unapproved.stream().distinct().sorted().toList();
+    }
+
+    /** The position of a step is also the place of the step in the definition. */
+    private static void requireUsable(Call call, JsonNode definition, String position) {
+        JsonNode node = definition;
+        String[] names = position.split("/");
+        for (int i = 0; i < names.length; i++) {
+            String next = names[i];
+            if (next.equals("try") && node.has("catch") && !node.path("catch").path("retry").isMissingNode()
+                    && !node.path("catch").path("do").isEmpty()) {
+                throw refused(call, "the \"try\" around the step has a retry, and steps in its \"catch\" that run before the next "
+                        + "attempt. If they undo the call, the next attempt has to repeat it, and otherwise it must not. Give the "
+                        + "retry and these steps a \"try\" of their own each");
+            }
+            if (next.equals("foreach")) {
+                throw refused(call, "the steps that a listen runs for each event cannot be approved");
+            }
+            node = node.isArray() && next.matches("\\d{1,6}") ? node.path(Integer.parseInt(next)) : node.path(next);
+        }
+        if (!node.path("call").asText().equals("http")) {
+            throw refused(call, "there is no step \"call: http\" at " + position);
+        }
+        JsonNode headers = node.path("with").path("headers");
+        for (Iterator<String> fields = headers.fieldNames(); fields.hasNext(); ) {
+            if (fields.next().equalsIgnoreCase(call.keyHeader())) {
+                throw refused(call, "the step sets the header " + call.keyHeader() + " itself");
+            }
+        }
+    }
+
+    private static IllegalArgumentException refused(Call call, String reason) {
+        return new IllegalArgumentException("agentic.effects.calls." + call.name() + ": " + reason);
+    }
+
+    private static void changes(JsonNode node, String position, Consumer<String> found) {
+        if (node.isObject() && node.path("call").asText().equals("http") && node.path("with").has("endpoint")) {
+            if (!READING.contains(node.path("with").path("method").asText().toUpperCase(Locale.ROOT))) {
+                found.accept(position);
+            }
+            return;
+        }
+        String prefix = position.isEmpty() ? "" : position + "/";
+        if (node.isArray()) {
+            for (int i = 0; i < node.size(); i++) {
+                changes(node.get(i), prefix + i, found);
+            }
+        } else {
+            node.fields().forEachRemaining(field -> changes(field.getValue(), prefix + field.getKey(), found));
+        }
+    }
+}

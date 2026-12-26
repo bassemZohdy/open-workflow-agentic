@@ -3,6 +3,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.identity;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.AuthorityLostException.Reason;
 import io.serverlessworkflow.impl.lifecycle.TaskCompletedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskResumedEvent;
+import io.serverlessworkflow.impl.lifecycle.TaskRetriedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskStartedEvent;
 import io.serverlessworkflow.impl.lifecycle.WorkflowExecutionCompletableListener;
 import java.util.Objects;
@@ -14,8 +15,8 @@ import java.util.concurrent.CompletableFuture;
  * listener <em>throws</em>. A failed future is ignored and a plain synchronous {@code WorkflowExecutionListener} that
  * throws is swallowed, so neither enforces anything. This guard throws {@link AuthorityLostException} directly.
  *
- * <p>The authority is shown current when a task starts, when it resumes after a wait, and when it completes, so a grant
- * revoked or expired during blocking work fails the task before its output flows on. Only identifiers are read from the
+ * <p>The authority is shown current when a task starts or is retried, when it resumes after a wait, and when it completes, so
+ * a grant revoked or expired during blocking work fails the task before its output flows on. Only identifiers are read from the
  * event (the engine instance id); no bearer, credential or handle is carried or stored here.
  *
  * <p>An instance with no authority row is not governed (as in the resume gate). {@link Ungoverned#REFUSE} refuses it,
@@ -35,6 +36,12 @@ public final class GovernedTaskGuard implements WorkflowExecutionCompletableList
     }
 
     @Override public CompletableFuture<?> onTaskStarted(TaskStartedEvent event) {
+        check(event.workflowContext().instanceData().id());
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /** The engine reports a step as started only in the first attempt of the {@code try} around it. */
+    @Override public CompletableFuture<?> onTaskRetried(TaskRetriedEvent event) {
         check(event.workflowContext().instanceData().id());
         return CompletableFuture.completedFuture(null);
     }

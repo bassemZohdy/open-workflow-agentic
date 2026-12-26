@@ -36,7 +36,7 @@ public record HumanDecision(Ulid id, String tenant, Ulid taskId, long expectedVe
         }
         CanonicalEncoder.strictUtf8(tenant);
         CanonicalEncoder.strictUtf8(actor.id());
-        if (content != null) CanonicalEncoder.strictUtf8(content);
+        if (content != null) CanonicalEncoder.strictUtf8(Checks.requireNoNul("decision content", content));
     }
 
     /** The exact request identity; null and empty content are different. Do not treat this as authority. */

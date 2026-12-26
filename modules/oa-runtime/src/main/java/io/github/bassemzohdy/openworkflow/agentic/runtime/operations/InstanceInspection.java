@@ -19,14 +19,17 @@ import java.util.Optional;
 import javax.sql.DataSource;
 
 /**
- * The read side of the inspect operation (WP-105d): the projection row, the outbox state and the repair events of one
- * instance. Read-only; it writes nothing and takes no lock.
+ * The read side of the inspect operation (WP-105d): the projection row, the outbox state, the repair events and
+ * the received events of one instance. Read-only; it writes nothing and takes no lock.
  */
 @ApplicationScoped
 public class InstanceInspection {
 
     /** The most recent repair events returned by one inspection. */
     static final int MAX_REPAIRS = 100;
+
+    /** The most unused events returned by one inspection. */
+    static final int MAX_EVENTS = 100;
 
     private final DataSource dataSource;
     private final TaskViewQuery views;
@@ -150,6 +153,53 @@ public class InstanceInspection {
                     return out;
                 }
             }
+        });
+    }
+
+    /**
+     * How many events the instance has received, and the latest of those that no step has used, oldest first. A step can
+     * still take one until {@code usableUntil}. Without their content, which can be anything.
+     */
+    public Map<String, Object> events(String tenant, String instanceId) {
+        return Transactions.inTransaction(dataSource, connection -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            List<Map<String, Object>> unused = new ArrayList<>();
+            // One statement, so that the numbers and the list belong together.
+            try (PreparedStatement select = connection.prepareStatement("""
+                    with event as (
+                        select m.*, exists (select 1 from inbox.signal g where g.tenant = m.tenant and g.source = m.source
+                                             and g.event_id = m.event_id)
+                                 or exists (select 1 from inbox.listen_item i where i.tenant = m.tenant and i.source = m.source
+                                             and i.event_id = m.event_id) as used
+                          from inbox.message m where m.tenant = ? and m.instance_id = ?),
+                    total as (select count(*) as received, count(*) filter (where not used) as unused from event)
+                    select t.received, t.unused, e.* from total t left join (
+                        select sequence, correlation_key, type, source, event_id, received_at, retain_until
+                          from event where not used order by sequence desc limit ?) e on true
+                     order by e.sequence
+                    """)) {
+                select.setString(1, tenant);
+                select.setString(2, instanceId);
+                select.setInt(3, MAX_EVENTS);
+                try (ResultSet rs = select.executeQuery()) {
+                    while (rs.next()) {
+                        out.put("received", rs.getLong("received"));
+                        out.put("unused", rs.getLong("unused"));
+                        if (rs.getString("event_id") != null) {
+                            Map<String, Object> event = new LinkedHashMap<>();
+                            event.put("step", rs.getString("correlation_key"));
+                            event.put("type", rs.getString("type"));
+                            event.put("source", rs.getString("source"));
+                            event.put("id", rs.getString("event_id"));
+                            event.put("receivedAt", text(instant(rs.getTimestamp("received_at"))));
+                            event.put("usableUntil", text(instant(rs.getTimestamp("retain_until"))));
+                            unused.add(event);
+                        }
+                    }
+                }
+            }
+            out.put("latestUnused", unused);
+            return out;
         });
     }
 

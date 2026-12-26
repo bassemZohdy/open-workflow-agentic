@@ -1,0 +1,43 @@
+# The service answers after the time limit of the step. By then the workflow has failed, has completed without the answer, or
+# is held at the gate.
+document:
+  dsl: '1.0.0'
+  namespace: lifecycle-test
+  name: late-answer
+  version: '1.0.0'
+do:
+  - ask:
+      try:
+        - slow:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "answer" }
+              body: {}
+            timeout:
+              after: { milliseconds: 300 }
+            export:
+              as: '${ { answer: $output.value } }'
+      catch:
+        when: ${ $workflow.input.goOn }
+        do:
+          - without:
+              set: { value: none }
+              export:
+                as: '${ { answer: $output.value } }'
+  - gate:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "gate" }
+        body: {}
+  - tell:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ $context.answer }

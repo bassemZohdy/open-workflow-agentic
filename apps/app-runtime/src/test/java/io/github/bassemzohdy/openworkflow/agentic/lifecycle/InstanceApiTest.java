@@ -182,7 +182,25 @@ class InstanceApiTest {
                 .statusCode(400);
         given().header("X-Tenant", tenant).header("X-Subject", "alice").contentType("application/json")
                 .body("not an object").when().post("/instances").then().statusCode(400);
+        given().header("X-Tenant", tenant).header("X-Subject", "alice").header("X-Scopes", "oa.operate")
+                .contentType("application/json").body("""
+                        {"definitionId": "%s", "definitionVersion": "%s", "idempotencyKey": "%s", "input": {"n": 1e999}}"""
+                        .formatted(LifecycleSupport.DEFINITION_ID, LifecycleSupport.DEFINITION_VERSION, newKey()))
+                .when().post("/instances").then().statusCode(400);
         assertEquals(0, engine.prepares());
+    }
+
+    /** With such a key a caller could take the place of a start by a schedule or an event that is still to come. */
+    @Test
+    void aCallerCannotUseTheKeysOfThePlatform() {
+        String tenant = newTenant();
+        String hash = "0123456789abcdef".repeat(4);
+        for (String own : List.of("schedule-", "event-", "retry-")) {
+            post(tenant, standardBody(own + hash)).statusCode(400);
+        }
+        assertEquals(0, engine.prepares());
+        post(tenant, standardBody("schedule-" + hash.substring(1))).statusCode(202);
+        post(tenant, standardBody("my-schedule-" + hash)).statusCode(202);
     }
 
     @Test

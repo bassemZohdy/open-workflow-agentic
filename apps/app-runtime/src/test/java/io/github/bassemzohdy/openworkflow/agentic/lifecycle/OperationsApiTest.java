@@ -68,7 +68,8 @@ class OperationsApiTest {
                 .body("history[0].to", equalTo("STARTING"))
                 .body("history.size()", equalTo(3))
                 .body("outbox.unpublished", notNullValue())
-                .body("repairs", notNullValue());
+                .body("repairs", notNullValue())
+                .body("events.received", equalTo(0)).body("events.latestUnused.size()", equalTo(0));
 
         assertEquals(1, auditCount(dataSource, "operation.attempt", id, "allowed"));
         assertEquals(1, auditCount(dataSource, "operation.result", id, "inspected"));

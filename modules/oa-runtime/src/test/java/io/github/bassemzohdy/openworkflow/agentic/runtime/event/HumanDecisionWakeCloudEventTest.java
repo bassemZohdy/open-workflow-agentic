@@ -12,7 +12,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 class HumanDecisionWakeCloudEventTest {
-    @Test void referenceEnvelopeDecodesThroughTheActualInboxCloudEventPath() throws Exception {
+    @Test void envelopeDecodesThroughTheActualInboxCloudEventPath() throws Exception {
         var task = Ulid.parse("01ARZ3NDEKTSV4RRFFQ69G5FAV");
         var decision = new HumanDecision(Ulid.parse("01ARZ3NDEKTSV4RRFFQ69G5FAW"), "tenant", task, 1,
                 new Subject(SubjectKind.USER, "alice"), HumanDecision.Outcome.REJECT, "private answer");
@@ -30,7 +30,7 @@ class HumanDecisionWakeCloudEventTest {
         assertEquals(wait.digest(), data.path("waitDigest").asText());
         assertFalse(data.toString().contains("private"));
         assertFalse(data.toString().contains("alice"));
-        assertFalse(data.toString().contains("REJECT"));
+        assertEquals("REJECT", data.path("outcome").asText());
 
         var forged = new InboxMessage(receipt.tenant(), receipt.source(), "different-id", receipt.type(), receipt.instanceId(),
                 receipt.correlationKey(), receipt.dataJson());

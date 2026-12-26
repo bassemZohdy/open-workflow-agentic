@@ -14,7 +14,6 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.event.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.VerifiedToken;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.*;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.*;
 import io.quarkiverse.flow.persistence.jpa.*;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.common.QuarkusTestResource;
@@ -53,7 +52,11 @@ class HumanWakeCheckpointTest {
     @Inject JdbcInboxTaskLease leases;
     @Inject JdbcOwnedInbox owned;
     @Inject AuditTrail audit;
+    @Inject HumanTaskLifecycle humanTasks;
+    @Inject HumanTaskService humanDecisions;
+    @Inject EventIngressSettings events;
     static final Subject ALICE = new Subject(SubjectKind.USER, "alice");
+    static final Subject BOB = new Subject(SubjectKind.USER, "bob");
     private static final String FILTER = "{\"with\":{\"source\":\"" + HumanDecisionWake.SOURCE
             + "\",\"type\":\"" + HumanDecisionWake.TYPE + "\"}}";
     private static final String SNAPSHOT = "{\"format\":\"oa.inbox.listen-snapshot.v1\",\"task\":{\"listen\":{\"to\":{\"one\":" + FILTER + "}}}}";
@@ -135,7 +138,7 @@ class HumanWakeCheckpointTest {
                         }
                     }).build()) {
                 var instance = app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath("human/decision-checkpoint.yaml")).instance(Map.of());
-                var start = new StartRequest("tenant", ALICE, new DefinitionRef("agentic/human-checkpoint-test", "1.0.0"), Map.of(), UUID.randomUUID().toString());
+                var start = new StartRequest("tenant", BOB, new DefinitionRef("agentic/human-checkpoint-test", "1.0.0"), Map.of(), UUID.randomUUID().toString());
                 var row = registry.insertIfAbsent(InstanceRecord.starting(UlidGenerator.shared().next(), start, now()), "test.start").record();
                 row = move(move(row, InstanceStatus.RUNNING, instance.id()), InstanceStatus.WAITING, instance.id());
                 var completion = instance.start();
@@ -146,18 +149,11 @@ class HumanWakeCheckpointTest {
                 var wait = new InboxWait(row.tenant(), row.id(), app.id(), instance.id(), "agentic", "human-checkpoint-test", "1.0.0",
                         task.position().jsonPointer(), task.iteration(), HumanDecisionWake.route(taskId), HumanDecisionWake.TYPE, HASH, Duration.ofMinutes(2));
                 dispatch.register(wait);
-                try (var c = dataSource.getConnection(); var q = c.prepareStatement("insert into human_proposal.task "
-                        + "(tenant,task_id,instance_id,wait_key,version,status,initiator_kind,initiator_id,assignee_id,separation,risk_tier,policy_id,policy_version) "
-                        + "values (?,?,?,?,0,'IN_PROGRESS','USER','bob','alice','INITIATOR_MUST_NOT_ACT','HIGH','test-policy','1')")) {
-                    q.setString(1, row.tenant()); q.setString(2, taskId.value()); q.setString(3, row.id().value()); q.setString(4, wait.key()); q.executeUpdate();
-                }
+                humanTasks.open(wait);
                 var decision = new HumanDecision(UlidGenerator.shared().next(), row.tenant(), taskId, 0, ALICE, HumanDecision.Outcome.APPROVE, "private");
                 var token = new VerifiedToken("issuer", ALICE, Set.of("api"), Set.of("human-task:decide"), row.tenant(), now(), now().plusSeconds(120), "id", List.of());
                 var clock = Clock.systemUTC();
-                var admission = new HumanDecisionAdmission(new Pep(ignored -> new Decision("test", DecisionOutcome.ALLOW, "allowed",
-                        new PolicyRef("test-policy", "1"), clock.instant()), event -> {}, Duration.ofSeconds(3), clock), clock);
-                new HumanDecisionCoordinator(dataSource, admission, new RegisteredHumanWaitFence(wait), clock)
-                        .recordNew(CallerAuthority.ofUserToken(token, clock), decision);
+                humanDecisions.decide(CallerAuthority.ofUserToken(token, clock), taskId, decision.id(), 0, decision.outcome(), decision.content());
                 var claim = leases.acquire(wait.task(), "human-test-owner", Duration.ofSeconds(crashBeforeCallback?20:30)).orElseThrow().claim();
                 try {
                     var group = new InboxListenGroup(wait.task(), InboxListenGroup.Strategy.ONE, List.of(HASH), InboxListenGroup.Stop.NONE,
@@ -322,21 +318,8 @@ class HumanWakeCheckpointTest {
     }
     private void quarkusProcess(String phase,int expectedExit,java.nio.file.Path manifest) throws Exception {
         String url;try(var c=dataSource.getConnection()){url=c.getMetaData().getURL();}
-        String classpath=System.getProperty("surefire.test.class.path",System.getProperty("java.class.path"));
-        var args=java.nio.file.Files.createTempFile("human-quarkus-process-", ".args");
-        var output=java.nio.file.Files.createTempFile("human-quarkus-process-", ".log");
-        try {
-            java.nio.file.Files.writeString(args,"-Dquarkus.http.test-port=0\n-Djava.util.logging.manager=org.jboss.logmanager.LogManager\n-cp\n\""+classpath.replace("\\","\\\\").replace("\"","\\\"")+"\"\n");
-            var builder=new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"),"bin","java").toString(),
-                    "@"+args,HumanQuarkusProcessRunner.class.getName(),phase).redirectErrorStream(true).redirectOutput(output.toFile());
-            builder.environment().put("HUMAN_CHECKPOINT_SHARED_URL",url);
-            builder.environment().put("HUMAN_CHECKPOINT_MANIFEST",manifest.toAbsolutePath().toString());
-            var child=builder.start();
-            try {
-                assertTrue(child.waitFor(180,TimeUnit.SECONDS),"application process did not stop");
-                assertEquals(expectedExit,child.exitValue(),java.nio.file.Files.readString(output));
-            } finally {if(child.isAlive()){child.destroyForcibly();child.waitFor(10,TimeUnit.SECONDS);}}
-        } finally {java.nio.file.Files.deleteIfExists(args);java.nio.file.Files.deleteIfExists(output);}
+        HumanQuarkusProcessRunner.run("HumanWakeProcessPhase#"+phase,Map.of("HUMAN_CHECKPOINT_SHARED_URL",url,
+                "HUMAN_CHECKPOINT_MANIFEST",manifest.toAbsolutePath().toString()),expectedExit);
     }
     void restoreReservedWake(InstanceRecord row,String appId,InboxWait wait,HumanDecision decision) throws Exception {
         var message=HumanDecisionWake.message(decision,wait);
@@ -344,7 +327,7 @@ class HumanWakeCheckpointTest {
         assertEquals(Optional.of(message),inbox.boundSignal(wait));assertEquals(1,deliveryAttempts(wait));
         var next=new CompletableFuture<Void>();var release=new CompletableFuture<Void>();var cleaned=new CompletableFuture<Void>();
         var nextStarts=new java.util.concurrent.atomic.AtomicInteger();
-        var broker=new HumanWakeRegistrations(new InMemoryEvents(),8);var clock=Clock.systemUTC();
+        var broker=new GovernedListens(new InMemoryEvents(),events,8,Duration.ofSeconds(5));var clock=Clock.systemUTC();
         var recovery=new JdbcInboxCheckpointRecovery(dataSource,CheckpointRecoveryAudit::append,clock);
         try(var gate=new PersistenceCommitGate(Duration.ofSeconds(15),clock);
             var finalizer=new InboxCheckpointFinalizer(owned,leases);
@@ -366,9 +349,9 @@ class HumanWakeCheckpointTest {
                     Duration.ofMillis(1),Duration.ofMillis(1),Duration.ofHours(24),100,Optional.empty());
             new Reconciler(registry,new FlowWorkflowEngine(app),sync,scan,repairs,settings,dataSource,clock,
                     row.tenant()::equals,ResumeGate.ALLOW,new InboxRestoreCheckpointGate(recovery,app,gate)).recover(row.tenant(),row.id().value());
-            var registration=new java.util.concurrent.atomic.AtomicReference<HumanWakeRegistrations.Handle>();
+            var registration=new java.util.concurrent.atomic.AtomicReference<WaitingStep>();
             assertTimeoutPreemptively(Duration.ofSeconds(10),()->{
-                while(registration.get()==null){broker.find(wait).ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
+                while(registration.get()==null){broker.forPeople().listening().stream().findFirst().ifPresent(registration::set);if(registration.get()==null)Thread.sleep(10);}
             });
             var claim=new java.util.concurrent.atomic.AtomicReference<InboxTaskClaim>();
             assertTimeoutPreemptively(Duration.ofSeconds(45),()->{

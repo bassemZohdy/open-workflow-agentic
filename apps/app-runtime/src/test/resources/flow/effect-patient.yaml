@@ -1,0 +1,20 @@
+# Tries for a long time to reach its service.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: patient
+  version: '1.0.0'
+do:
+  - order:
+      try:
+        - charge:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "charge" }
+              body: { order: 7 }
+      catch:
+        retry:
+          delay: { milliseconds: 200 }
+          limit: { attempt: { count: 200 } }

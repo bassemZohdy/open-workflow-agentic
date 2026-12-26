@@ -4,6 +4,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -35,6 +36,7 @@ public record StartRequest(String tenant, Subject owner, DefinitionRef definitio
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(input, "input");
         input = Collections.unmodifiableMap(new LinkedHashMap<>(input));
+        requireFinite(input);
         idempotencyKey = Checks.requireMatching("idempotencyKey", idempotencyKey, KEY);
         if (Json.canonical(input).getBytes(StandardCharsets.UTF_8).length > MAX_INPUT_BYTES) {
             throw new IllegalArgumentException("input is larger than " + MAX_INPUT_BYTES + " bytes");
@@ -45,6 +47,17 @@ public record StartRequest(String tenant, Subject owner, DefinitionRef definitio
     public StartRequest(String tenant, Subject owner, DefinitionRef definition, Map<String, Object> input,
                         String idempotencyKey) {
         this(tenant, owner, definition, input, idempotencyKey, null);
+    }
+
+    /** JSON has no such numbers. They would be stored as text, and the workflow would find that text after a restart. */
+    private static void requireFinite(Object value) {
+        switch (value) {
+            case Double number when !Double.isFinite(number) ->
+                    throw new IllegalArgumentException("input has a number that is out of range");
+            case Map<?, ?> object -> object.values().forEach(StartRequest::requireFinite);
+            case Collection<?> list -> list.forEach(StartRequest::requireFinite);
+            case null, default -> { }
+        }
     }
 
     /** The canonical JSON text of the input, as stored. */

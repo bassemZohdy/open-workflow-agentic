@@ -25,8 +25,8 @@ records the deployment and authority boundaries.
 | `docs/` | Architecture, decisions, requirements, implementation evidence and spike outcomes | Generated pages come from the JSON sources |
 | `tools/` | Documentation generation and dependency-policy checks | Python standard library |
 
-Keep the runtime organized by capability (`agent`, `api`, `audit`, `lifecycle`, `operations`, `outbox`, `policy`,
-`identity`, `schedule`). Keep internal types beside their feature rather than introducing repository-wide controller,
+Keep the runtime organized by capability (`agent`, `api`, `audit`, `event`, `human`, `lifecycle`, `operations`, `outbox`,
+`policy`, `identity`, `schedule`). Keep internal types beside their feature rather than introducing repository-wide controller,
 service and repository packages. Extract another library only when it has a concrete ownership or reuse need.
 Do not create placeholder services for each feature.
 

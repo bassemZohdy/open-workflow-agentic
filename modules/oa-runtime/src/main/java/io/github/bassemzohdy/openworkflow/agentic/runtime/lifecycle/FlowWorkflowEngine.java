@@ -1,5 +1,9 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancellableRestoredWorkflowInstance;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.InterruptedStart;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
+import io.quarkiverse.flow.persistence.common.FlowPersistenceConfig;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowDefinitionId;
@@ -9,6 +13,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +35,9 @@ public class FlowWorkflowEngine implements WorkflowEngine {
 
     @Inject
     WorkflowApplication application;
+    /** Not known to an explicit binding. */
+    @Inject
+    FlowPersistenceConfig persistence;
 
     public FlowWorkflowEngine() { }
     /** Explicit application binding for isolated runtimes; CDI keeps the existing injected application. */
@@ -38,6 +46,11 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean hasDefinition(DefinitionRef definition) {
         return definition(definition).isPresent();
+    }
+
+    @Override
+    public Optional<Duration> timeLimit(DefinitionRef definition) {
+        return definition(definition).flatMap(held -> WorkflowTimeLimit.of(held.workflow()));
     }
 
     @Override
@@ -61,10 +74,22 @@ public class FlowWorkflowEngine implements WorkflowEngine {
             @Override
             public boolean discard() {
                 // prepare() registers a PENDING Flow instance. If the registry write loses a cancellation race,
-                // cancel that still-pending instance so it is not left unregistered in Flow.
-                return instance.cancel();
+                // end that still-pending instance so it is not left unregistered in Flow.
+                return endPending(pinned, instance);
             }
         };
+    }
+
+    @Override
+    public boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return hasRecords(definition) && definition(definition)
+                .filter(pinned -> InterruptedStart.prepare(pinned, engineInstanceId, input)).isPresent();
+    }
+
+    /** Without records, nothing shows whether the engine has begun a workflow. They can be turned off per definition. */
+    private boolean hasRecords(DefinitionRef definition) {
+        return persistence != null && !persistence.excludeWorkflows().orElse(List.of())
+                .contains(String.join(":", definition.namespace(), definition.name(), definition.version()));
     }
 
     @Override
@@ -99,6 +124,9 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean startRestored(DefinitionRef definition, String engineInstanceId) {
         Optional<WorkflowInstance> instance = definition(definition).flatMap(pinned -> pinned.activeInstance(engineInstanceId));
+        if (instance.orElse(null) instanceof RestoredWorkflowInstance restored) {
+            restored.prepare();
+        }
         return instance.isPresent() && startPending(instance.get());
     }
 
@@ -109,8 +137,31 @@ public class FlowWorkflowEngine implements WorkflowEngine {
                 .orElse(false);
     }
 
-    /** Prevent concurrent starts of one SDK instance without blocking cancellation on a slow start. */
+    @Override
+    public boolean end(DefinitionRef definition, String engineInstanceId) {
+        WorkflowDefinition pinned = definition(definition).orElse(null);
+        if (pinned == null) return false;
+        WorkflowInstance held = pinned.activeInstance(engineInstanceId).orElse(null);
+        // This one can be cancelled before its start. If that fails, its records are still there, and the next request repeats it.
+        if (held instanceof CancellableRestoredWorkflowInstance) return false;
+        if (held != null) return endPending(pinned, held);
+        RestoredWorkflowInstance.end(pinned, engineInstanceId);
+        return true;
+    }
+
+    private static boolean endPending(WorkflowDefinition definition, WorkflowInstance held) {
+        return ifPending(held, () -> RestoredWorkflowInstance.end(definition, String.valueOf(held.id())));
+    }
+
     static boolean startPending(WorkflowInstance instance) {
+        return ifPending(instance, instance::start);
+    }
+
+    /**
+     * Starts or ends an instance that was not started. Prevents that one SDK instance is started or ended twice at the same
+     * time, without blocking cancellation on a slow start.
+     */
+    private static boolean ifPending(WorkflowInstance instance, Runnable action) {
         java.util.Objects.requireNonNull(instance);
         var identity = new StartIdentity(instance, null);
         synchronized (START_CLAIMS) {
@@ -123,7 +174,7 @@ public class FlowWorkflowEngine implements WorkflowEngine {
         try {
             if (instance.status() != WorkflowStatus.PENDING) return false;
             invoked = true;
-            instance.start();
+            action.run();
             return true;
         } finally {
             boolean release = !invoked;

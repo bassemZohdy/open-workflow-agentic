@@ -6,9 +6,9 @@ This plan turns the 64 requirements and 39 acceptance tests ([requirements](../r
 
 ## Current progress and next work
 
-The plan contains **53 work packages**: **11 completed**, **12 partial**, and **30 not started**. Five completed
-packages are research outcomes; their prototype code is removed. Only **T01, T03 and T07 (3 of 39 acceptance cases)**
-are recorded as automated. [TODO.md](../../TODO.md) is the complete generated checklist;
+The plan contains **53 work packages**: **11 completed**, **17 partial**, and **25 not started**. Five completed
+packages are research outcomes; their prototype code is removed. Only **T01, T02, T03, T07 and T17 (5 of 39 acceptance
+cases)** are recorded as automated. [TODO.md](../../TODO.md) is the complete generated checklist;
 [CHANGELOG.md](../../CHANGELOG.md) records shipped scope and requirement evidence.
 
 The merged code includes foundation/testkit work, contracts, policy and audit components, workflow/output validation,
@@ -237,6 +237,7 @@ Each has a recommended default so work is not blocked. Rows marked decided were 
 | D-7 AI incident reporting | open | Recommended: reporting hook; content and obligations follow the activated deployment profile. | WP-305 |
 | D-8 Quarkus 4 and LangChain4j 2 | decided | Stay on the current stable lines; revisit only when final releases are evaluated (issue #26). | WP-402 |
 | D-9 Secret store | decided | Mounted Kubernetes Secrets for static values. Vault where already operated; validate the BOM-pinned 4.9.0 binding before selecting that path. | WP-102 |
+| D-10 Human task rules | open | Current implementation: separate scopes to decide, route and cancel; taking a task needs the routing scope; an initiator may withdraw their own task but not decide it; a rejection stops the workflow unless its approved step says otherwise; the risk policy that a step names is recorded, not checked. Confirm or change these (docs/human-tasks.md, section 12). | WP-106 |
 
 ## 10. Tracking and closure
 

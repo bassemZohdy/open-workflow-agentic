@@ -47,14 +47,23 @@ class InstanceLifetimePinTest {
         try (var c = admin.getConnection(); var s = c.createStatement()) { s.execute("drop database " + name); }
     }
     private static LifecycleSettings settings(Optional<Duration> max) {
+        return settings(max, true);
+    }
+    private static LifecycleSettings settings(Optional<Duration> max, boolean beforeTheStart) {
         return new LifecycleSettings(false, Duration.ofSeconds(30), Duration.ofSeconds(120), Duration.ofSeconds(60), 3,
-                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty(), max, true);
+                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty(), max, beforeTheStart);
+    }
+    /** An engine whose definitions set no time limit. */
+    private interface Unlimited extends WorkflowEngine {
+        @Override default Optional<Duration> timeLimit(DefinitionRef definition) { return Optional.empty(); }
     }
     private static final class Engine implements WorkflowEngine {
         final AtomicInteger starts = new AtomicInteger(), cancels = new AtomicInteger();
         EngineStatus status = EngineStatus.RUNNING;
+        Optional<Duration> timeLimit = Optional.empty();
         final Set<String> invisible = new HashSet<>();
         @Override public boolean hasDefinition(DefinitionRef definition) { return true; }
+        @Override public Optional<Duration> timeLimit(DefinitionRef definition) { return timeLimit; }
         @Override public EngineLaunch prepare(DefinitionRef definition, Map<String,Object> input) {
             String id = "engine-" + UUID.randomUUID();
             return new EngineLaunch() {
@@ -91,7 +100,7 @@ class InstanceLifetimePinTest {
 
     @Test void authorityDelayPastStartingLifetimePreventsPreparation() {
         var instant=new AtomicReference<>(start);var clock=controlledClock(instant);var prepares=new AtomicInteger();
-        WorkflowEngine engine=new WorkflowEngine() {
+        WorkflowEngine engine=new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) {return true;}
             public EngineLaunch prepare(DefinitionRef ignored,Map<String,Object> input) {
                 prepares.incrementAndGet();throw new AssertionError("expired start must not prepare");
@@ -106,7 +115,7 @@ class InstanceLifetimePinTest {
 
     @Test void enginePreparationPastStartingLifetimePreventsExecution() {
         var instant=new AtomicReference<>(start);var clock=controlledClock(instant);var starts=new AtomicInteger();
-        WorkflowEngine engine=new WorkflowEngine() {
+        WorkflowEngine engine=new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) {return true;}
             public EngineLaunch prepare(DefinitionRef ignored,Map<String,Object> input) {
                 instant.set(start.plusSeconds(1));
@@ -145,7 +154,7 @@ class InstanceLifetimePinTest {
         assertThrows(IllegalArgumentException.class, () -> new StartAdmission(0));
         var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
         var starts = new AtomicInteger(); var request = request(); var other = request();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 return new EngineLaunch() {
@@ -193,7 +202,7 @@ class InstanceLifetimePinTest {
             var admission = new StartAdmission(4, pool);
             assertEquals(1, admission.capacity());
             var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
-            WorkflowEngine engine = new WorkflowEngine() {
+            WorkflowEngine engine = new Unlimited() {
                 public boolean hasDefinition(DefinitionRef ignored) { return true; }
                 public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                     return new EngineLaunch() {
@@ -242,7 +251,7 @@ class InstanceLifetimePinTest {
         var initial = request(); var other = request(); var admission = new StartAdmission(1);
         var row = InstanceRecord.starting(UlidGenerator.shared().next(), initial, start);
         store.insertIfAbsent(row, "test.start");
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 entered.countDown();
@@ -403,7 +412,7 @@ class InstanceLifetimePinTest {
 
     @Test void expiredStartWithoutEngineIdIsCancelledBeforeRecoveryCanPrepareIt() {
         var request = request(); var attempts = new AtomicInteger();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 attempts.incrementAndGet(); throw new IllegalStateException("unavailable");
@@ -422,7 +431,7 @@ class InstanceLifetimePinTest {
 
     @Test void expiredStartWithAnEngineIdRequestsCancellation() {
         var request = request(); var cancels = new AtomicInteger();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 return new EngineLaunch() {
@@ -446,7 +455,7 @@ class InstanceLifetimePinTest {
 
     @Test void rolloutFlagExcludesStartingRowsFromBothLifetimeScans() {
         var request = request();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) { throw new IllegalStateException(); }
         };
@@ -468,7 +477,7 @@ class InstanceLifetimePinTest {
 
     @Test void expiredStartMissingFromLocalEngineRemainsAwaitingCancellation() {
         var request = request(); var cancelAttempts = new AtomicInteger();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 return new EngineLaunch() {
@@ -489,7 +498,7 @@ class InstanceLifetimePinTest {
     @Test void expiryWaitsForInFlightStartAndCancelsItOnTheNextPass() throws Exception {
         var request = request(); var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
         var cancels = new AtomicInteger();
-        WorkflowEngine engine = new WorkflowEngine() {
+        WorkflowEngine engine = new Unlimited() {
             public boolean hasDefinition(DefinitionRef ignored) { return true; }
             public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                 return new EngineLaunch() {
@@ -555,7 +564,7 @@ class InstanceLifetimePinTest {
             store.insertIfAbsent(initial, "test.start");
             var starts = new AtomicInteger(); var discards = new AtomicInteger();
             final int outcome = discardOutcome;
-            WorkflowEngine engine = new WorkflowEngine() {
+            WorkflowEngine engine = new Unlimited() {
                 public boolean hasDefinition(DefinitionRef ignored) { return true; }
                 public EngineLaunch prepare(DefinitionRef ignored, Map<String, Object> input) {
                     store.replace(initial.successor(start, InstanceStatus.CANCELLED, null, 0, null, null),
@@ -601,6 +610,34 @@ class InstanceLifetimePinTest {
         assertEquals(InstanceStatus.CANCEL_REQUESTED, store.find(request.tenant(), first.record().id()).orElseThrow().status());
         assertEquals(1, engine.cancels.get());
     }
+    @Test void theShorterOneOfTheTwoLimitsIsPinned() {
+        var minute = Optional.of(Duration.ofMinutes(1)); var hour = Optional.of(Duration.ofHours(1));
+        for (var limits : List.of(List.of(minute, hour), List.of(hour, minute), List.of(minute, Optional.<Duration>empty()))) {
+            var engine = new Engine(); engine.timeLimit = limits.get(0);
+            var row = service(engine, limits.get(1)).start(request()).record();
+            assertEquals(Optional.of(start.plusSeconds(60)), scan.pinnedLifetime(row.id().value()), limits.toString());
+        }
+    }
+
+    @Test void theLimitOfTheDefinitionCountsBeforeTheStartToo() {
+        var instant = new AtomicReference<>(start); var engine = new Engine(); engine.timeLimit = Optional.of(Duration.ofSeconds(1));
+        var service = new InstanceService(store, engine, LifecycleFaults.none(), controlledClock(instant), UlidGenerator.shared(),
+                settings(Optional.empty()), db);
+        service.startAuthority = row -> { instant.set(start.plusSeconds(1)); return ResumeGate.Decision.proceed(); };
+        assertEquals(InstanceStatus.STARTING, service.start(request()).record().status());
+        assertEquals(0, engine.starts.get());
+    }
+
+    /** Several processes must not disagree about a start, so the check has to be turned on. The reconciler then ends the workflow. */
+    @Test void withoutTheCheckALateStartGoesOn() {
+        var instant = new AtomicReference<>(start); var engine = new Engine(); engine.timeLimit = Optional.of(Duration.ofSeconds(1));
+        var service = new InstanceService(store, engine, LifecycleFaults.none(), controlledClock(instant), UlidGenerator.shared(),
+                settings(Optional.empty(), false), db);
+        service.startAuthority = row -> { instant.set(start.plusSeconds(1)); return ResumeGate.Decision.proceed(); };
+        assertEquals(InstanceStatus.RUNNING, service.start(request()).record().status());
+        assertEquals(1, engine.starts.get());
+    }
+
     @Test void aStricterCurrentLimitStillAppliesAndPinsCannotBeMutated() throws Exception {
         var engine = new Engine(); var request = request();
         var first = service(engine, Optional.of(Duration.ofHours(1))).start(request);

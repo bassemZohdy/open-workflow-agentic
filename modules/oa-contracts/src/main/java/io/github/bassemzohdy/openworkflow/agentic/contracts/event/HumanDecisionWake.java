@@ -5,10 +5,11 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
 import java.util.Objects;
 
 /**
- * Deterministic reference-only envelope for a proposed human-decision wakeup. This is data, not proof that the
- * decision is committed, audited, authorized, or associated with the supplied wait. An eventual producer must load
- * and verify those retained facts; a consumer must also evaluate the pinned SDK predicate and current ownership.
- * Nothing here persists, matches, dispatches or releases a workflow.
+ * The event that tells a workflow about a human decision: which one, and whether it approves or rejects. It is always
+ * the same for the same decision and wait. This is data, not proof that the decision is committed, audited, authorized,
+ * or associated with the supplied wait. A producer must load and verify those retained facts; a consumer must also
+ * evaluate the pinned SDK predicate and current ownership. Nothing here persists, matches, dispatches or releases a
+ * workflow.
  */
 public final class HumanDecisionWake {
     public static final String SOURCE = "urn:openworkflow:human-decision";
@@ -18,13 +19,14 @@ public final class HumanDecisionWake {
     /** A task-specific route, so different human tasks do not share the same correlation route by default. */
     public static String route(Ulid taskId) { return "human:" + Objects.requireNonNull(taskId, "taskId").value(); }
 
-    /** The body contains references only; decision content, actor and outcome stay in governed storage. */
+    /** Who decided and what they wrote stay in governed storage. */
     public static InboxMessage message(HumanDecision decision, InboxWait wait) {
         Objects.requireNonNull(decision, "decision"); Objects.requireNonNull(wait, "wait");
         if (!decision.tenant().equals(wait.tenant()) || !route(decision.taskId()).equals(wait.route())
                 || !TYPE.equals(wait.eventType())) throw new IllegalArgumentException("human decision and wait do not match");
-        // ULIDs and the lowercase hex digest have fixed, JSON-safe alphabets; no decision text is interpolated.
-        String envelope = "{\"data\":{\"decisionId\":\"" + decision.id().value() + "\",\"taskId\":\""
+        // ULIDs, the outcome's name and the lowercase hex digest are JSON-safe; no decision text is interpolated.
+        String envelope = "{\"data\":{\"decisionId\":\"" + decision.id().value() + "\",\"outcome\":\""
+                + decision.outcome().name() + "\",\"taskId\":\""
                 + decision.taskId().value() + "\",\"waitDigest\":\"" + wait.digest()
                 + "\"},\"datacontenttype\":\"application/json\",\"id\":\"" + decision.id().value()
                 + "\",\"source\":\"" + SOURCE + "\",\"specversion\":\"1.0\",\"type\":\"" + TYPE + "\"}";

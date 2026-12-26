@@ -22,12 +22,17 @@ public class FakeIdpResource implements QuarkusTestResourceLifecycleManager {
         return idp;
     }
 
+    /** An application that runs in a second process beside the one of the test needs a port of its own. */
+    protected int port() {
+        return PORT;
+    }
+
     @Override
     public Map<String, String> start() {
         try {
-            idp = new FakeIdentityProvider(Clock.systemUTC()).start(PORT);
+            idp = new FakeIdentityProvider(Clock.systemUTC()).start(port());
         } catch (Exception e) {
-            throw new IllegalStateException("cannot start the fake identity provider on port " + PORT, e);
+            throw new IllegalStateException("cannot start the fake identity provider on port " + port(), e);
         }
         return Map.of(
                 "agentic.identity.issuer", idp.issuer(),

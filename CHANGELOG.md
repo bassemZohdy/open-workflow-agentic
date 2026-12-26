@@ -1,5 +1,109 @@
 # Changelog
 
+- Fix: a step no longer fails now and then although its service answered correctly. The JSON reader of Quarkus uses the context of the request while another thread clears it, and failed if that happened at the wrong moment. The platform now reads JSON answers itself. (WP-110, M07)
+
+- Fix: the metrics about service calls belong to the running application. If a process ran several applications one after the other, as the tests do, they still watched the first one, and disappeared once that was gone. (WP-112)
+
+- Show operators which received events no step has used. `GET /operations/instances/{id}` now has `events`, with the step, type, source, ID and times of each, but not the content. (WP-107)
+
+- Add alerts and a dashboard for workflows: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, and events that a step cannot read. The counters now exist from the start of a process, because Prometheus did not notice the first event of a new counter. (WP-112)
+
+- Tests: give each copy of Cedar's native library enough room. One process, as CI runs the tests, had reached the limit of about 22 application setups, and the next one could not decide anything.
+
+- Fix: the reconciler reports all agent runs without a live process. Each pass began with the same first page, so with more than 100 of them the others were never reported. (WP-109)
+
+- Log the start and the end of each workflow and its failed steps, with the instance, the step, the kind of error and the correlation ID. Until now a failed workflow was logged without saying which one, and with the text of the error, which can contain data. That text is now logged at DEBUG only. `QUARKUS_LOG_CONSOLE_JSON_ENABLED=true` turns on JSON lines for log systems. (WP-112, M16)
+
+- Fix: work that goes on after a time limit uses the class loader of the application. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart. (WP-109)
+
+- Trace workflows. With tracing on, the start, each step and the whole run of a workflow form one trace, also if another process goes on with it after a crash. The spans carry the instance, the place in the definition and the correlation ID, but no data of the workflow. Named services can continue the trace (`agentic.calls.send-traceparent-to`). Tracing stays off by default. (WP-112, M16, migration V77_21)
+
+- A check of the schedules no longer overwrites a note that has changed since the check read it. No planned time was lost by that, but a test that changed the note at that moment failed. (WP-109)
+
+- Limit the requests of one caller to 100 a second and those of one tenant to 300, with bursts of five seconds' worth. Above that the answer is 429 with `Retry-After`, and nothing has happened. `agentic.requests.*` changes the limits, and 0 turns one off. Clients that send more, for example event producers, need a higher limit. (WP-110, ADR 0038)
+
+- Give a failing service time to recover. After five failures in a row (no answer, or the status 429, 502, 503 or 504) one process makes one call at a time to it, and more again with each good answer. If the service sends `Retry-After`, it gets no call for that time, but for at most five minutes. No call fails because of this; it only waits longer. `agentic.calls.slowed.services` counts these services. (WP-110, M07)
+
+- Create the engine's HTTP client at the start of the application. The first service calls did it, and when two came at the same time, one could fail together with its workflow. (WP-110, M07)
+
+- Recover from a database outage. A process that lost a checkpoint has to be replaced, but only its readiness check said so. Now its liveness check fails as soon as the database works again, so that a platform restarts it, and not before. A database that is silent no longer blocks a process for good: a login may take 10 seconds and an answer 5 minutes. Requests get 503 instead of 500 while the database cannot be reached. Tests stop the process and the database while many workflows run: all of them complete. (WP-110, M07)
+
+- Keep the application working when a service does not answer or more work comes than it can do. Until now each running call occupied a thread, so about 200 workflows that waited for one silent service stopped the whole process, and only a restart helped. Now one process makes at most 20 calls to one service and 100 in all at the same time (`agentic.calls`), the others wait without a thread, and while 1,000 wait, new starts get 503. A call ends after five minutes without an answer; a service that takes longer needs a higher `quarkus.flow.http.client.read-timeout`. See [docs/lifecycle.md](docs/lifecycle.md), section 9.19, and [ADR 0037](docs/adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md).
+
+- Accept service answers without content and with text. A `call: http` step failed when its service answered with 204, although the service had done its work, and a `retry` let it do that again. The result of such a step is now `null`, and that of a text answer the text.
+
+- Let workflow steps call services without repeating an effect. The deployment approves single `call: http` steps (`agentic.effects.calls`) whose service recognizes a repeated request by a key. The platform records the call before it is made, sends the same key again after a crash, a lost answer or a retry, and otherwise goes on with the stored answer. If the outcome is not known and the service gives no guarantee, the step waits instead of guessing. No step is approved by default; at the start the log names those that can change something. Migration V77.20 adds the table `effect.reply`. See [docs/lifecycle.md](docs/lifecycle.md), section 9.18, and [ADR 0036](docs/adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md).
+
+- Keep a handled failure after a restart. If the process stopped while a workflow handled a failure in a `catch`, the failed step ran again, and if it succeeded then, the workflow went on as if nothing had failed. The failure is now recorded before its handling begins, and the time of the next attempt before the delay, so `retry` counts all attempts and waits only for the rest of the delay. A `catch` without `as` can use `$error`, as the DSL says. New table `task.handled_failure` (V77.19). See [docs/lifecycle.md](docs/lifecycle.md), section 9.13, and [ADR 0035](docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md).
+
+- Start the next `catch` with the right input after a restart. If the process stopped during a repeated attempt and that attempt failed too, the `catch` began with the input of the `try` instead of the output of the `catch` before.
+
+- Give identical requests for a human task the same answer, also if they come at the same moment. Until now one of two identical decisions could be refused with "the task is already COMPLETED". The decision was recorded once in any case.
+
+- Enforce the time limit of a whole workflow, the `timeout` at the top of a definition. The engine ignores it, so such a workflow could run for any time. Now its deadline is stored with the instance, and the reconciler cancels it after that, also after a restart. Existing definitions that have such a limit are affected. The limit has to be a fixed time, otherwise the application does not start. See [docs/lifecycle.md](docs/lifecycle.md), section 9.17.
+
+- Start workflows at fixed times. The deployment names the definition, the version, the timetable with its time zone, the input and the service in whose name the workflow runs (`agentic.schedule.starts`). Each planned time starts one workflow, also after a crash and with several processes. After an outage only the latest missed time does, and the audit trail names the others. No schedule is approved by default. Migration V77.18 adds the table `task.schedule`. See [docs/lifecycle.md](docs/lifecycle.md), section 13.
+
+- Run a timed job again within a minute of a crash. If a process died while it ran one, this job was blocked for 30 to 40 minutes, also for the other processes. That held for the sweep that closes and escalates human tasks, the expiry of grants, the clean-up of the event inbox and the check of the audit chains. `quarkus.db-scheduler.heartbeat-interval` is now 5 seconds.
+
+- Do not start with a workflow definition that has its own `schedule`. The engine ignored the times in it without a message, and an event in it started workflows past the registry, without owner, policy decision or audit. Approve the times or events in the settings instead.
+
+- Refuse a start over the API with a key that only the platform makes (`event-`, `retry-` or `schedule-` and 64 hexadecimal digits), with 400. With such a key somebody could take the place of a start that was still to come.
+
+- Let a step that ends after its time limit change nothing. If a service answered too late, its answer still counted: it could change the context of the workflow, and after a restart the workflow went on behind the step instead of in the `catch`. If the workflow had already ended, the late answer stopped all workflows of the process until a restart. Now a late result has no effect in the workflow, and the log names the step. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
+
+- Keep time limits exact while the database is slow. After a time limit or the delay of a retry, the engine went on in the only timer thread of the JVM. Until the next checkpoint was stored, no other time limit in the process could end.
+
+- Do not let one failing service block the calls of all workflows. The HTTP client had one circuit breaker for all calls. When 10 of 20 had failed, it refused every call for 5 seconds, also to services that worked, and a workflow definition could not handle that. It is now off. `quarkus.flow.http.client.resilience.circuit-breaker.enabled=true` brings it back. See [docs/lifecycle.md](docs/lifecycle.md), section 9.8.
+
+- Do not start with a workflow definition that cannot be used. The application now loads every definition first and otherwise stops with a message that names each such definition and the reason. Before, it only logged a warning and served the others, although the documentation said that it does not start: a start of this workflow got 422, and after a restart its running workflows were not restored.
+
+- Do not start the steps of a group after its time limit. When a `do`, `for`, `fork` or `try` ran out of time and the workflow went on, the remaining steps inside it still ran, and after a retry the steps of two attempts could run at the same time. Now they do not start. A step that has already begun is not stopped. See [docs/lifecycle.md](docs/lifecycle.md), section 9.16.
+
+- Check the authority also before a step runs again in a later attempt of a `try`, if `agentic.identity.task-guard` is on. Before, such a step was only checked after it had run.
+
+- Let events start workflows. An approved producer sends the event to `POST /events` with the scope `oa.events.start`, and its data becomes the input. The deployment names the definition, the version and the service in whose name the workflow runs (`agentic.events.starts`). One event starts one workflow, however often it is sent, also after a crash. Nothing is approved by default. A deployment with its own event policy needs a rule for these starts. See [docs/lifecycle.md](docs/lifecycle.md), section 12.6.
+
+- Refuse a start whose input has a number that is out of range, such as `1e999`, with 400. Before, it was stored as the text "Infinity", which the workflow would have found after a restart.
+
+- Start a workflow again if a crash interrupted its start. If the process stopped after the workflow had got its engine id and before the engine had stored it, the workflow ended as `FAILED` after three attempts, or its row stayed `RUNNING` for ever. The registry now shows that none of its steps has run, and the reconciler starts it again under the same id. Every repeated start counts towards `agentic.reconciler.start-max-attempts`. This holds for one replica and for workflows that this version has started. Migration V77.17 adds `task.instance.engine_start`. See [docs/lifecycle.md](docs/lifecycle.md), section 9.15.
+
+- Escalate human tasks by timer. A step that is approved with `escalate-after` gives its task to the next person on the escalation path when nobody has decided it for that long. Everyone who gets the task has the whole time, also if the application was down meanwhile. The task shows the time as `escalatesAt`. Nobody is notified. Without the setting only people escalate, as before. Migration V77.16. See [docs/human-tasks.md](docs/human-tasks.md).
+
+- Let running workflows go on with external events. A `listen` for the event types of an approved producer now gets its events from the inbox, once each, also after a crash. Producers address the step by its name: `POST /instances/{id}/events/{step}`. This works for steps that listen to one, any or all of several events, in loops, parallel branches and retries. Steps that listen with `foreach` or `until`, or to several events of one type at once, fail when they begin to wait. Before, events were only stored. New setting: `agentic.events.delivery-interval`.
+
+- Answer the listens of a definition only from the inbox once a producer is approved for it and the event type. Events that are published to the engine itself no longer reach these steps.
+
+- Refuse events for workflows that can no longer use them. A new event for a workflow that has ended, is being cancelled or is past its deadline gets 410 instead of 202 and is not stored.
+
+- Do not lose an event or a decision when the time limit of its step passes during the checkpoint. The checkpoint is rolled back, and the next run of the step gets the event. Before, the workflow could take the way of the timeout although the answer counted as used.
+
+- Store larger values of a workflow without the pool warning "Closing 1 open connection(s) prior to commit".
+
+- Give every workflow its end, also after a crash. If the process stopped while a workflow ended, its registry row could stay `CANCEL_REQUESTED` or `RUNNING` for ever. A cancellation was also refused after a restart until the workflow went on. Now the end is recorded with the deletion of the engine's records, and a cancelled workflow that has not gone on yet ends without running a step. This holds for one replica. Migration V77.15 adds `task.instance.engine_end`. Stop the old version before starting this one, because it does not record ends.
+
+- Continue with the other workflows if the repair of one fails. Before, the reconciler stopped at the first failing repair in every pass.
+
+- Let running workflows ask people. A `listen` for the event `io.openworkflow.human.decision.v1` at an approved step now opens its human task by itself. An approval continues the workflow once. A rejection stops the workflow, or is an answer like an approval if the step says `on-rejection=CONTINUE`. This also holds after a crash, in parallel branches, and when a step asks again. Migration V77.14 lets the database check what continues a workflow. New settings: `agentic.human.steps.<name>.on-rejection` and `agentic.human.wake-interval`.
+
+- Refuse to start with a definition that filters human decisions by anything but their type and source.
+
+- Store a value once when a step exports its own output as the context, and when parallel steps with the same value end at the same time. Before, both could fail a checkpoint, which stopped every workflow of the process until a restart. A workflow with such an export did so every time it ran.
+
+- Restore workflows that repeat steps after a restart: loops, retries, called functions and jumps back to an earlier step, also with parallel branches. Before, one such workflow stopped the restore of all workflows after it. A workflow that cannot be restored is now logged and left out. Migration V77.13 records where each step belongs.
+
+- Record a retried step that completed. Before, the first successful retry stopped every workflow of the process until a restart.
+
+- Hold only the cancelled workflow when a cancellation meets the checkpoint of its event or decision. Before, that stopped every workflow of the process until a restart.
+
+- Slow down instead of stopping the process when many workflows consume an event at the same time, and let a workflow continue on its engine's threads instead of the acknowledgement threads.
+
+- Add human tasks: people claim, assign, delegate, reassign, escalate, withdraw, approve and reject them under `/human-tasks`. Every change needs a verified person, their scope and the access policy, commits together with its history row and audit event, and can be repeated safely. Whoever started the work or did it for them cannot approve it (T02). Migration V77.12 adds the schema `human`. Workflows neither open tasks by themselves nor continue after a decision yet.
+
+- Replace the isolated human-decision prototypes and their test-only schema with that service; the wake-up components now use the applied schema.
+
+- Refuse NUL characters in human decisions, which PostgreSQL cannot store.
+
 - Keep new local Flow listeners reachable when the last old listener is removed concurrently.
 
 - Verify injected Flow URI handling and raw-input schemas through actual loopback HTTP, retaining the raw unknown-format fallback and checked-import refusal as separate facts.

@@ -1,0 +1,47 @@
+# Asks a question for each item, and asks it again when nobody answers in time. The input says for each item how long it
+# waits the first time, and how long it waits each later time.
+document:
+  dsl: '1.0.0'
+  namespace: human-test
+  name: questions
+  version: '1.0.0'
+do:
+  - each:
+      for:
+        each: item
+        in: ${ $workflow.input.items }
+      do:
+        - ask:
+            try:
+              - question:
+                  listen:
+                    to:
+                      one:
+                        with:
+                          type: io.openworkflow.human.decision.v1
+                  timeout:
+                    after: ${ if $context.asked == $item then $workflow.input.later else $workflow.input.first[$item] end }
+            catch:
+              errors:
+                with:
+                  type: https://serverlessworkflow.io/spec/1.0.0/errors/timeout
+              do:
+                - nobody:
+                    set:
+                      asked: ${ $item }
+                    export:
+                      as: ${ $output }
+              retry:
+                delay:
+                  milliseconds: 10
+                limit:
+                  attempt:
+                    count: 20
+        - carryOut:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.effectUrl }
+              body:
+                mode: ${ $item + " " + .[0].outcome }

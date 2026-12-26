@@ -171,10 +171,10 @@ class PendingCancellationReceiptTest {
         });
     }
     @Test void reconcilerReissuesFailedCancellationAndObserverConfirmsIt() throws Exception {
-        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var removals = new java.util.concurrent.atomic.AtomicInteger();
         withRestored(real -> (PersistenceInstanceWriter) Proxy.newProxyInstance(PersistenceInstanceWriter.class.getClassLoader(),
                 new Class<?>[]{PersistenceInstanceWriter.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("aborted") && first.getAndSet(false))
+                    if (method.getName().equals("aborted") && removals.incrementAndGet() == 1)
                         return CompletableFuture.failedFuture(new IllegalStateException("temporary failure"));
                     try { return method.invoke(real, args); } catch (InvocationTargetException e) { throw e.getCause(); }
                 }), true, (instance, row, appId, gate, engine) -> {
@@ -184,6 +184,7 @@ class PendingCancellationReceiptTest {
             var reconciler = new Reconciler(store, engine, sync, scan, repairs, settings, data,
                     Clock.systemUTC(), row.tenant()::equals);
             assertEquals(1, reconciler.recover(row.tenant(), row.id().value()).count("recover.examined"));
+            assertEquals(1, removals.get(), "a failed removal is repeated by the next pass, not by the same one");
             assertEquals(InstanceStatus.CANCEL_REQUESTED, store.find(row.tenant(), row.id()).orElseThrow().status());
             assertEquals(1, count("select count(*) from workflowinstanceentity where instanceid=?", instance.id()));
             assertThrows(CancellationException.class, () -> instance.start().join());
@@ -192,6 +193,7 @@ class PendingCancellationReceiptTest {
                 while (store.find(row.tenant(), row.id()).orElseThrow().status() != InstanceStatus.CANCELLED)
                     Thread.sleep(10);
             });
+            assertEquals(2, removals.get());
             assertEquals(1, count("select count(*) from task.pending_cancellation_receipt where instance_id=?", row.id().value()));
             assertEquals(0, count("select count(*) from workflowinstanceentity where instanceid=?", instance.id()));
         });

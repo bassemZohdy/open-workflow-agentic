@@ -1,0 +1,4 @@
+document: { dsl: '1.0.0', namespace: unusable, name: started-by-a-person, version: '1.0.0' }
+schedule: { on: { one: { with: { type: io.openworkflow.human.decision.v1, source: 'urn:openworkflow:human-decision' } } } }
+do:
+  - work: { set: { result: done } }

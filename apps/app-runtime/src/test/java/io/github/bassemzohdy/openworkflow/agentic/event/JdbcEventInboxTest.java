@@ -22,13 +22,16 @@ class JdbcEventInboxTest {
     @Inject InstanceStore store;
     @Inject DataSource dataSource;
 
-    private InstanceRecord instance(boolean waiting) {
+    private InstanceRecord starting() {
         String tenant = "inbox-test-" + UUID.randomUUID();
         StartRequest request = new StartRequest(tenant, new Subject(SubjectKind.USER, "alice"),
                 new DefinitionRef("agentic/inbox-test", "1"), Map.of(), "start");
-        InstanceRecord row = store.insertIfAbsent(InstanceRecord.starting(UlidGenerator.shared().next(), request,
+        return store.insertIfAbsent(InstanceRecord.starting(UlidGenerator.shared().next(), request,
                 now()), "test.start").record();
-        row = move(row, InstanceStatus.RUNNING, null);
+    }
+
+    private InstanceRecord instance(boolean waiting) {
+        InstanceRecord row = move(starting(), InstanceStatus.RUNNING, null);
         return waiting ? move(row, InstanceStatus.WAITING, null) : row;
     }
 
@@ -191,7 +194,7 @@ class JdbcEventInboxTest {
 
         InboxMessage changed = new InboxMessage(event.tenant(), event.source(), event.eventId(), event.type(),
                 event.instanceId(), event.correlationKey(), "{\"ok\":false}");
-        assertThrows(IllegalStateException.class, () -> receive(changed));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed));
     }
 
     @Test
@@ -276,10 +279,10 @@ class JdbcEventInboxTest {
         var duplicate = inbox.receive(event, Instant.now().plusSeconds(600));
         assertFalse(duplicate.created()); assertEquals(first.retainUntil(), duplicate.retainUntil());
         InboxMessage otherRoute = message(row, event.eventId(), "wait:2");
-        assertThrows(IllegalStateException.class, () -> receive(otherRoute));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(otherRoute));
         InboxMessage changed = new InboxMessage(event.tenant(), event.source(), event.eventId(), event.type(),
                 event.instanceId(), event.correlationKey(), "{\"ok\":false}");
-        assertThrows(IllegalStateException.class, () -> receive(changed));
+        assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed));
         assertEquals(Optional.of(event), inbox.match(row.tenant(), row.id(), "wait:1", event.type()));
     }
 
@@ -321,6 +324,48 @@ class JdbcEventInboxTest {
         InboxMessage event = message(row, "deadline", "wait:1"); receive(event);
         row = move(row, InstanceStatus.WAITING, Instant.now().minusSeconds(1));
         assertTrue(inbox.match(row.tenant(), row.id(), "wait:1", event.type()).isEmpty());
+    }
+
+    @Test
+    void anInstanceThatEndsTakesNoNewEventsButKnowsTheOldOnes() {
+        for (InstanceStatus status : InstanceStatus.values()) {
+            InstanceRecord row = status == InstanceStatus.STARTING ? starting() : instance(true);
+            InboxMessage known = message(row, "known", "wait:1");
+            receive(known);
+            boolean takesEvents = switch (status) {
+                case STARTING -> true;
+                case WAITING, RUNNING -> {
+                    move(row, status, null);
+                    yield true;
+                }
+                case CANCELLED -> {
+                    move(move(row, InstanceStatus.CANCEL_REQUESTED, null), status, null);
+                    yield false;
+                }
+                default -> {
+                    move(row, status, null);
+                    yield false;
+                }
+            };
+            InboxMessage late = message(row, "late", "wait:1");
+            if (takesEvents) {
+                assertTrue(receive(late).created(), status.name());
+            } else {
+                assertThrows(JdbcEventInbox.LateEventException.class, () -> receive(late), status.name());
+            }
+            assertEquals(takesEvents ? 2 : 1, messages(row.tenant()), status.name());
+            assertFalse(receive(known).created(), status.name());
+            InboxMessage changed = message(row, "known", "wait:2");
+            assertThrows(JdbcEventInbox.UsedEventException.class, () -> receive(changed), status.name());
+        }
+    }
+
+    @Test
+    void anInstanceWhoseWaitIsOverTakesNoNewEvents() {
+        InstanceRecord row = instance(true);
+        move(row, InstanceStatus.WAITING, Instant.now().minusSeconds(1));
+        assertThrows(JdbcEventInbox.LateEventException.class, () -> receive(message(row, "late", "wait:1")));
+        assertEquals(0, messages(row.tenant()));
     }
 
     @Test

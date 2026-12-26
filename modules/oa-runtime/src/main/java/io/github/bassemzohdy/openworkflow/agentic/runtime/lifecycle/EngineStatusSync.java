@@ -9,13 +9,15 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.jboss.logging.Logger;
 
 /**
  * Carries what the engine reports into the registry (WP-105c, scope item 3; ADR 0019, Cancel and Resume). The Flow
  * observer calls it when the engine emits a status change; the reconciler calls it when it polls an engine instance.
  * A poll normally repairs a missed event, except that a cause-free FAULTED poll cannot resolve a pending cancellation:
- * the pinned SDK can expose a cancellation-induced timeout as FAULTED before its cancellation event arrives.
+ * the pinned SDK can expose a cancellation-induced timeout as FAULTED before its cancellation event arrives. The end that
+ * the engine records in the registry row ({@link EngineEnd}) knows the difference.
  *
  * <p><b>Rules.</b> The registry moves only along {@link InstanceStateMachine}. A terminal row never changes. The
  * registry records CANCELLED only when the engine reports it (ADR 0019). A STARTING row is moved to RUNNING by an
@@ -37,6 +39,8 @@ public class EngineStatusSync {
 
     private static final Logger LOG = Logger.getLogger(EngineStatusSync.class);
     private static final int MAX_ATTEMPTS = 5;
+    /** The sources that read the engine's status at some moment. */
+    private static final Set<String> READ = Set.of("polled", "adopted");
 
     private final InstanceStore store;
     private final RegistryScan scan;
@@ -85,7 +89,9 @@ public class EngineStatusSync {
     /**
      * Applies one engine report to the registry row that holds the engine instance.
      *
-     * @param source "observed" for a Flow event, "polled" for a reconciler read, "adopted" or "started" for a repair
+     * @param source "observed" for a Flow event; "polled" or "adopted" for a status that the reconciler read; "recorded" for
+     *               the end that the engine recorded ({@link EngineEnd}); "absent" for a cancelled workflow that the engine
+     *               cannot go on with; "started" or "reauthorized" for a repair
      */
     public Result observe(String engineInstanceId, EngineStatus status, String source) {
         Objects.requireNonNull(engineInstanceId, "engineInstanceId");
@@ -100,7 +106,7 @@ public class EngineStatusSync {
                             + engineInstanceId));
             // The SDK can expose FAULTED after cancellation of a timed task before its cancellation report arrives.
             // A status poll has no cause, so do not convert a pending cancellation into an irreversible failure.
-            if ("polled".equals(source) && status == EngineStatus.FAULTED
+            if (READ.contains(source) && status == EngineStatus.FAULTED
                     && row.status() == InstanceStatus.CANCEL_REQUESTED) {
                 return attempt == 0 ? Result.UNCHANGED : Result.CHANGED;
             }

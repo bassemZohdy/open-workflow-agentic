@@ -7,6 +7,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.IdentitySetti
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.TokenRejectedException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.TokenVerifier;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.VerifiedToken;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.resilience.RequestLimits;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.runtime.configuration.ConfigUtils;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -15,12 +16,14 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -62,6 +65,7 @@ public class CallerContextResolver {
     private final String audience;
     private final boolean seamEnabled;
     private final java.time.Clock clock;
+    private BiFunction<String, String, Duration> limits = (tenant, subject) -> Duration.ZERO;
 
     @Inject
     public CallerContextResolver(
@@ -70,9 +74,11 @@ public class CallerContextResolver {
             @ConfigProperty(name = "agentic.dev.trust-caller-headers", defaultValue = "false")
             boolean trustCallerHeaders,
             @ConfigProperty(name = "agentic.dev.header-seam-profiles", defaultValue = "dev,test")
-            String seamProfiles) {
+            String seamProfiles,
+            RequestLimits limits) {
         this(verifier, identity.audience().orElse(null), trustCallerHeaders, csv(seamProfiles),
                 Set.copyOf(ConfigUtils.getProfiles()));
+        this.limits = limits::take;
     }
 
     /**
@@ -121,7 +127,8 @@ public class CallerContextResolver {
      * The caller of this request.
      *
      * @throws WebApplicationException 401 when no caller can be established or the token is not acceptable, 400 when a
-     *                                 development header is malformed, 503 when the token could not be checked
+     *                                 development header is malformed, 429 when the caller or the tenant sends too many
+     *                                 requests, 503 when the token could not be checked
      */
     public CallerContext resolve(HttpHeaders headers) {
         return resolveAuthority(headers).caller();
@@ -132,6 +139,19 @@ public class CallerContextResolver {
      * keeps its signed claims privately; the development seam yields a handle that is never current.
      */
     public CallerAuthority resolveAuthority(HttpHeaders headers) {
+        CallerAuthority authority = verify(headers);
+        CallerContext caller = authority.caller();
+        // Counted only now, so that nobody can use up the share of somebody else.
+        Duration wait = limits.apply(caller.tenant(), caller.subject().kind() + ":" + caller.subject().id());
+        if (!wait.isZero()) {
+            throw new WebApplicationException("too many requests; send this one again later", Response
+                    .status(Response.Status.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, wait.plusMillis(999).toSeconds()).build());
+        }
+        return authority;
+    }
+
+    private CallerAuthority verify(HttpHeaders headers) {
         List<String> authorization = headers.getRequestHeader(HttpHeaders.AUTHORIZATION);
         if (authorization != null && !authorization.isEmpty()) {
             return fromToken(authorization);

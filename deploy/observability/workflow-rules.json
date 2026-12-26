@@ -1,0 +1,70 @@
+{
+  "groups": [
+    {
+      "name": "agentic-workflow-v1",
+      "rules": [
+        {
+          "alert": "WorkflowStartsRefused",
+          "expr": "sum by(job,instance) (increase(agentic_calls_refused_starts_total{job=\"open-workflow-agentic\"}[5m])) > 0",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "Too many service calls wait, so new workflows are refused",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#starts-refused"
+          }
+        },
+        {
+          "alert": "ServiceFailing",
+          "expr": "agentic_calls_slowed_services{job=\"open-workflow-agentic\"} > 0",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "A service has been failing for ten minutes and gets one call at a time",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#service-failing"
+          }
+        },
+        {
+          "alert": "EffectOutcomeUnknown",
+          "expr": "sum by(job,instance) (increase(agentic_effects_outcomes_total{job=\"open-workflow-agentic\",outcome=\"unknown\"}[15m])) > 0",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "Nobody knows whether a call to a service has taken effect",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#effect-unknown"
+          }
+        },
+        {
+          "alert": "ScheduledStartFailed",
+          "expr": "sum by(job,instance,outcome) (increase(agentic_schedule_starts_total{job=\"open-workflow-agentic\",outcome=~\"failed|missed\"}[15m])) > 0",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "A schedule could not start its workflow, or missed planned times",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#scheduled-start-failed"
+          }
+        },
+        {
+          "alert": "EventUnusable",
+          "expr": "sum by(job,instance) (increase(agentic_events_deliveries_total{job=\"open-workflow-agentic\",outcome=\"unusable\"}[15m])) > 0",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "A waiting step cannot read an event that was meant for it",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#event-unusable"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.cloudevents.core.builder.CloudEventBuilder;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.AtomicInMemoryEvents;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.GovernedListens;
 import io.quarkus.test.junit.QuarkusTest;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowStatus;
@@ -25,7 +26,8 @@ class AtomicEventBrokerTest {
 
     @Test
     void injectedApplicationPublishesToItsAtomicLocalConsumerAcrossSuccessiveWaits() throws Exception {
-        var broker = assertInstanceOf(AtomicInMemoryEvents.class, application.eventConsumer());
+        var broker = assertInstanceOf(AtomicInMemoryEvents.class,
+                assertInstanceOf(GovernedListens.class, application.eventConsumer()).transport());
         assertEquals(1, application.eventPublishers().stream().filter(p -> p == broker).count(),
                 "the selected consumer must be the same local publisher, without a separate fallback broker");
         String name = "atomic-events-" + UUID.randomUUID().toString().replace("-", "");

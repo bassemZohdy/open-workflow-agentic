@@ -1,0 +1,41 @@
+# Waits for the payment of its order and then for the delivery, and carries both out. Small amounts and other orders do not
+# count.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: order
+  version: '1.0.0'
+do:
+  - payment:
+      listen:
+        to:
+          one:
+            with:
+              type: order.paid
+              data: ${ .amount >= 10 }
+            correlate:
+              order:
+                from: ${ .data.order }
+                expect: ${ .order }
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ "paid " + (.[0].amount | tostring) }
+  - delivery:
+      listen:
+        to:
+          one:
+            with:
+              type: order.delivered
+  - finish:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ "delivered by " + .[0].carrier }

@@ -1,0 +1,44 @@
+# Asks two people at the same time. Each answer has its own effect.
+document:
+  dsl: '1.0.0'
+  namespace: human-test
+  name: two-approvals
+  version: '1.0.0'
+do:
+  - both:
+      fork:
+        branches:
+          - first:
+              do:
+                - ask:
+                    listen:
+                      to:
+                        one:
+                          with:
+                            type: io.openworkflow.human.decision.v1
+                            source: urn:openworkflow:human-decision
+                - carryOut:
+                    call: http
+                    with:
+                      method: post
+                      endpoint:
+                        uri: ${ $workflow.input.effectUrl }
+                      body:
+                        mode: ${ "first " + .[0].outcome }
+          - second:
+              do:
+                - ask:
+                    listen:
+                      to:
+                        one:
+                          with:
+                            type: io.openworkflow.human.decision.v1
+                            source: urn:openworkflow:human-decision
+                - carryOut:
+                    call: http
+                    with:
+                      method: post
+                      endpoint:
+                        uri: ${ $workflow.input.effectUrl }
+                      body:
+                        mode: ${ "second " + .[0].outcome }

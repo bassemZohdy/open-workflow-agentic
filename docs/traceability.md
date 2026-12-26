@@ -8,8 +8,8 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 
 | Status | Tests |
 |---|---:|
-| automated | 3 |
-| not-started | 31 |
+| automated | 5 |
+| not-started | 29 |
 | planned | 5 |
 
 ## Requirement coverage
@@ -20,7 +20,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 | M02 Bounded agent autonomy and risk controls | Mandatory | T01, T06, T25, T33, T34 | WP-101, WP-104, WP-202, WP-301, WP-601 | automated |
 | M03 Durable execution and checkpoint recovery | Mandatory | T08, T12, T18, T26, T37 | WP-003, WP-004, WP-005, WP-109, WP-201, WP-208 | planned |
 | M04 Durable triggers, timers and lifecycle | Mandatory | T12, T13 | WP-003, WP-105, WP-107, WP-109 | planned |
-| M05 Authorized human interaction | Mandatory | T02, T12, T37 | WP-106, WP-208 | planned |
+| M05 Authorized human interaction | Mandatory | T02, T12, T37 | WP-106, WP-208 | automated |
 | M06 Events, business effects and compensation | Mandatory | T03, T13, T27 | WP-107, WP-108, WP-602 | automated |
 | M07 Resilience under dependency failure and overload | Mandatory | T03, T17 | WP-108, WP-110 | automated |
 | M08 Backup, restore and disaster recovery | Mandatory | T18 | WP-401 | not-started |
@@ -43,7 +43,7 @@ The best test status below is not full requirement closure. See [TODO.md](../TOD
 | M25 Reproducible authoring and testable artifacts | Mandatory | T29, T33 | WP-601 | not-started |
 | M26 Separation of authority | Mandatory | T22, T30, T33 | WP-001, WP-304, WP-601 | not-started |
 | M27 Safe autonomy during administration outages | Mandatory | T22, T32 | WP-304 | not-started |
-| M28 Recoverable canonical progress and reconciliation | Mandatory | T08, T16, T17, T26, T36 | WP-005, WP-105, WP-203 | planned |
+| M28 Recoverable canonical progress and reconciliation | Mandatory | T08, T16, T17, T26, T36 | WP-005, WP-105, WP-203 | automated |
 | M29 Goal-driven planning and adaptive execution | Mandatory | T34 | WP-201, WP-203 | planned |
 | M30 Tool, knowledge and unstructured-input use | Mandatory | T35 | WP-204, WP-205 | not-started |
 | M31 Multi-agent collaboration and delegation | Mandatory | T36 | WP-207 | not-started |

@@ -78,3 +78,10 @@ ADR0025 is included by the merged reviewed plan #35; this decision does not
 accept that plan or close WP-107. Metrics/tracing, retention cleanup, manual
 OPERATION policy and event starts remain in the package checklist. No production
 consumer is activated by V68/V69, and no arbitrary-target exactly-once claim is made.
+
+### Implementation status on 2026-12-25
+
+`HumanDecisionDelivery` and `EventDelivery` are production consumers of these leases. Each attempt takes a new lease of
+30 seconds and does not renew it: all events of a step are there before the lease is taken, so nothing waits under it.
+[ADR 0031](0031-answer-listens-for-approved-producers-only-from-the-inbox.md) describes the delivery. `foreach`, `until`
+and the group records are still not connected.

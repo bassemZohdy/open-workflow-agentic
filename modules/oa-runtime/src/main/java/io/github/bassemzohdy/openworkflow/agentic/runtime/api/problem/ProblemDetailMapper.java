@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.api.problem;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.api.ProblemDetail;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.correlation.CorrelationIdFilter;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
@@ -23,6 +24,8 @@ public class ProblemDetailMapper implements ExceptionMapper<Throwable> {
     public static final String MEDIA_TYPE = "application/problem+json";
     static final String GENERIC_SERVER_DETAIL =
             "An unexpected error occurred. Quote the correlation id when reporting it.";
+    /** Nobody knows whether anything was stored. A repeated request with the same key cannot do it twice. */
+    static final String STORE_UNAVAILABLE = "the database is not available; send the same request again";
 
     private static final Logger LOG = Logger.getLogger(ProblemDetailMapper.class);
 
@@ -48,6 +51,10 @@ public class ProblemDetailMapper implements ExceptionMapper<Throwable> {
                 response.header(HttpHeaders.WWW_AUTHENTICATE, challenge);
             }
         }
+        if (problem.status() == 429 && error instanceof WebApplicationException web && web.getResponse() != null
+                && web.getResponse().getHeaderString(HttpHeaders.RETRY_AFTER) != null) {
+            response.header(HttpHeaders.RETRY_AFTER, web.getResponse().getHeaderString(HttpHeaders.RETRY_AFTER));
+        }
         return response.build();
     }
 
@@ -57,6 +64,9 @@ public class ProblemDetailMapper implements ExceptionMapper<Throwable> {
         if (error instanceof ProblemException problem && problem.getResponse() != null) {
             status = problem.getResponse().getStatus();
             detail = problem.getMessage();
+        } else if (error instanceof StoreUnavailableException) {
+            return new ProblemDetail(ProblemDetail.ABOUT_BLANK, Response.Status.SERVICE_UNAVAILABLE.getReasonPhrase(), 503,
+                    STORE_UNAVAILABLE, null);
         } else if (error instanceof WebApplicationException web && web.getResponse() != null
                 && web.getResponse().getStatus() >= 400) {
             status = web.getResponse().getStatus();

@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -21,6 +22,8 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -49,6 +52,9 @@ public class InstanceService {
     /** The actor of changes that the runtime makes by itself. */
     public static final Subject RUNTIME_ACTOR = new Subject(SubjectKind.SERVICE, "agentic-runtime");
 
+    /** Keys that the platform makes itself, for retries, events and planned times. */
+    private static final Pattern OWN_KEY = Pattern.compile("(retry|event|schedule)-[0-9a-f]{64}");
+
     static final String REASON_REQUESTED = "start.requested";
     static final String REASON_PREPARED = "engine.instance.prepared";
     static final String REASON_ACCEPTED = "engine.start.accepted";
@@ -69,6 +75,8 @@ public class InstanceService {
     @Inject PersistenceCommitGate checkpoints;
     // Explicit non-CDI callers retain their supplied/test behavior; the application injects the identity gate.
     @Inject ResumeGate startAuthority = ResumeGate.ALLOW;
+    @Inject Backpressure backpressure = () -> false;
+    @Inject WorkflowTracing tracing = WorkflowTracing.off();
     private final LifecycleSettings lifetimeSettings;
     private final DataSource launchLocks;
     private final StartAdmission admission;
@@ -115,6 +123,24 @@ public class InstanceService {
         this.admission = Objects.requireNonNull(admission, "admission");
     }
 
+    /**
+     * The service in whose name a workflow runs that no caller of the API started.
+     *
+     * @throws IllegalArgumentException the id belongs to the platform, which owns no workflow
+     */
+    public static Subject serviceOwner(String id) {
+        Subject owner = new Subject(SubjectKind.SERVICE, id);
+        if (owner.equals(RUNTIME_ACTOR) || id.startsWith("system:")) {
+            throw new IllegalArgumentException("the platform itself owns no workflow");
+        }
+        return owner;
+    }
+
+    /** Whether only the platform uses such a key. With it a caller could take the place of a start that is still to come. */
+    public static boolean isOwnKey(String idempotencyKey) {
+        return OWN_KEY.matcher(idempotencyKey).matches();
+    }
+
     private static DataSource locksFor(InstanceStore store) {
         return store instanceof JdbcInstanceStore jdbc ? jdbc.lockDataSource() : null;
     }
@@ -137,7 +163,19 @@ public class InstanceService {
      */
     public StartResult start(StartRequest request, InstanceStore.InsertHook onCreate) {
         Objects.requireNonNull(request, "request");
-        return startAs(request, REASON_REQUESTED, request.owner(), onCreate);
+        return start(request, REASON_REQUESTED, request.owner(), onCreate);
+    }
+
+    /**
+     * As {@link #start(StartRequest, InstanceStore.InsertHook)}, for a start that somebody other than the owner caused.
+     *
+     * @param reason why the instance starts, for its first history row
+     * @param cause  who caused the start; the actor of that row
+     */
+    public StartResult start(StartRequest request, String reason, Subject cause, InstanceStore.InsertHook onCreate) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(cause, "cause");
+        return startAs(request, reason, cause, onCreate);
     }
 
     /**
@@ -202,11 +240,18 @@ public class InstanceService {
         }
     }
 
+    /** From the limit of the definition or the one of the deployment, whichever is shorter. */
+    private Optional<Instant> deadline(InstanceRecord row) {
+        return Stream.of(engine.timeLimit(row.definition()), lifetimeSettings.maxLifetime).flatMap(Optional::stream)
+                .min(Comparator.naturalOrder())
+                // PostgreSQL stores microseconds: round down so persistence never extends the configured bound.
+                .map(limit -> row.createdAt().plus(limit).truncatedTo(ChronoUnit.MICROS));
+    }
+
     /** The original limit commits with the new instance and the caller's authority hook. */
     private InstanceStore.InsertHook pinLifetime(InstanceRecord candidate, InstanceStore.InsertHook delegate) {
-        if (lifetimeSettings.maxLifetime.isEmpty()) return delegate;
-        // PostgreSQL stores microseconds: round down so persistence never extends the configured bound.
-        Instant deadline = candidate.createdAt().plus(lifetimeSettings.maxLifetime.orElseThrow()).truncatedTo(ChronoUnit.MICROS);
+        Instant deadline = deadline(candidate).orElse(null);
+        if (deadline == null) return delegate;
         return (connection, instanceId) -> {
             if (!candidate.id().equals(instanceId)) throw new IllegalStateException("lifetime instance differs");
             try (var statement = connection.prepareStatement("insert into task.instance_lifetime(instance_id,deadline) values (?,?)")) {
@@ -225,7 +270,7 @@ public class InstanceService {
         var existing = pending.putIfAbsent(key, mine);
         if (existing != null) return awaitPending(request, existing);
         try {
-            if (!admission.tryAcquire()) {
+            if (backpressure.refusesNewWork() || !admission.tryAcquire()) {
                 Optional<InstanceRecord> same = store.findByKey(request.tenant(), request.idempotencyKey());
                 if (same.isPresent()) {
                     requireSameStart(same.get(), request);
@@ -234,7 +279,7 @@ public class InstanceService {
                 }
                 throw new StartCapacityException();
             }
-            try { return startAdmitted(request, reason, actor, onCreate, mine); }
+            try { return tracing.start(() -> startAdmitted(request, reason, actor, onCreate, mine)); }
             finally { admission.release(); }
         } catch (RuntimeException | Error failed) {
             mine.completeExceptionally(failed);
@@ -278,7 +323,8 @@ public class InstanceService {
             throw new DefinitionNotFoundException(request.definition());
         }
         InstanceRecord candidate = InstanceRecord.starting(ids.next(), request, now());
-        InstanceStore.Insertion insertion = store.insertIfAbsent(candidate, reason, actor, pinLifetime(candidate, onCreate));
+        InstanceStore.Insertion insertion = store.insertIfAbsent(candidate, reason, actor,
+                tracing.store(pinLifetime(candidate, onCreate)));
         InstanceRecord row = insertion.record();
         if (!insertion.created()) {
             requireSameStart(row, request);
@@ -353,6 +399,7 @@ public class InstanceService {
         current = store.find(prepared.tenant(), prepared.id()).orElseThrow();
         if (!samePendingStart(prepared,current)) return new StartResult(current,true);
         if (!startingLifetimeCurrent(current)) return pendingStart(current);
+        WorkflowLog.starting(prepared);
         try {
             launch.start();
         } catch (RuntimeException e) {
@@ -365,9 +412,7 @@ public class InstanceService {
 
     /** The new row's original lifetime is pinned by this service in the same insert transaction. */
     private boolean startingLifetimeCurrent(InstanceRecord row) {
-        if (!lifetimeSettings.startingLifetimeEnabled || lifetimeSettings.maxLifetime.isEmpty()) return true;
-        Instant deadline = row.createdAt().plus(lifetimeSettings.maxLifetime.orElseThrow()).truncatedTo(ChronoUnit.MICROS);
-        return now().isBefore(deadline);
+        return !lifetimeSettings.startingLifetimeEnabled || deadline(row).filter(deadline -> !now().isBefore(deadline)).isEmpty();
     }
 
     private boolean currentStartAuthority(InstanceRecord row) {

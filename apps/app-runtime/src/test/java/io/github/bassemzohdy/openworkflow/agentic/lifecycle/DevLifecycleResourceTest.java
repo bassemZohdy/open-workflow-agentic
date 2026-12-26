@@ -16,6 +16,7 @@ class DevLifecycleResourceTest {
     static WorkflowEngine engine(Optional<WorkflowEngine.ActiveInstance> view) {
         return new WorkflowEngine() {
             public boolean hasDefinition(DefinitionRef d) { throw new AssertionError("diagnosis cannot start work"); }
+            public Optional<java.time.Duration> timeLimit(DefinitionRef d) { throw new AssertionError("diagnosis cannot start work"); }
             public EngineLaunch prepare(DefinitionRef d, Map<String,Object> input) { throw new AssertionError("diagnosis cannot prepare work"); }
             public Optional<ActiveInstance> activeInstance(DefinitionRef d, String id) {
                 assertEquals(DEFINITION, d); assertEquals("engine-y", id); return view;
@@ -50,6 +51,7 @@ class DevLifecycleResourceTest {
         assertEquals(400, r.engine(DEFINITION.definitionId(), DEFINITION.version(), " ").getStatus());
         r.engine = new WorkflowEngine() {
             public boolean hasDefinition(DefinitionRef d) { throw new AssertionError(); }
+            public Optional<java.time.Duration> timeLimit(DefinitionRef d) { throw new AssertionError(); }
             public EngineLaunch prepare(DefinitionRef d, Map<String,Object> input) { throw new AssertionError(); }
             public Optional<ActiveInstance> activeInstance(DefinitionRef d, String id) { throw new IllegalStateException("PRIVATE-CANARY"); }
         };

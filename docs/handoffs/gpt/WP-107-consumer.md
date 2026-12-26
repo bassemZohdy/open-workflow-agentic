@@ -65,7 +65,9 @@ repair committed receipts before restore can advance. A checkpoint fence alone
 cannot undo an earlier external side effect. Governed foreach/effect boundaries
 and distributed continuation/cleanup authority are mandatory. Prove actual
 process/partition windows, owner loss AFTER checkpoint, whole all/any vectors,
-loop/parallel restore including the pinned reader's position-only map, manual
+loop/parallel restore including the pinned reader's position-only map (fixed on
+2026-12-24, see [lifecycle, 9.13](../../lifecycle.md); a listen in such a workflow
+is not proven yet), manual
 OPERATION policy, starts, retention/tombstones and terminal audit/metrics/tracing.
 The committed-cancel-request/before-engine-call crash window remains separate
 from local mixed-order cancellation. Full T13 includes failed compensation.
@@ -115,8 +117,10 @@ ABORTED cleanup. The original reader/writer strategy and exclusions remain.
 
 The production handlers compose InboxCheckpointFinalizer: unmarked operations
 complete immediately; trusted marked TASK_COMPLETED operations use two workers
-and at most16 queued jobs. No caller/event-loop thread blocks on ACK. Saturation
-fails closed through the same readiness gate. Each worker performs the actual
+and at most16 queued jobs. No event-loop thread blocks on ACK. Changed with WP-106:
+saturation no longer fails closed. The thread that wrote the checkpoint then does
+the ACK itself, and the workflow continues on its engine's threads (see
+[the human task handoff](../claude/WP-106.md)). Each worker performs the actual
 proof/audit/ACK on short transactions, then a fresh registry/task-owner check
 AFTER that blocking work. No connection spans independent audit or idle waiting.
 The worker needs one connection at a time; reserve headroom for two active

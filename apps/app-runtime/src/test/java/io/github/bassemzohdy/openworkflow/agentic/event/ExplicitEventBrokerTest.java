@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.event;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.GovernedListens;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -13,7 +14,10 @@ import jakarta.inject.Singleton;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** An explicitly selected deployment transport must not be replaced or paired with a second local publisher. */
+/**
+ * An explicitly selected deployment transport must not be replaced or paired with a second local publisher. Only listens
+ * for a human decision never reach it.
+ */
 @QuarkusTest
 @TestProfile(ExplicitEventBrokerTest.Profile.class)
 class ExplicitEventBrokerTest {
@@ -29,7 +33,8 @@ class ExplicitEventBrokerTest {
 
     @Test
     void explicitlyConfiguredTransportRemainsTheApplicationConsumerAndOnlyPublisher() {
-        var configured = assertInstanceOf(ConfiguredBroker.class, application.eventConsumer());
+        var configured = assertInstanceOf(ConfiguredBroker.class,
+                assertInstanceOf(GovernedListens.class, application.eventConsumer()).transport());
         assertEquals(1, application.eventPublishers().size());
         assertSame(configured, application.eventPublishers().iterator().next());
     }

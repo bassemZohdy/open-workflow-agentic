@@ -61,6 +61,9 @@ public class Reconciler {
     private static final Logger LOG = Logger.getLogger(Reconciler.class);
     private static final Duration AUDIT_WINDOW = Duration.ofHours(1);
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(10);
+    /** What the engine reports of a workflow that goes on no more. */
+    private static final Set<EngineStatus> ENDED =
+            Set.of(EngineStatus.COMPLETED, EngineStatus.FAULTED, EngineStatus.CANCELLED);
 
     /** The history reason of an instance that waits for a person to renew its delegated authority. */
     public static final String REASON_REAUTHORIZATION = "reauthorization.required";
@@ -126,6 +129,7 @@ public class Reconciler {
     private RegistryScan.DeadlineRef waitCursor;
     private RegistryScan.StaleRef startingCursor;
     private RegistryScan.StaleRef cancelCursor;
+    private String agentCursor = "";
     private final ResumeGate gate;
     private final RestoreCheckpointGate checkpoints;
     private final ScheduledExecutorService executor;
@@ -291,11 +295,11 @@ public class Reconciler {
                 case WAITING -> {
                     repairDeadline(ref, now);
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now);
+                    repairRegistryRow(ref, now, true);
                 }
                 case RUNNING -> {
                     repairLifetime(ref, now);
-                    repairRegistryRow(ref, now);
+                    repairRegistryRow(ref, now, true);
                 }
                 case CANCEL_REQUESTED -> repairCancel(ref, now, true);
                 default -> {
@@ -329,7 +333,7 @@ public class Reconciler {
     private void startingRows(ReconcileReport report, Instant now) {
         Instant stale = now.minus(settings.startStaleAfter);
         for (RegistryScan.Ref ref : staleBatch(InstanceStatus.STARTING, stale)) {
-            report.bump(withInstance(ref.id(), () -> repairStarting(ref, now, false)) ? "starting.examined" : "busy");
+            examine(report, ref.id(), "starting.examined", () -> repairStarting(ref, now, false));
         }
     }
 
@@ -341,11 +345,12 @@ public class Reconciler {
         repairLifetime(ref, now);
         row = load(ref);
         if (row.status() != InstanceStatus.STARTING) return;
-        if (!force && !row.updatedAt().isBefore(now.minus(settings.startStaleAfter))) {
+        if (!force && isRecent(row, now)) {
             return;
         }
         if (row.engineInstanceId() != null) {
             Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), row.engineInstanceId());
+            if (endedInEngine(row, view)) return;
             if (view.isPresent()) {
                 adopt(row, view.get());
                 return;
@@ -356,18 +361,58 @@ public class Reconciler {
                 return;
             }
         }
-        if (row.startAttempts() >= settings.startMaxAttempts) {
-            fail(row, now, "start.exhausted");
-            return;
-        }
-        if (!force && row.startAttempts() > 0 && row.updatedAt().plus(backoff(row.startAttempts())).isAfter(now)) {
+        if (!startIsDue(row, now, force)) {
             return;
         }
         if (row.engineInstanceId() == null) {
             prepareAndStart(row, now);
-        } else {
+        } else if (!scan.isPrepared(row.id().value()) || !startAgain(row, now)) {
             recordMissingEngineInstance(row, now);
         }
+    }
+
+    /** The process that wrote it, or the one before it, may still be starting the workflow. */
+    private boolean isRecent(InstanceRecord row, Instant now) {
+        return !row.updatedAt().isBefore(now.minus(settings.startStaleAfter));
+    }
+
+    /** Whether the next attempt to start a workflow is due. After the last one it is given up. */
+    private boolean startIsDue(InstanceRecord row, Instant now, boolean force) {
+        if (row.startAttempts() >= settings.startMaxAttempts) {
+            fail(row, now, "start.exhausted");
+            return false;
+        }
+        return force || row.startAttempts() == 0 || !row.updatedAt().plus(backoff(row.startAttempts())).isAfter(now);
+    }
+
+    /**
+     * Starts a workflow again whose start a crash interrupted before the engine had begun it (WP-109). None of its steps has
+     * run, so it starts from the beginning, with the engine's id that the registry already holds. This counts as an attempt
+     * even if it succeeds: the start itself could be what stops the process.
+     *
+     * <p>To be called for a workflow that is prepared and that the engine does not hold, with one replica only: another one
+     * could be about to start it.
+     *
+     * @return false if the engine cannot start it here
+     */
+    private boolean startAgain(InstanceRecord row, Instant now) {
+        // Neither the engine nor the number of attempts changes while the workflow must not run.
+        if (!prepareResume(row, now)) return true;
+        if (!engine.prepareAgain(row.definition(), row.engineInstanceId(), row.input())) return false;
+        InstanceRecord counted;
+        try {
+            counted = store.replace(row.successor(now, row.status(), row.engineInstanceId(), row.startAttempts() + 1,
+                    "InterruptedStart", row.waitDeadline()), row.version(), "reconciler.start.interrupted",
+                    InstanceService.RUNTIME_ACTOR);
+        } catch (StaleVersionException moved) {
+            // For example a cancellation. The engine holds the workflow now, so the next pass starts or ends it.
+            LOG.debugf("instance %s changed before its interrupted start was repeated", row.id());
+            return true;
+        }
+        repairs.record("start", row.id().value(), "interrupted", "the engine had not begun it; attempt "
+                + counted.startAttempts());
+        adopt(counted, new WorkflowEngine.ActiveInstance(row.engineInstanceId(), EngineStatus.PENDING));
+        return true;
     }
 
     /** The engine holds the instance: the start was accepted before the registry recorded it. */
@@ -494,7 +539,7 @@ public class Reconciler {
             }
         }
         for (var ref : selected) {
-            report.bump(withInstance(ref.id(), () -> repairDeadline(ref, now)) ? "deadline.examined" : "busy");
+            examine(report, ref.id(), "deadline.examined", () -> repairDeadline(ref, now));
         }
     }
 
@@ -533,7 +578,7 @@ public class Reconciler {
             }
         }
         for (RegistryScan.Ref ref : selected) {
-            report.bump(withInstance(ref.id(), () -> repairLifetime(ref, now)) ? "lifetime.examined" : "busy");
+            examine(report, ref.id(), "lifetime.examined", () -> repairLifetime(ref, now));
         }
     }
 
@@ -555,10 +600,12 @@ public class Reconciler {
             return;
         }
         if (row.status() == InstanceStatus.STARTING) {
+            var view = engine.activeInstance(row.definition(), row.engineInstanceId());
+            if (endedInEngine(row, view)) return;
             // A missing local engine view cannot prove another replica never accepted the start.
             store.replace(row.successor(now, InstanceStatus.CANCEL_REQUESTED, row.engineInstanceId(), row.startAttempts(),
                     row.lastError(), null), row.version(), "reconciler.lifetime.exceeded", InstanceService.RUNTIME_ACTOR);
-            boolean accepted = engine.cancel(row.definition(), row.engineInstanceId());
+            boolean accepted = cancelInEngine(row, view);
             repairs.record("lifetime", row.id().value(), accepted ? "cancel-requested" : "cancel-refused",
                     "maximum lifetime deadline " + deadline + " exceeded during start");
             return;
@@ -570,7 +617,10 @@ public class Reconciler {
     private void cancelOverdue(InstanceRecord row, Instant now, String kind, String noEngineReason, String cancelReason,
                                String detail) {
         String engineId = row.engineInstanceId();
-        if (engineId == null || engine.activeInstance(row.definition(), engineId).isEmpty()) {
+        Optional<WorkflowEngine.ActiveInstance> view = engineId == null ? Optional.empty()
+                : engine.activeInstance(row.definition(), engineId);
+        if (endedInEngine(row, view)) return;
+        if (view.isEmpty()) {
             if (engineId != null && settings.multiReplica) {
                 // A different replica may still own this engine instance. Preserve the cancellation request
                 // until that owner (or a later restore) can report its actual outcome.
@@ -588,7 +638,7 @@ public class Reconciler {
         InstanceRecord requested = store.replace(
                 row.successor(now, InstanceStatus.CANCEL_REQUESTED, engineId, row.startAttempts(), row.lastError(), null),
                 row.version(), cancelReason, InstanceService.RUNTIME_ACTOR);
-        boolean accepted = engine.cancel(row.definition(), engineId);
+        boolean accepted = cancelInEngine(row, view);
         repairs.record(kind, row.id().value(), accepted ? "cancel-requested" : "cancel-refused", detail);
         if (!accepted) {
             LOG.warnf("engine refused the cancel of %s (%s); the cancel is re-sent by the next pass", requested.id(), kind);
@@ -609,7 +659,7 @@ public class Reconciler {
                 if (!tenantScope.test(ref.tenant())) {
                     continue;
                 }
-                report.bump(withInstance(ref.id(), () -> repairRegistryRow(ref, now)) ? "running.examined" : "busy");
+                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(ref, now, false));
             }
             if (page.size() < settings.batchSize) {
                 return;
@@ -617,7 +667,7 @@ public class Reconciler {
         }
     }
 
-    private void repairRegistryRow(RegistryScan.Ref ref, Instant now) {
+    private void repairRegistryRow(RegistryScan.Ref ref, Instant now, boolean force) {
         InstanceRecord row = load(ref);
         if (row.status() != InstanceStatus.RUNNING && row.status() != InstanceStatus.WAITING) {
             return;
@@ -627,7 +677,11 @@ public class Reconciler {
             return;
         }
         Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
+        if (endedInEngine(row, view)) return;
         if (view.isEmpty()) {
+            // The engine reports RUNNING before it stores its first record of the workflow, so a crash can come in between.
+            if (!settings.multiReplica && scan.isPrepared(row.id().value())
+                    && (!force && isRecent(row, now) || !startIsDue(row, now, force) || startAgain(row, now))) return;
             auditOnce("instance.absent", row.id().value(), "unknown-outcome", "status " + row.status()
                     + "; the engine holds no instance and its outcome is not recorded", now);
             return;
@@ -777,7 +831,9 @@ public class Reconciler {
     private void unregisteredEngineInstances(ReconcileReport report, Instant now) {
         for (DefinitionRef definition : engine.definitions()) {
             for (String engineId : engine.activeInstanceIds(definition)) {
-                if (scan.byEngineInstanceId(engineId).isPresent()) {
+                Optional<RegistryScan.Ref> ref = scan.byEngineInstanceId(engineId);
+                if (ref.isPresent()) {
+                    attempt(report, ref.get().id(), () -> removeLeftover(report, ref.get(), definition, engineId));
                     continue;
                 }
                 report.bump("unregistered");
@@ -788,12 +844,31 @@ public class Reconciler {
         }
     }
 
+    /**
+     * Removes a workflow that has ended and that the engine has brought back: the process stopped after the registry was told
+     * and before the engine deleted its own records. With several replicas another one may be deleting them.
+     */
+    private void removeLeftover(ReconcileReport report, RegistryScan.Ref ref, DefinitionRef definition, String engineId) {
+        if (settings.multiReplica || !tenantScope.test(ref.tenant()) || !isLeftover(ref, definition, engineId)) return;
+        report.bump(withInstance(ref.id(), () -> {
+            if (!isLeftover(ref, definition, engineId)) return;
+            boolean removed = engine.end(definition, engineId);
+            repairs.record("engine.leftover", ref.id(), removed ? "removed" : "refused",
+                    "status " + load(ref).status() + "; the engine still had its records");
+        }) ? "leftover.examined" : "busy");
+    }
+
+    private boolean isLeftover(RegistryScan.Ref ref, DefinitionRef definition, String engineId) {
+        return engine.activeInstance(definition, engineId).filter(held -> held.status() == EngineStatus.PENDING).isPresent()
+                && load(ref).status().isTerminal();
+    }
+
     // ---- (iv) CANCEL_REQUESTED rows that are not confirmed --------------------------------------------------------
 
     private void stuckCancels(ReconcileReport report, Instant now) {
         Instant stale = now.minus(settings.cancelReissueAfter);
         for (RegistryScan.Ref ref : staleBatch(InstanceStatus.CANCEL_REQUESTED, stale)) {
-            report.bump(withInstance(ref.id(), () -> repairCancel(ref, now, false)) ? "cancel.examined" : "busy");
+            examine(report, ref.id(), "cancel.examined", () -> repairCancel(ref, now, false));
         }
     }
 
@@ -843,27 +918,80 @@ public class Reconciler {
             return;
         }
         Optional<WorkflowEngine.ActiveInstance> view = engine.activeInstance(row.definition(), engineId);
-        if (view.isEmpty()) {
-            // Test-only: an exact receipt proves guarded checkpoint removal, but not absence of a remote owner.
-            if (receiptRecoveryEnabled && testReceiptRecovery.recover(row.tenant(), row.id(), application.get().id())) return;
-            // Without enabled receipt evidence, only the engine's own report may complete the cancel (ADR 0019).
-            auditOnce("cancel.unconfirmed", row.id().value(), "awaiting-engine-report",
-                    "the engine holds no instance; CANCELLED waits for its report", now);
-            return;
-        }
-        if (view.get().status() != EngineStatus.PENDING && view.get().status() != EngineStatus.RUNNING
-                && view.get().status() != EngineStatus.WAITING) {
+        if (endedInEngine(row, view)) return;
+        if (view.filter(held -> ENDED.contains(held.status())).isPresent()) {
             sync.observe(engineId, view.get().status(), "polled");
             return;
         }
-        boolean accepted = engine.cancel(row.definition(), engineId);
-        repairs.record("cancel", row.id().value(), accepted ? "reissued" : "refused", "engine status " + view.get().status());
+        String held = view.map(instance -> "engine status " + instance.status()).orElse("the engine holds no instance");
+        if (view.isPresent() ? cancelInEngine(row, view) : endInEngine(row, view)) {
+            repairs.record("cancel", row.id().value(), "reissued", held);
+            return;
+        }
+        if (view.isPresent()) {
+            auditOnce("cancel", row.id().value(), "refused", held, now);
+            return;
+        }
+        if (isOnlyHere(row, view) && !engine.hasDefinition(row.definition())) {
+            // Without its definition the workflow cannot go on, neither now nor after a restart.
+            sync.observe(engineId, EngineStatus.CANCELLED, "absent");
+            repairs.record("cancel", row.id().value(), "ended", "the engine has no definition of it");
+            return;
+        }
+        // Test-only: an exact receipt proves guarded checkpoint removal, but not absence of a remote owner.
+        if (receiptRecoveryEnabled && testReceiptRecovery.recover(row.tenant(), row.id(), application.get().id())) return;
+        // Without enabled receipt evidence, only the engine's own report may complete the cancel (ADR 0019).
+        auditOnce("cancel.unconfirmed", row.id().value(), "awaiting-engine-report",
+                held + "; CANCELLED waits for its report", now);
+    }
+
+    /**
+     * Cancels the workflow in the engine. The engine refuses this for a workflow that it has not started since the last
+     * restart, or that it does not hold. Such a workflow is ended without a start.
+     */
+    private boolean cancelInEngine(InstanceRecord row, Optional<WorkflowEngine.ActiveInstance> view) {
+        return engine.cancel(row.definition(), row.engineInstanceId()) || endInEngine(row, view);
+    }
+
+    /** Ends the workflow without a start, if it surely runs nowhere. */
+    private boolean endInEngine(InstanceRecord row, Optional<WorkflowEngine.ActiveInstance> view) {
+        return isOnlyHere(row, view) && engine.end(row.definition(), row.engineInstanceId());
+    }
+
+    /**
+     * Whether this workflow surely has not ended and does not run anywhere. It may run if the engine holds it and has started
+     * it, or if there are other replicas. It may have ended if the engine does not hold it and nothing says how it ended.
+     */
+    private boolean isOnlyHere(InstanceRecord row, Optional<WorkflowEngine.ActiveInstance> view) {
+        return !settings.multiReplica && (view.isPresent() ? view.get().status() == EngineStatus.PENDING
+                : scan.engineEnd(row.id().value()).isEmpty());
+    }
+
+    /**
+     * Completes the row of a workflow that the engine has ended without telling the registry: the process stopped in
+     * between, or the registry could not be written. The engine records the end when it deletes its own records, so this is
+     * only asked for a workflow that the engine does not hold or has not started.
+     */
+    private boolean endedInEngine(InstanceRecord row, Optional<WorkflowEngine.ActiveInstance> view) {
+        if (row.engineInstanceId() == null || view.filter(held -> held.status() != EngineStatus.PENDING).isPresent()) {
+            return false;
+        }
+        Optional<EngineStatus> end = scan.engineEnd(row.id().value()).flatMap(EngineEnd::status);
+        if (end.isEmpty()) return false;
+        if (sync.observe(row.engineInstanceId(), end.get(), "recorded") == EngineStatusSync.Result.CHANGED) {
+            repairs.record("end", row.id().value(), end.get().name().toLowerCase(java.util.Locale.ROOT),
+                    "ended while the registry said " + row.status());
+        }
+        return true;
     }
 
     // ---- (v) agent runs without a live process --------------------------------------------------------------------
 
     private void agentRuns(ReconcileReport report, Instant now) {
-        for (RegistryScan.AgentRun run : scan.agentRunsWithoutLiveLease(now, settings.batchSize)) {
+        // These runs stay as they are, so each pass takes the next ones. Otherwise the first page would hide all others.
+        var page = scan.agentRunsWithoutLiveLease(now, agentCursor, settings.batchSize);
+        agentCursor = page.size() < settings.batchSize ? "" : page.getLast().taskId();
+        for (RegistryScan.AgentRun run : page) {
             AgentRunPolicy.Decision decision = AgentRunPolicy.decide(run.bridge(), false);
             report.bump("agent." + decision.name().toLowerCase());
             auditOnce("agent.run", run.taskId(), decision.name().toLowerCase(),
@@ -883,6 +1011,21 @@ public class Reconciler {
     private void auditOnce(String kind, String subject, String outcome, String detail, Instant now) {
         if (!repairs.recordedSince(kind, subject, now.minus(AUDIT_WINDOW))) {
             repairs.record(kind, subject, outcome, detail);
+        }
+    }
+
+    /** One repair of a pass. If the database does not answer, already the lock fails, and that ends the pass. */
+    private void examine(ReconcileReport report, String instanceId, String examined, Runnable repair) {
+        report.bump(withInstance(instanceId, () -> attempt(report, instanceId, repair)) ? examined : "busy");
+    }
+
+    /** A workflow whose repair fails must not keep all others from being repaired. The next pass tries it again. */
+    private static void attempt(ReconcileReport report, String instanceId, Runnable repair) {
+        try {
+            repair.run();
+        } catch (RuntimeException failed) {
+            report.bump("failed");
+            LOG.errorf(failed, "lifecycle reconciler: the repair of %s failed; the next pass tries it again", instanceId);
         }
     }
 

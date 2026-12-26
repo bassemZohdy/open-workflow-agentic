@@ -2,7 +2,6 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.InboxCheckpointFinalizer;
-import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceOperations;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceHandlers;
 import jakarta.annotation.Priority;
@@ -14,13 +13,13 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * Selects a guarded handler at the existing injection point. The original Quarkus customizer still applies its
- * workflow exclusions and all-strategy correlation factory; the original JPA reader is retained by default. An
+ * workflow exclusions and all-strategy correlation factory; {@link RestoringInstanceReader} restores by default. An
  * explicitly enabled itest-only composition exercises the candidate reader in process-restart tests.
  */
 @ApplicationScoped
 public class CheckpointingHandlersProducer {
     @Produces @ApplicationScoped @Alternative @Priority(1)
-    public PersistenceInstanceHandlers guardedHandlers(JpaInstanceWriter writer, JpaInstanceReader reader,
+    public PersistenceInstanceHandlers guardedHandlers(EngineStateWriter writer, JpaInstanceReader reader,
             JpaInstanceOperations operations, PendingCancellationReceiptWriter cancellationWriter,
             PersistenceCommitGate gate, Instance<CheckpointCommitObserver> observers, InboxCheckpointFinalizer finalizer,
             @ConfigProperty(name = "agentic.test.pending-cancellation-reader", defaultValue = "false") boolean testReader,

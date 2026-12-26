@@ -78,7 +78,7 @@ class AtomicInboxCheckpointTest {
     @Test void newerDispatchAttemptFencesAndRollsBackTheOldSdkCheckpoint() throws Exception {
         execute(Mode.HANDOVER);
     }
-    @Test void cancellationBeforeCheckpointRollsBackBothReceiptProofAndActualTaskCompletion() throws Exception {
+    @Test void cancellationBeforeCheckpointRollsBackBothReceiptProofAndActualTaskCompletionAndHoldsOnlyThatWorkflow() throws Exception {
         execute(Mode.CANCEL);
     }
     @Test void anotherTaskOwnerFencesTheOldSdkCheckpointEvenWhenItsDispatchAttemptIsUnchanged() throws Exception {
@@ -99,12 +99,13 @@ class AtomicInboxCheckpointTest {
     @Test void committedSdkTaskCannotAdvanceWhileItsRealReceiptAckAuditIsBlocked() throws Exception { execute(Mode.ACK_DELAY); }
     @Test void failedReceiptAckHoldsProgressButPreservesTheActualCommittedTaskAndProofForRepair() throws Exception { execute(Mode.ACK_FAILURE); }
     @Test void taskOwnerLostAfterCheckpointDuringAckCannotReleaseTheOldContinuation() throws Exception { execute(Mode.ACK_OWNER_LOSS); }
+    @Test void cancellationAfterCheckpointDuringAckHoldsOnlyThatWorkflow() throws Exception { execute(Mode.ACK_CANCEL); }
     enum Mode { COMMIT, HANDOVER, CANCEL, TASK_HANDOVER, TASK_EXPIRED, TASK_DELAYED_EXPIRED, RESERVATION_WON_DEADLINE, CHECKPOINT_WINS_CANCELLATION,
-        ACK_DELAY, ACK_FAILURE, ACK_OWNER_LOSS }
+        ACK_DELAY, ACK_FAILURE, ACK_OWNER_LOSS, ACK_CANCEL }
 
     private void execute(Mode mode) throws Exception {
         assertInstanceOf(InboxCheckpointJpaOperations.class,operations);
-        boolean finalizing=Set.of(Mode.ACK_DELAY,Mode.ACK_FAILURE,Mode.ACK_OWNER_LOSS).contains(mode);
+        boolean finalizing=Set.of(Mode.ACK_DELAY,Mode.ACK_FAILURE,Mode.ACK_OWNER_LOSS,Mode.ACK_CANCEL).contains(mode);
         var ackEntered=new CompletableFuture<Void>();var releaseAck=new CompletableFuture<Void>();
         var ackService=new JdbcOwnedInbox(dataSource,taskLeases,inbox,proof,audit,Clock.systemUTC(),e->{
             if(e.action().equals("event.checkpoint.observed")) {
@@ -173,7 +174,7 @@ class AtomicInboxCheckpointTest {
                         // Isolate the attempt fence: current owner, but the OLD reservation/attempt metadata.
                         InboxCheckpointMarker.install(listening.workflow(),task,reserved,replacement.claim());
                     } else if (mode == Mode.CANCEL) {
-                        move(row,InstanceStatus.CANCEL_REQUESTED,instance.id());
+                        row=move(row,InstanceStatus.CANCEL_REQUESTED,instance.id());
                     } else if (mode == Mode.TASK_HANDOVER) {
                         assertTrue(taskLeases.release(lease.claim()));
                         var replacement=taskLeases.acquire(wait.task(),"replacement-"+UUID.randomUUID(),Duration.ofSeconds(30)).orElseThrow();
@@ -215,6 +216,14 @@ class AtomicInboxCheckpointTest {
                             assertTrue(taskLeases.release(lease.claim()));
                             var replacement=taskLeases.acquire(wait.task(),"post-commit-owner",Duration.ofSeconds(30)).orElseThrow();
                             cleanup.add(replacement.claim());
+                        }
+                        if(mode==Mode.ACK_CANCEL) {
+                            row=move(row,InstanceStatus.CANCEL_REQUESTED,instance.id());
+                            releaseAck.complete(null);
+                            assertOnlyTheCancelledWorkflowIsHeld(gate,app,instance,row,next,completed);
+                            assertTrue(proof.consumed(wait,message),"the decision was consumed before the cancellation");
+                            assertEquals("ACKNOWLEDGED",deliveryState(wait));
+                            return;
                         }
                         releaseAck.complete(null);
                         if(mode!=Mode.ACK_DELAY) {
@@ -265,7 +274,15 @@ class AtomicInboxCheckpointTest {
                         assertTimeoutPreemptively(Duration.ofSeconds(10),()-> { while(!databaseExpired(lease)) Thread.sleep(10); });
                         blocker.commit(); blocker.close(); blocker=null;
                     }
-                    if (mode == Mode.COMMIT || mode==Mode.RESERVATION_WON_DEADLINE || mode==Mode.ACK_DELAY) {
+                    if (mode == Mode.CANCEL) {
+                        // An operator's cancellation reaches the registry before it reaches the engine.
+                        awaitHeld(gate);
+                        assertFalse(proof.consumed(wait,message));
+                        assertFalse(QuarkusTransaction.requiringNew().call(()->em.find(CompletedTaskEntity.class,key)!=null),
+                                "the refused checkpoint must roll back the real SDK task, not only our own row");
+                        assertOnlyTheCancelledWorkflowIsHeld(gate,app,instance,row,next,completed);
+                        assertFalse(proof.consumed(wait,message));
+                    } else if (mode == Mode.COMMIT || mode==Mode.RESERVATION_WON_DEADLINE || mode==Mode.ACK_DELAY) {
                         next.get(15,TimeUnit.SECONDS);
                         assertFalse(completed.isDone(),"observe the committed wait before SDK workflow-completion cleanup");
                         assertTrue(QuarkusTransaction.requiringNew().call(()->em.find(CompletedTaskEntity.class,key)!=null));
@@ -307,6 +324,32 @@ class AtomicInboxCheckpointTest {
                 }
             }
         }
+    }
+    private static void awaitHeld(PersistenceCommitGate gate) {
+        assertTimeoutPreemptively(Duration.ofSeconds(10),()-> {
+            while(gate.status().heldCalls()==0 && gate.status().healthy()) Thread.sleep(10);
+        });
+        assertTrue(gate.status().healthy(),()->"one cancelled workflow stopped all others: "+gate.status());
+    }
+    /** The cancelled workflow never continues, its engine cancellation still cleans up, and other workflows run on. */
+    private void assertOnlyTheCancelledWorkflowIsHeld(PersistenceCommitGate gate,WorkflowApplication app,WorkflowInstance instance,
+            InstanceRecord cancelling,CompletableFuture<Void> next,CompletableFuture<?> completed) throws Exception {
+        awaitHeld(gate);
+        assertThrows(TimeoutException.class,()->next.get(150,TimeUnit.MILLISECONDS));
+        assertFalse(completed.isDone());
+        assertTrue(instance.cancelFuture().get(10,TimeUnit.SECONDS));
+        move(cancelling,InstanceStatus.CANCELLED,instance.id());
+        QuarkusTransaction.requiringNew().run(()-> {
+            for(String table:List.of("WorkflowInstanceEntity","TaskInfoEntity")) {
+                Number count=(Number)em.createNativeQuery("select count(*) from "+table+" where applicationid=?1")
+                        .setParameter(1,app.id()).getSingleResult();
+                assertEquals(0,count.longValue(),"cancelled SDK state must be removed: "+table);
+            }
+        });
+        var successor=app.workflowDefinition(WorkflowReader.readWorkflowFromClasspath("lifecycle/cancel-successor.yaml"));
+        successor.instance(Map.of()).start().get(10,TimeUnit.SECONDS);
+        assertTrue(gate.status().healthy(),()->"cancellation cleanup failed: "+gate.status());
+        assertFalse(next.isDone(),"a cancelled workflow must not continue");
     }
     private String deliveryState(InboxWait wait) throws SQLException {
         try(var c=dataSource.getConnection();var s=c.prepareStatement("select state from inbox.delivery where tenant=? and instance_id=? and wait_key=?")) {

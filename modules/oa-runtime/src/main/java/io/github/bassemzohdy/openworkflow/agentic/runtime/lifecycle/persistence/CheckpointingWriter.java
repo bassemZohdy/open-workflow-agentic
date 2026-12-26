@@ -2,14 +2,16 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceWriter;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate.Operation.*;
 
 /** Wraps the actual JPA writer future, preserving SDK persistence/exclusion behavior in the existing customizer. */
-public final class CheckpointingWriter implements PersistenceInstanceWriter {
+public final class CheckpointingWriter implements PersistenceInstanceWriter, FailureRecords {
     private final PersistenceInstanceWriter delegate;
     private final PersistenceCommitGate gate;
     private final CheckpointCommitObserver observer;
@@ -33,7 +35,19 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter {
             return Objects.requireNonNull(action.get(),"actual checkpoint future").thenCompose(
                     __->Objects.requireNonNull(prepared.afterCommit(),"checkpoint finalization future"));
         }, () -> observer.committed(op, checkpoint),
-                () -> op == ABORTED || workflow.instanceData().status() != io.serverlessworkflow.impl.WorkflowStatus.CANCELLED);
+                () -> required(op, workflow, task));
+    }
+
+    /**
+     * Of a cancelled workflow, only the cleanup counts. When it has ended in another way, its steps do not count any more: one
+     * that ends now was given up before, because of a time limit.
+     */
+    private static boolean required(PersistenceCommitGate.Operation op, WorkflowContextData workflow, TaskContextData task) {
+        return switch (workflow.instanceData().status()) {
+            case CANCELLED -> op == ABORTED;
+            case COMPLETED, FAULTED -> task == null;
+            default -> true;
+        };
     }
     public CompletableFuture<Void> started(WorkflowContextData w) { return write(STARTED, w, null, () -> delegate.started(w)); }
     public CompletableFuture<Void> completed(WorkflowContextData w) { return write(COMPLETED, w, null, () -> delegate.completed(w)); }
@@ -44,5 +58,9 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter {
     public CompletableFuture<Void> taskRetried(WorkflowContextData w, TaskContextData t) { return write(TASK_RETRIED, w, t, () -> delegate.taskRetried(w, t)); }
     public CompletableFuture<Void> taskStarted(WorkflowContextData w, TaskContextData t) { return write(TASK_STARTED, w, t, () -> delegate.taskStarted(w, t)); }
     public CompletableFuture<Void> taskCompleted(WorkflowContextData w, TaskContextData t) { return write(TASK_COMPLETED, w, t, () -> delegate.taskCompleted(w, t)); }
+    /** A writer that does not know failures, such as the one for pending cancellations, never gets one. */
+    @Override public CompletableFuture<Void> failureHandled(WorkflowContextData w, TaskContextData t, int attempt, WorkflowError error, Instant next) {
+        return write(FAILURE_HANDLED, w, t, () -> ((FailureRecords) delegate).failureHandled(w, t, attempt, error, next));
+    }
     public void close() throws Exception { delegate.close(); }
 }

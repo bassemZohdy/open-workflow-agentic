@@ -8,6 +8,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PersistenceCommitGateTest {
     private static PersistenceCommitGate gate() { return new PersistenceCommitGate(Duration.ofSeconds(5), Clock.systemUTC()); }
@@ -111,6 +113,29 @@ class PersistenceCommitGateTest {
                 assertTrue(gate.commit(ABORTED,()->CompletableFuture.completedFuture(null),()->{}).isDone());
                 assertTrue(gate.commit(STARTED,()->CompletableFuture.completedFuture(null),()->{}).isDone());
             }
+        }
+    }
+
+    /** The registry records a cancellation before the SDK hears of it, and the SDK ends a step by its time limit only later. */
+    @ParameterizedTest
+    @ValueSource(classes = {CancelledCheckpointException.class, OverdueCheckpointException.class, LateStepException.class})
+    void aCheckpointThatIsRefusedAsObsoleteHoldsOnlyItsOwnStage(Class<? extends ObsoleteCheckpointException> kind)
+            throws Exception {
+        ObsoleteCheckpointException obsolete = kind.getConstructor().newInstance();
+        Supplier<CompletableFuture<Void>> late = () -> CompletableFuture.failedFuture(
+                new CompletionException(new IllegalStateException("rolled back", obsolete)));
+        Supplier<CompletableFuture<Void>> immediate = () -> { throw obsolete; };
+        try (var gate = gate()) {
+            for (var refused : java.util.List.of(late, immediate)) {
+                long held = gate.status().heldCalls();
+                var stage = gate.commit(TASK_COMPLETED, refused, () -> fail("a refused checkpoint is not a commit"));
+                assertFalse(stage.isDone()); assertEquals(held + 1, gate.status().heldCalls());
+                assertTrue(gate.status().healthy()); assertEquals(0, gate.status().inFlight());
+                assertTrue(gate.commit(STARTED, () -> CompletableFuture.completedFuture(null), () -> {}).isDone());
+            }
+            // Cleanup of cancelled work is still required: its failure is never excused by a cancellation.
+            assertFalse(gate.commit(ABORTED, late, () -> fail("no commit")).isDone());
+            assertFalse(gate.status().healthy());
         }
     }
 

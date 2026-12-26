@@ -1,0 +1,25 @@
+# Handles the error of its service, whatever it is.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: caught
+  version: '1.0.0'
+do:
+  - attempt:
+      try:
+        - ask:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "ask" }
+              body: {}
+      catch:
+        do:
+          - tell:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ ($workflow.input.other // $workflow.input.service) + "tell" }
+                body: "${ { status: $error.status, kind: ($error.type | split(\"/\") | last) } }"

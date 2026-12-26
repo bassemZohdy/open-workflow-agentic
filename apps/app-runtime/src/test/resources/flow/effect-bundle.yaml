@@ -1,0 +1,32 @@
+# The step that fails comes after a group with a loop. The next attempt runs all of it again.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: bundle
+  version: '1.0.0'
+do:
+  - bundle:
+      try:
+        - group:
+            do:
+              - gifts:
+                  for: { each: gift, in: '${ [range(2)] }' }
+                  do:
+                    - gift:
+                        call: http
+                        with:
+                          method: post
+                          endpoint:
+                            uri: ${ $workflow.input.service + "gift" }
+                          body: { order: 7 }
+        - ship:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "ship" }
+              body: { order: 7 }
+      catch:
+        retry:
+          delay: { milliseconds: 50 }
+          limit: { attempt: { count: 3 } }

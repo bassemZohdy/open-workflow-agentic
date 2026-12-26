@@ -7,6 +7,7 @@ import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Alternative;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +38,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean hasDefinition(DefinitionRef definition) {
         return real.hasDefinition(definition);
+    }
+
+    @Override
+    public Optional<Duration> timeLimit(DefinitionRef definition) {
+        return real.timeLimit(definition);
     }
 
     @Override
@@ -72,6 +78,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     }
 
     @Override
+    public boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return real.prepareAgain(definition, engineInstanceId, input);
+    }
+
+    @Override
     public Optional<ActiveInstance> activeInstance(DefinitionRef definition, String engineInstanceId) {
         return real.activeInstance(definition, engineInstanceId);
     }
@@ -94,6 +105,11 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     @Override
     public boolean cancel(DefinitionRef definition, String engineInstanceId) {
         return real.cancel(definition, engineInstanceId);
+    }
+
+    @Override
+    public boolean end(DefinitionRef definition, String engineInstanceId) {
+        return real.end(definition, engineInstanceId);
     }
 
     /** Resets the counters, the pending failures and any held prepare. */

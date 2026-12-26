@@ -1,0 +1,27 @@
+# Sends three reminders with the same step. The steps go back to it.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: remind
+  version: '1.0.0'
+do:
+  - begin:
+      set: { sent: 0 }
+      export:
+        as: { sent: 0 }
+  - remind:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "remind" }
+        body: { order: 7 }
+      export:
+        as: '${ { sent: ($context.sent + 1) } }'
+  - enough:
+      switch:
+        - more:
+            when: ${ $context.sent < 3 }
+            then: remind
+        - done:
+            then: end

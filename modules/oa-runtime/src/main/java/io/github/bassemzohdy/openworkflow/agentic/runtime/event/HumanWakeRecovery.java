@@ -15,7 +15,7 @@ import java.util.Objects;
 import java.util.Optional;
 import javax.sql.DataSource;
 
-/** Explicit isolated-schema reader for retained recovery data; it is not an authorization or a dispatch service. */
+/** Reads retained decisions and their wake state for recovery; it is not an authorization or a dispatch service. */
 public final class HumanWakeRecovery {
     public enum State { BLOCKED, STAGED, CHECKPOINTED, ACKNOWLEDGED, TERMINAL }
     public static final class Retained {
@@ -40,7 +40,7 @@ public final class HumanWakeRecovery {
         Checks.requireText("tenant", tenant, 256);
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("scan limit must be between 1 and 100");
         return Transactions.inTransaction(dataSource, c -> {
-            String sql = "select decision_id from human_proposal.decision where tenant=?"
+            String sql = "select decision_id from human.decision where tenant=?"
                     + (after == null ? "" : " and decision_id>?") + " order by decision_id limit ?";
             try (var q = c.prepareStatement(sql)) {
                 q.setString(1, tenant);
@@ -86,7 +86,7 @@ public final class HumanWakeRecovery {
     }
     private static Optional<DecisionRow> readDecision(Connection c,String tenant,Ulid id) throws SQLException {
         try(var q=c.prepareStatement("select task_id,expected_version,actor_id,outcome,content,fingerprint,instance_id,wait_key "
-                +"from human_proposal.decision where tenant=? and decision_id=?")) {
+                +"from human.decision where tenant=? and decision_id=?")) {
             q.setString(1,tenant);q.setString(2,id.value());
             try(var r=q.executeQuery()) {
                 if(!r.next())return Optional.empty();
@@ -100,12 +100,14 @@ public final class HumanWakeRecovery {
         }
     }
     private static boolean stageExists(Connection c,String tenant,Ulid decision) throws SQLException {
-        try(var q=c.prepareStatement("select 1 from human_proposal.wake_stage where tenant=? and decision_id=?")) {
+        try(var q=c.prepareStatement("select 1 from human.wake_stage where tenant=? and decision_id=?")) {
             q.setString(1,tenant);q.setString(2,decision.value());try(var r=q.executeQuery()){return r.next();}
         }
     }
+    /** A registered wait whose time has passed can never bind a decision again, although nobody has marked it yet. */
     private static String delivery(Connection c,InboxWait wait) throws SQLException {
-        try(var q=c.prepareStatement("select state,identity_digest from inbox.delivery where tenant=? and instance_id=? and wait_key=? for update")) {
+        try(var q=c.prepareStatement("select case when state='REGISTERED' and deadline<=clock_timestamp() then 'EXPIRED' "
+                +"else state end,identity_digest from inbox.delivery where tenant=? and instance_id=? and wait_key=? for update")) {
             q.setString(1,wait.tenant());q.setString(2,wait.instanceId().value());q.setString(3,wait.key());
             try(var r=q.executeQuery()) {
                 if(!r.next()||!wait.digest().equals(r.getString(2)))throw new IllegalStateException("human wake delivery identity differs");

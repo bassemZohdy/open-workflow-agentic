@@ -29,7 +29,9 @@ import org.jboss.logging.Logger;
  * bean in deployments that do not otherwise inject it.
  *
  * <p>The listener only reports. An exception here would reach the engine's thread, so each handler catches and logs
- * failures; the reconciler retries locally buffered cancellation events; process loss can still lose the evidence.
+ * failures. A report that does not arrive is not lost: the engine records how it ended a workflow together with the deletion
+ * of its own records ({@link EngineEnd}), and the reconciler applies that later. It also retries the cancellations that are
+ * buffered here, which is sooner.
  */
 @Singleton
 @Unremovable
@@ -37,8 +39,8 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
 
     private static final Logger LOG = Logger.getLogger(FlowEngineObserver.class);
 
-    // Best-effort local retry only: a process crash can still lose these reports. Bounded to avoid an
-    // unbounded heap when the registry is unavailable; durable outcome recovery remains a separate requirement.
+    // Only a quicker way: a process crash loses these reports, and the recorded end then takes their place. Bounded to
+    // avoid an unbounded heap when the registry is unavailable.
     private static final int MAX_PENDING_CANCELLATIONS = 1024;
     private final Set<String> pendingCancellations = new LinkedHashSet<>();
     private final EngineStatusSync sync;
@@ -72,13 +74,7 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
             LOG.debug("ignoring SDK timeout produced by a cancelled task; awaiting the cancellation report");
             return;
         }
-        // The registry keeps no reason for a fault; the engine's cause goes to the log, truncated.
-        Throwable cause = event.cause();
-        if (cause != null) {
-            String text = String.valueOf(cause.getMessage());
-            LOG.warnf("engine instance faulted: %s: %s", cause.getClass().getName(),
-                    text.length() > 300 ? text.substring(0, 300) : text);
-        }
+        // The registry keeps no reason for a fault. WorkflowLog writes one.
         report(event, EngineStatus.FAULTED);
     }
 
@@ -96,7 +92,7 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
                 if (pendingCancellations.size() < MAX_PENDING_CANCELLATIONS || pendingCancellations.contains(id)) {
                     pendingCancellations.add(id);
                 } else {
-                    LOG.errorf("cancellation retry buffer full; outcome for %s needs durable recovery", id);
+                    LOG.errorf("cancellation retry buffer full; the reconciler reads the recorded end of %s", id);
                 }
             }
         }
@@ -125,7 +121,8 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
         }
     }
 
-    private static boolean cancellationWrappedAsTimeout(Throwable cause) {
+    /** Whether the SDK made this failure out of the cancellation of a step that has a time limit. */
+    public static boolean cancellationWrappedAsTimeout(Throwable cause) {
         if (!(cause instanceof WorkflowException workflow) || workflow.getWorkflowError() == null
                 || !"https://serverlessworkflow.io/spec/1.0.0/errors/timeout".equals(workflow.getWorkflowError().type()))
             return false;

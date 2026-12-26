@@ -195,13 +195,13 @@ public class JdbcEffectLedger implements EffectLedger {
                 if (!r.next()) throw new IllegalStateException("committed effect intent is missing");
                 Prepared stored = prepared(r);
                 if (fingerprint != null && !purpose.equals(r.getString("purpose"))) {
-                    throw new IllegalStateException("ordinary effect and compensation identities cannot be reused");
+                    throw new EffectConflictException("ordinary effect and compensation identities cannot be reused");
                 }
                 if (!stored.effect().target().equals(intent.target())) {
-                    throw new IllegalStateException("effect key is already bound to another target");
+                    throw new EffectConflictException("effect key is already bound to another target");
                 }
                 if (fingerprint != null && !fingerprint.equals(r.getString("request_fingerprint"))) {
-                    throw new IllegalStateException("effect key is bound to another or unverified request");
+                    throw new EffectConflictException("effect key is bound to another or unverified request");
                 }
                 if(inserted==1) {
                     var initial=journal(c,intent.key(),null,EffectState.INTENDED,"effect.intended");
@@ -479,6 +479,11 @@ public class JdbcEffectLedger implements EffectLedger {
 
     public static class EffectBusyException extends RuntimeException {
         public EffectBusyException() { super("effect is being handled by another worker; retry later with the same key"); }
+    }
+
+    /** The key stands for something else. No later attempt with it can succeed. */
+    public static class EffectConflictException extends IllegalStateException {
+        public EffectConflictException(String message) { super(message); }
     }
 
     private static Prepared locked(Connection c, EffectKey key) throws SQLException {

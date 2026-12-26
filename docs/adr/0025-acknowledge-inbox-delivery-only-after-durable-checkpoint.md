@@ -142,3 +142,10 @@ The qualifier-corrected #41 head499550a passed full CI39354335254, including
 CheckpointBindingTest proving the guarded writer/original reader in the real
 application. No test was removed. Loop/parallel consumption, persisted signal
 ACK, replay and complete T13 remain open; this ADR stays Proposed.
+
+### Implementation status on 2026-12-25
+
+The protocol is in use for human decisions ([ADR 0029](0029-decide-human-tasks-in-one-durable-service.md)) and for the
+events of approved producers ([ADR 0031](0031-answer-listens-for-approved-producers-only-from-the-inbox.md)). The
+[WP-107 handoff](../handoffs/claude/WP-107-event-delivery.md) names the test for each case of the table above. The
+failed compensation is still open, and so are T13 and an independent review. The proposed status is unchanged.

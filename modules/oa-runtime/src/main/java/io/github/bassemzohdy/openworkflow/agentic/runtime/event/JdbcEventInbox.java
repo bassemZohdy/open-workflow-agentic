@@ -41,6 +41,21 @@ public class JdbcEventInbox {
     public record Received(InboxMessage message, Instant retainUntil, boolean created) { }
     public record Candidate(long sequence, InboxMessage message) { }
 
+    /** A new event came for an instance that has ended or is about to end, so no step can take it. Nothing was stored. */
+    public static final class LateEventException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        LateEventException() { super("the instance takes no new events"); }
+    }
+
+    /** The tenant used this source and id before, for other content or for something else. */
+    public static final class UsedEventException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        UsedEventException() { super("event source/id is bound to different content or routing"); }
+    }
+
+    /** What the inbox knows about an event for good, also when its content is gone. */
+    record Receipt(Ulid instance, String fingerprint) { }
+
     @Inject
     public JdbcEventInbox(DataSource dataSource) { this(dataSource, Clock.systemUTC()); }
     public JdbcEventInbox(DataSource dataSource, Clock clock) {
@@ -125,7 +140,11 @@ public class JdbcEventInbox {
         });
     }
 
-    /** Duplicate receipt never changes the original payload, route or retention deadline. */
+    /**
+     * Duplicate receipt never changes the original payload, route or retention deadline.
+     *
+     * @throws LateEventException a new event for an instance that has ended or is about to end; a duplicate is still found
+     */
     public Received receive(InboxMessage message, Instant retainUntil) {
         return receive(message, retainUntil, () -> {});
     }
@@ -135,7 +154,9 @@ public class JdbcEventInbox {
         validateReceipt(message, retainUntil);
         Objects.requireNonNull(beforeCommit, "beforeCommit");
         return Transactions.inTransaction(dataSource, c -> {
+            String status = status(c, message.tenant(), message.instanceId());
             Received received = receiveValidated(c, message, retainUntil);
+            if (received.created() && !status.equals("STARTING") && !listens(status)) throw new LateEventException();
             beforeCommit.run();
             return received;
         });
@@ -143,11 +164,28 @@ public class JdbcEventInbox {
 
     /**
      * Internal transaction seam: caller owns the connection and must commit or roll back all related work. It does not
-     * authorize a producer, match a wait, deliver a callback or prove a checkpoint. No endpoint uses this seam.
+     * authorize a producer, match a wait, deliver a callback or prove a checkpoint. {@link EventStarts} uses it to store an
+     * event together with the instance that it starts.
      */
     Received receiveInTransaction(Connection connection, InboxMessage message, Instant retainUntil) throws SQLException {
         validateReceipt(message, retainUntil);
+        Objects.requireNonNull(connection, "connection");
+        if (connection.getAutoCommit()) throw new IllegalArgumentException("an existing transaction is required");
+        status(connection, message.tenant(), message.instanceId());
         return receiveValidated(connection, message, retainUntil);
+    }
+
+    /** The receipt of an event with this source and id; empty if there was none, or if it has been deleted. */
+    Optional<Receipt> receipt(String tenant, String source, String eventId) {
+        return Transactions.inTransaction(dataSource, c -> {
+            try (PreparedStatement s = c.prepareStatement("select instance_id, fingerprint from inbox.message "
+                    + "where tenant=? and source=? and event_id=?")) {
+                s.setString(1, tenant); s.setString(2, source); s.setString(3, eventId);
+                try (ResultSet r = s.executeQuery()) {
+                    return r.next() ? Optional.of(new Receipt(Ulid.parse(r.getString(1)), r.getString(2))) : Optional.empty();
+                }
+            }
+        });
     }
 
     private void validateReceipt(InboxMessage message, Instant retainUntil) {
@@ -162,11 +200,8 @@ public class JdbcEventInbox {
         } catch (JsonProcessingException invalid) { throw new IllegalArgumentException("event data must be JSON", invalid); }
     }
 
+    /** The caller holds the lock of the target instance, also for a duplicate receipt. */
     private Received receiveValidated(Connection connection, InboxMessage message, Instant retainUntil) throws SQLException {
-        Objects.requireNonNull(connection, "connection");
-        if (connection.getAutoCommit()) throw new IllegalArgumentException("an existing transaction is required");
-        // Locks the target instance before the inbox, including on duplicate receipt.
-        status(connection, message.tenant(), message.instanceId());
         int inserted;
         try (PreparedStatement s = connection.prepareStatement("""
                 insert into inbox.message (tenant, source, event_id, type, instance_id, correlation_key,
@@ -183,9 +218,7 @@ public class JdbcEventInbox {
             identity(s, message);
             try (ResultSet r = s.executeQuery()) {
                 if (!r.next()) throw new IllegalStateException("committed inbox message missing");
-                if (!message.fingerprint().equals(r.getString(1))) {
-                    throw new IllegalStateException("event source/id is bound to different content or routing");
-                }
+                if (!message.fingerprint().equals(r.getString(1))) throw new UsedEventException();
                 return new Received(message, r.getTimestamp(2).toInstant(), inserted == 1);
             }
         }
@@ -296,7 +329,7 @@ public class JdbcEventInbox {
     /** Shares the owning task's transaction; predicates were evaluated before entry, never under these locks. */
     Optional<InboxMessage> matchCandidate(Connection c,InboxWait wait,InboxMessage candidate) throws SQLException {
         requireCandidate(wait,candidate);
-            if (!status(c,wait.tenant(),wait.instanceId()).equals("WAITING")) return Optional.empty();
+            if (!listens(status(c,wait.tenant(),wait.instanceId()))) return Optional.empty();
             try(var s=c.prepareStatement("select identity_digest,state,deadline from inbox.delivery "
                     + "where tenant=? and instance_id=? and wait_key=? for update")) {
                 route(s,wait.tenant(),wait.instanceId(),wait.key());
@@ -348,6 +381,15 @@ public class JdbcEventInbox {
             }
     }
 
+    /**
+     * Whether an event can reach a step of an instance with this status. While one branch waits, another branch can keep the
+     * instance RUNNING. Whoever delivers the event holds the listener of the step, so the status does not have to say that
+     * somebody listens.
+     */
+    static boolean listens(String status) {
+        return status.equals("WAITING") || status.equals("RUNNING");
+    }
+
     private static void requireCandidate(InboxWait wait,InboxMessage candidate) {
         Objects.requireNonNull(wait);Objects.requireNonNull(candidate);
         if(!candidate.tenant().equals(wait.tenant()) || !candidate.instanceId().equals(wait.instanceId())
@@ -379,7 +421,7 @@ public class JdbcEventInbox {
     private static void route(PreparedStatement s, String tenant, Ulid instance, String key) throws SQLException {
         s.setString(1, tenant); s.setString(2, instance.value()); s.setString(3, key);
     }
-    private static InboxMessage read(ResultSet r) throws SQLException {
+    static InboxMessage read(ResultSet r) throws SQLException {
         return new InboxMessage(r.getString("tenant"), r.getString("source"), r.getString("event_id"),
                 r.getString("type"), Ulid.parse(r.getString("instance_id")), r.getString("correlation_key"),
                 r.getString("data_json"));

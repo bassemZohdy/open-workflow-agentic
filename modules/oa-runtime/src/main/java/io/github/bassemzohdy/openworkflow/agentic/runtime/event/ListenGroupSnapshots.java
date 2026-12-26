@@ -22,8 +22,8 @@ public class ListenGroupSnapshots {
     // SDK mixins preserve union values; its default disables empty arrays, which would erase valid ANY [].
     private static final ObjectMapper JSON=io.serverlessworkflow.api.WorkflowFormat.JSON.mapper().copy()
             .enable(SerializationFeature.WRITE_EMPTY_JSON_ARRAYS).disable(SerializationFeature.INDENT_OUTPUT);
-    private final EventIngressSettings settings;
-    @Inject public ListenGroupSnapshots(EventIngressSettings settings) {this.settings=Objects.requireNonNull(settings);}
+    private final ProducerBindings producers;
+    @Inject public ListenGroupSnapshots(EventIngressSettings settings) {producers=new ProducerBindings(settings);}
 
     public record Prepared(InboxListenGroup group,String snapshot) {
         public Prepared {
@@ -63,7 +63,7 @@ public class ListenGroupSnapshots {
             }
         }
         var snapshot=new TreeMap<String,Object>();snapshot.put("format","oa.inbox.listen-snapshot.v1");snapshot.put("task",ast);
-        snapshot.put("producers",EventIngress.producerSnapshot(settings,row.tenant(),row.definition().definitionId()));
+        snapshot.put("producers",producers.snapshot(row.tenant(),row.definition().definitionId()));
         snapshot.put("correlation",parameters);
         String text=canonical(JSON.valueToTree(snapshot));
         var group=new InboxListenGroup(task,data.strategy(),data.filters(),stop,stopping,expression,

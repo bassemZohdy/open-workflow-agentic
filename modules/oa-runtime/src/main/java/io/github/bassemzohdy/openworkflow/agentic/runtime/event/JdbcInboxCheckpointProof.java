@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancelledCheckpointException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.*;
@@ -27,9 +28,12 @@ public class JdbcInboxCheckpointProof implements InboxCheckpointProof {
                         + "where tenant=? and id=? for update")) {
                     s.setString(1,w.tenant()); s.setString(2,w.instanceId().value());
                     try (var r = s.executeQuery()) {
-                        if (!r.next() || !(r.getString(1).equals("WAITING") || r.getString(1).equals("RUNNING"))
-                                || !r.getString(2).equals(w.namespace()+"/"+w.definition()) || !r.getString(3).equals(w.version())
+                        if (!r.next() || !r.getString(2).equals(w.namespace()+"/"+w.definition()) || !r.getString(3).equals(w.version())
                                 || !w.engineInstanceId().equals(r.getString(4))) {
+                            throw new IllegalStateException("checkpoint lost instance authority");
+                        }
+                        if (JdbcInboxTaskLease.cancelled(r.getString(1))) throw new CancelledCheckpointException();
+                        if (!(r.getString(1).equals("WAITING") || r.getString(1).equals("RUNNING"))) {
                             throw new IllegalStateException("checkpoint lost instance authority");
                         }
                     }

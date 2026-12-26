@@ -22,6 +22,8 @@
     <!-- Operations endpoints of the deployable -->
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-micrometer-registry-prometheus</artifactId></dependency>
+    <!-- Off by default: quarkus.log.console.json.enabled. -->
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-logging-json</artifactId></dependency>
 
     <!-- Tests: boot the whole application against Postgres on localhost:5432 -->
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-junit5</artifactId><scope>test</scope></dependency>

@@ -1,0 +1,59 @@
+# Two departments check a document at the same time, and a person approves it. The departments send events of the same type,
+# so their steps have different names.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: checks
+  version: '1.0.0'
+do:
+  - together:
+      fork:
+        branches:
+          - legal:
+              do:
+                - legalCheck:
+                    listen:
+                      to:
+                        one:
+                          with:
+                            type: document.checked
+                - carryOut:
+                    call: http
+                    with:
+                      method: post
+                      endpoint:
+                        uri: ${ $workflow.input.effectUrl }
+                      body:
+                        mode: ${ "legal " + .[0].result }
+          - finance:
+              do:
+                - financeCheck:
+                    listen:
+                      to:
+                        one:
+                          with:
+                            type: document.checked
+                - carryOut:
+                    call: http
+                    with:
+                      method: post
+                      endpoint:
+                        uri: ${ $workflow.input.effectUrl }
+                      body:
+                        mode: ${ "finance " + .[0].result }
+          - person:
+              do:
+                - ask:
+                    listen:
+                      to:
+                        one:
+                          with:
+                            type: io.openworkflow.human.decision.v1
+                - carryOut:
+                    call: http
+                    with:
+                      method: post
+                      endpoint:
+                        uri: ${ $workflow.input.effectUrl }
+                      body:
+                        mode: ${ "person " + .[0].outcome }

@@ -194,6 +194,18 @@ public class RegistryScan {
                 statement -> statement.setString(1, instanceId), rs -> rs.getTimestamp(1).toInstant()).stream().findFirst();
     }
 
+    /** How the engine ended this workflow. Empty if it has not ended it, or if the registry was told in the usual way. */
+    public Optional<EngineEnd> engineEnd(String instanceId) {
+        return query("select engine_end from task.instance where id = ? and engine_end is not null",
+                statement -> statement.setString(1, instanceId), rs -> EngineEnd.valueOf(rs.getString(1))).stream().findFirst();
+    }
+
+    /** Whether the engine's id of this workflow was recorded and the engine has not begun it: none of its steps has run. */
+    public boolean isPrepared(String instanceId) {
+        return !query("select 1 from task.instance where id = ? and engine_start = 'PREPARED'",
+                statement -> statement.setString(1, instanceId), rs -> true).isEmpty();
+    }
+
     /** The registry row that holds this engine instance, if any. */
     public Optional<Ref> byEngineInstanceId(String engineInstanceId) {
         List<Ref> rows = query("select id, tenant from task.instance where engine_instance_id = ?", statement ->
@@ -222,14 +234,16 @@ public class RegistryScan {
      * Agent runs recorded in RUNNING or RESUMING whose lease is missing or ended before {@code now}. A run without a
      * live lease belongs to a process that is gone, or to none (ADR 0023, decision 7; see {@link AgentRunPolicy}).
      */
-    public List<AgentRun> agentRunsWithoutLiveLease(Instant now, int limit) {
+    public List<AgentRun> agentRunsWithoutLiveLease(Instant now, String after, int limit) {
         return query("""
                 select id, instance_id, status, bridge, lease_until from task.agent_task
                  where status in ('RUNNING', 'RESUMING') and (lease_until is null or lease_until < ?)
+                   and id > ?
                  order by id limit ?
                 """, statement -> {
             statement.setTimestamp(1, Timestamp.from(now));
-            statement.setInt(2, limit);
+            statement.setString(2, after);
+            statement.setInt(3, limit);
         }, rs -> new AgentRun(rs.getString("id"), rs.getString("instance_id"),
                 AgentTaskStatus.valueOf(rs.getString("status")), rs.getString("bridge"),
                 rs.getTimestamp("lease_until") == null ? null : rs.getTimestamp("lease_until").toInstant()));

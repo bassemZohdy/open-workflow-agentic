@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -7,7 +8,8 @@ import java.util.Optional;
 /**
  * The workflow engine as the lifecycle sees it (ADR 0019): it executes a pinned definition and nothing else. Start is
  * two steps so that the engine's instance id can be recorded before the engine runs anything. A crash between the two
- * steps leaves a registry row with a known id and no engine work, which the reconciler (WP-105c) can repair.
+ * steps leaves a registry row with a known id and no engine work, which the reconciler (WP-105c) can repair with
+ * {@link #prepareAgain}.
  *
  * <p><b>Failure semantics.</b> {@link #hasDefinition} is false for an unknown pinned version. {@link #prepare} and
  * {@link EngineLaunch#start()} throw on failure; a caller must treat a throw as "not confirmed", never as "started
@@ -21,6 +23,12 @@ public interface WorkflowEngine {
 
     /** True when this engine holds the pinned definition version. */
     boolean hasDefinition(DefinitionRef definition);
+
+    /**
+     * How long an instance of this definition may take from its creation on; empty without a limit. It has no default, because
+     * an engine that does not tell its limits would let such workflows run for any time.
+     */
+    Optional<Duration> timeLimit(DefinitionRef definition);
 
     /**
      * Creates the engine instance for the input and gives it its id. It does not start the instance.
@@ -47,6 +55,18 @@ public interface WorkflowEngine {
         default boolean discard() {
             return false;
         }
+    }
+
+    /**
+     * Prepares an instance again whose start a crash interrupted (WP-109). It keeps the id that it was given then, because the
+     * registry and everything else refers to it. The engine holds it afterwards like a restored one, and
+     * {@link #startRestored} starts it. The caller has to know that the engine had not begun it, so that none of its steps has
+     * run, and that no other process holds it.
+     *
+     * @return false if the engine holds the instance, does not hold its definition, or does not tell when it begins one
+     */
+    default boolean prepareAgain(DefinitionRef definition, String engineInstanceId, Map<String, Object> input) {
+        return false;
     }
 
     /** An instance the engine holds in memory, with its status as the engine reports it. */
@@ -85,6 +105,19 @@ public interface WorkflowEngine {
      * accepted the request, not that the instance is gone. The registry learns the outcome from the engine's report.
      */
     default boolean cancel(DefinitionRef definition, String engineInstanceId) {
+        return false;
+    }
+
+    /**
+     * Ends an instance that was not started in this process, so that none of its steps runs (WP-109). The engine cancels
+     * only what was started; it refuses {@link #cancel} for an instance that is held back after a restart, and it does not
+     * hold one that it could not restore or whose start it never stored. It reports this end like a cancel. The caller has
+     * to know that the instance has not ended before and that no other process runs it.
+     *
+     * @return false if the instance is started or is being started, if {@link #cancel} works for it before its start, or if
+     *         the engine does not hold its definition
+     */
+    default boolean end(DefinitionRef definition, String engineInstanceId) {
         return false;
     }
 }

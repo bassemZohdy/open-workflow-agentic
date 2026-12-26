@@ -21,5 +21,8 @@ class EventIngressUnavailablePolicyTest {
         given().auth().oauth2(EventIngressApiTest.token("alice", EventIngressApiTest.TENANT, "oa.events.receive"))
                 .contentType(StructuredEvent.CONTENT_TYPE).body(EventIngressApiTest.event("one", "urn:test:orders", "{}"))
                 .post(EventIngressApiTest.path(UlidGenerator.shared().next().value(), "wait-1")).then().statusCode(503);
+        given().auth().oauth2(EventIngressApiTest.token("alice", EventIngressApiTest.TENANT, "oa.events.start"))
+                .contentType(StructuredEvent.CONTENT_TYPE).body(EventIngressApiTest.event("two", "urn:test:orders", "{}"))
+                .post("/events").then().statusCode(503);
     }
 }

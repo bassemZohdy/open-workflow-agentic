@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.api.ProblemDetail;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import jakarta.ws.rs.NotFoundException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,14 @@ class ProblemDetailMapperTest {
         assertEquals(500, problem.status());
         assertEquals(ProblemDetailMapper.GENERIC_SERVER_DETAIL, problem.detail());
         assertFalse(problem.detail().contains("password"));
+    }
+
+    @Test
+    void aDatabaseThatIsNotAvailableIsNoFaultOfTheRequest() {
+        ProblemDetail problem = ProblemDetailMapper.toProblem(new StoreUnavailableException("db password is wrong", null));
+        assertEquals(503, problem.status());
+        assertEquals("Service Unavailable", problem.title());
+        assertEquals("the database is not available; send the same request again", problem.detail());
     }
 
     @Test

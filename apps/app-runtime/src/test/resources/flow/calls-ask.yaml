@@ -1,0 +1,20 @@
+# Asks a service and tells what the answer was.
+document:
+  dsl: '1.0.0'
+  namespace: load-test
+  name: ask
+  version: '1.0.0'
+do:
+  - ask:
+      call: http
+      with:
+        method: get
+        endpoint:
+          uri: ${ $workflow.input.service + "ask" }
+  - tell:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "tell" }
+        body: "${ { got: . } }"

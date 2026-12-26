@@ -17,9 +17,6 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowOwnerCoordinator;
 import io.serverlessworkflow.impl.persistence.PersistenceWorkflowInfo;
-import io.serverlessworkflow.impl.persistence.PersistenceTaskInfo;
-import io.serverlessworkflow.impl.persistence.CompletedTaskInfo;
-import io.serverlessworkflow.impl.persistence.RetriedTaskInfo;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceWriter;
 import io.serverlessworkflow.impl.persistence.WorkflowPersistenceListener;
 import io.serverlessworkflow.impl.lifecycle.WorkflowCancelledEvent;
@@ -27,27 +24,18 @@ import io.serverlessworkflow.impl.LifecycleEventsUtils;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 
-import io.serverlessworkflow.api.types.TryTask;
-import io.serverlessworkflow.impl.TaskContext;
-import io.serverlessworkflow.impl.WorkflowContext;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowInstance;
 import io.serverlessworkflow.impl.WorkflowModel;
-import io.serverlessworkflow.impl.WorkflowMutableInstance;
 import io.serverlessworkflow.impl.WorkflowStatus;
-import io.serverlessworkflow.impl.executors.TransitionInfo;
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
 
 /**
  * Opt-in restore implementation adapted from the pinned SDK's WorkflowPersistenceInstance (Apache-2.0).
  * Pending cancellation prevents stale starts immediately, but only publishes CANCELLED after the checkpoint writer
  * confirms removal. No registry identity or cross-replica lease is established here. This is not production wiring.
  */
-public final class CancellableRestoredWorkflowInstance extends WorkflowMutableInstance {
+public final class CancellableRestoredWorkflowInstance extends RestoredWorkflowInstance {
   private final Object lifecycle = new Object();
   private final PersistenceInstanceWriter cancellationWriter;
   private final CancellablePersistenceReader reader;
@@ -57,9 +45,6 @@ public final class CancellableRestoredWorkflowInstance extends WorkflowMutableIn
   private volatile boolean pendingCancellationRequested;
   private boolean removalAcknowledged;
   private CompletableFuture<Boolean> pendingCancellation;
-
-  private final PersistenceWorkflowInfo info;
-  private Set<String> userMetaKeys = new HashSet<>();
 
   static WorkflowInstance of(WorkflowDefinition definition, PersistenceWorkflowInfo info,
                              PersistenceInstanceWriter writer, CancellablePersistenceReader reader,
@@ -78,20 +63,10 @@ public final class CancellableRestoredWorkflowInstance extends WorkflowMutableIn
   private CancellableRestoredWorkflowInstance(WorkflowDefinition definition, PersistenceWorkflowInfo info,
                                                PersistenceInstanceWriter writer, CancellablePersistenceReader reader,
                                                CancellablePersistenceReader.OwnerStarter ownerStarter) {
-    super(definition, info.id(), info.input());
+    super(definition, info);
     this.cancellationWriter = Objects.requireNonNull(writer, "writer");
     this.reader = Objects.requireNonNull(reader, "reader");
     this.ownerStarter = ownerStarter;
-    this.info = info;
-    info.tasks()
-        .forEach(
-            (k, v) -> {
-              if (v instanceof CompletedTaskInfo task) {
-                iterationsMap.put(k, task.iteration());
-              }
-            });
-    this.startedAt = info.startedAt();
-    additionalObjects.putAll(info.metadata());
   }
 
   @Override
@@ -149,19 +124,6 @@ public final class CancellableRestoredWorkflowInstance extends WorkflowMutableIn
       if (failure instanceof Error fatal) throw fatal;
       return attempt;
     }
-  }
-
-  private CompletableFuture<WorkflowModel> startRestoredExecution() {
-    return startExecution(
-        () -> {
-          if (info.status() == WorkflowStatus.SUSPENDED) {
-            setSuspended();
-            setStatus(WorkflowStatus.SUSPENDED);
-          } else {
-            setStatus(WorkflowStatus.RUNNING);
-          }
-          return CompletableFuture.completedFuture(null);
-        });
   }
 
   @Override
@@ -235,81 +197,6 @@ public final class CancellableRestoredWorkflowInstance extends WorkflowMutableIn
       });
     } catch (RuntimeException failure) {
       pendingCancellation.completeExceptionally(failure);
-    }
-  }
-
-  @Override
-  public void restoreContext(WorkflowContext workflow, TaskContext context) {
-    if (info.tasks().isEmpty()) {
-      return;
-    }
-    PersistenceTaskInfo taskInfo = info.tasks().remove(context.position().jsonPointer());
-    if (taskInfo == null) {
-      return;
-    }
-    if (taskInfo instanceof CompletedTaskInfo completedTaskInfo) {
-      context.output(completedTaskInfo.model());
-      context.completedAt(completedTaskInfo.instant());
-      context.transition(
-          new TransitionInfo(
-              completedTaskInfo.nextPosition() == null
-                  ? null
-                  : workflow.definition().taskExecutor(completedTaskInfo.nextPosition()),
-              completedTaskInfo.isEndNode()));
-      workflow.context(completedTaskInfo.context());
-    } else if (taskInfo instanceof RetriedTaskInfo retriedTaskInfo) {
-      if (context.retryAttempt() == 0) {
-        context.retryAttempt(retriedTaskInfo.retryAttempt());
-      }
-      Optional<TaskContext> searchContext = context.parent();
-      while (searchContext.isPresent()) {
-        TaskContext tryContext = searchContext.orElseThrow();
-        if (tryContext.task() instanceof TryTask) {
-          if (tryContext.tryRetryCount().isEmpty()) {
-            tryContext.tryRetryCount(retriedTaskInfo.retryAttempt());
-          }
-          break;
-        }
-        searchContext = tryContext.parent();
-      }
-    }
-    Set<String> retainKeys;
-    synchronized (userMetaKeys) {
-      retainKeys = new HashSet<>(userMetaKeys);
-      taskInfo
-          .additionalObjects()
-          .forEach(
-              (k, v) -> {
-                if (!retainKeys.contains(k)) {
-                  additionalObjects.put(k, v);
-                  retainKeys.add(k);
-                }
-              });
-      additionalObjects.keySet().retainAll(retainKeys);
-    }
-  }
-
-  @Override
-  public <T> T addMetadataIfAbsent(String key, Supplier<T> supplier) {
-    synchronized (userMetaKeys) {
-      userMetaKeys.add(key);
-      return super.addMetadataIfAbsent(key, supplier);
-    }
-  }
-
-  @Override
-  public void removeMetadata(String key) {
-    synchronized (userMetaKeys) {
-      userMetaKeys.add(key);
-      super.removeMetadata(key);
-    }
-  }
-
-  @Override
-  public <T> Optional<T> removeMetadata(String key, Class<T> clazz) {
-    synchronized (userMetaKeys) {
-      userMetaKeys.add(key);
-      return super.removeMetadata(key, clazz);
     }
   }
 }

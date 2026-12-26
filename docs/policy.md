@@ -12,7 +12,8 @@ Every boundary where the runtime lets something happen asks the PEP first. The P
 |---|---|---|---|
 | Tool call | `Pep.toolCall(agent, contract, tool, budgetMicros)` | `tool:<name>` | `TOOL_CALL` |
 | Model call | `Pep.modelCall(agent, contract, modelId, budgetMicros)` | `model:<id>` | `MODEL_CALL` |
-| Human-task action | `Pep.humanTaskAction(actor, scopes, task, verb)` | `human-task:<taskId>:<verb>` | `HUMAN_TASK_ACTION` |
+| Human-task action (WP-106) | `Pep.humanTaskAction(actor, actorTenant, scopes, facts, action)` | `human-task:<taskId>:decide`, `:route` or `:cancel` | `HUMAN_TASK_ACTION` (scopes `human-task:decide`, `human-task:route`, `human-task:cancel`) |
+| Reading human tasks (WP-106) | `Pep.humanTaskRead(subject, scopes, taskId)` | `human-tasks.read` | `DATA_ACCESS` (any of the three human-task scopes; ERROR is 503) |
 | Publication or activation | `Pep.publication(publisher, scopes, artifactRef)` | `artifact:<kind>/<name>@<version>#<sha256>` | `PUBLICATION` |
 | Operator recovery | `Pep.operation(op, operator, scopes, taskId)` | `operation:cancel`, `operation:pause`, `operation:drain` | `OPERATION` |
 | Operator operation on a registry instance (WP-105d) | `Pep.instanceOperation(op, operator, scopes, instanceId)` | `operation:inspect`, `operation:retry`, `operation:recover` | `OPERATION` |
@@ -20,6 +21,7 @@ Every boundary where the runtime lets something happen asks the PEP first. The P
 | Audit query and verification (WP-103) | `Pep.auditAccess(subject, scopes, action)` | `audit.events.read`, `audit.chains.verify` | `DATA_ACCESS` (scopes `oa.audit.read`, `oa.audit.verify`; ERROR is 503) |
 | Instance API, `POST /instances`, `GET /instances/{id}`, `POST /instances/{id}/reauthorize` (WP-103) | `Pep.instanceApi(route, subject, scopes, instanceId)` | `instance:start`, `instance:get`, `instance:reauthorize` | `OPERATION` (scopes `oa.operate`, `oa.inspect`, `oa.operate`; the task id is the path instance id, null for a start; not named by safe recovery, so an unavailable engine or audit sink refuses, 503, and nothing starts, is read or renewed) |
 | Structured event receipt (WP-107, `EventIngress`) | `Pep.decide(AuthorizationRequest(producer, DATA_ACCESS, resource, instance, context))` through the dedicated `@EventPolicy` Pep | `event:receive:<sha256 of tenant, source, type, correlation>` | `DATA_ACCESS` |
+| Event that starts a workflow, `POST /events` (WP-107, `EventStarts`) | `Pep.decide(AuthorizationRequest(producer, OPERATION, resource, null, context))` through the same `@EventPolicy` Pep | `event:start:<sha256 of tenant, source, type>` | `OPERATION` (scope `oa.events.start`; not named by safe recovery, so an unavailable engine or audit sink refuses, 503) |
 
 For the operations API (`docs/lifecycle.md`, section 11), the request's task id carries the registry instance id, since the request shape has no instance field. Cancel and pause use `Pep.operation` with that id; inspect, retry and recover use `Pep.instanceOperation`. Only the first two are named by the safe-recovery rule, so the other three are refused when the main policy is unavailable.
 
@@ -174,6 +176,15 @@ The WP-006 spike measured Cedar at 387 to 525 µs p50 and 4.5 to 6 ms p99 in thr
 | `PolicyArchitectureTest` | The policy package does not depend on any framework, with a violating fixture |
 | `CheckDependencyPolicy` tests (`tools/`) | Licence normalisation, including `Apache 2` inheritance |
 
+### Human task policy (WP-106)
+
+Human tasks have their own enforcement point (`@HumanTaskPolicy`) and policy folder, `policy/human-tasks` in `oa-runtime`. Another
+classpath folder can be named with `agentic.human.policy-folder`. Before the engine is asked, the PEP refuses and records everyone who
+is not a person, is from another tenant, lacks the exact scope, decides a task they do not hold, or must stay away from the
+task as its initiator, and every closed or overdue task. The bundled rules then require one of the three scopes. A deployment's own
+rules can narrow the result, never widen it. Which tasks a reader sees is decided by the service, not by the policy
+([human tasks](human-tasks.md)).
+
 ### Event ingress policy (WP-107)
 
 The event ingress asks the policy once per receipt for `DATA_ACCESS` on a hashed route resource; the shipped rule
@@ -182,3 +193,12 @@ producer binding (tenant, subject kind, subject, source, type, correlation, defi
 cannot be loosened by policy. Policy therefore cannot express per-source or per-type rules (the resource is a hash). If that is
 wanted, request a typed route resource (`docs/handoffs/claude/WP-107.md`). `DATA_ACCESS` never uses safe recovery, so an
 unavailable engine or audit sink refuses receipt (503).
+
+The binding has a second effect: only the events of approved producers can then answer the listens of its definitions for its types
+([lifecycle, 12.2](lifecycle.md)). At the delivery the policy is not asked again. The binding is checked again, so an event of a
+producer that is no longer approved is not delivered.
+
+An event that starts a workflow has a rule of its own in the same file. It asks for the action `OPERATION` and the scope
+`oa.events.start`, so a producer that may only send events to running workflows cannot start new ones. Which workflow starts is
+again configuration, not policy ([lifecycle, 12.6](lifecycle.md)). A deployment with its own event policy folder has to add this rule
+before it approves such a producer; without it every start is refused.

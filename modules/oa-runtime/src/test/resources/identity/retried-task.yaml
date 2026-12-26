@@ -1,0 +1,18 @@
+document:
+  dsl: '1.0.3'
+  namespace: agentic-test
+  name: retried-task
+  version: '1.0.0'
+do:
+  - attempts:
+      try:
+        - broken:
+            raise:
+              error:
+                type: https://example.com/errors/broken
+                status: 500
+      catch:
+        retry:
+          limit:
+            attempt:
+              count: 1

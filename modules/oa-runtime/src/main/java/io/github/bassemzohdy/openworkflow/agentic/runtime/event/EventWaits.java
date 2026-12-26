@@ -1,0 +1,451 @@
+package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
+
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxListenGroup;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxMessage;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxTask;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.TakenEvents.Outcome;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.TakenEvents.Taken;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.quarkiverse.flow.internal.WorkflowApplicationReadyEvent;
+import io.quarkus.runtime.ShutdownEvent;
+import io.serverlessworkflow.impl.WorkflowApplication;
+import io.serverlessworkflow.impl.events.TypeEventRegistration;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.jboss.logging.Logger;
+
+/**
+ * Connects running workflows with the events that approved producers send them (WP-107, docs/lifecycle.md, section 12). A step
+ * that waits takes the events that match its filters from the inbox, in the order of their receipt, and has them delivered.
+ *
+ * <p>One thread does this for the process, in passes: at once when a step begins to wait or this process receives an event,
+ * and regularly for events that another replica received and for what has to be tried again. Nothing is lost with the process:
+ * events are stored, and so is which step took them, and a restored workflow waits again.
+ */
+@ApplicationScoped
+@Transactional(Transactional.TxType.NOT_SUPPORTED)
+public class EventWaits {
+
+    static final int BATCH = 1_000;
+    /** The most steps that one pass gets to know, so that after a restart the events do not wait for all of them. */
+    static final int OPENINGS = 100;
+    /** How many events for one filter are read at once. */
+    static final int PAGE = 32;
+    /** How often a step is tried again that a crashed process still owns. */
+    static final Duration STEP_RETRY = Duration.ofSeconds(5);
+    /** The same for all, because it belongs to the identity of a wait, and a step has to find its waits after a restart. */
+    static final Duration LONGEST_WAIT = Duration.ofDays(30);
+    /** The most warnings about definitions, so that no caller can fill the log. */
+    private static final int WARNINGS = 1_000;
+
+    private static final Logger LOG = Logger.getLogger(EventWaits.class);
+
+    /** What this process knows about one waiting step. Only the thread of the passes uses it. */
+    private static final class Step {
+        private final WaitingStep waiting;
+        private final Retry retry = new Retry();
+        private String instance;
+        private List<Filter> filters = List.of();
+        /** Whether one event is enough, although there are several filters. */
+        private boolean any;
+        private boolean known;
+        /** Whether something may have arrived that the step did not look at. */
+        private boolean curious;
+        private boolean done;
+
+        private Step(WaitingStep waiting) {
+            this.waiting = waiting;
+        }
+
+        private boolean isDue() {
+            return !done && retry.isDue();
+        }
+
+        private Stream<Filter> open() {
+            return any && filters.stream().anyMatch(filter -> filter.taken != null) ? Stream.empty()
+                    : filters.stream().filter(filter -> filter.taken == null);
+        }
+
+        private boolean isComplete() {
+            return known && open().findAny().isEmpty();
+        }
+
+        /** What is known about its events may be wrong now, for example because the database did not answer. */
+        private void forget() {
+            known = false;
+            filters = List.of();
+        }
+    }
+
+    /** One filter of a step. */
+    private static final class Filter {
+        private final InboxWait wait;
+        private final TypeEventRegistration registration;
+        /** What earlier runs of the step took without effect. */
+        private final Deque<Taken> earlier = new ArrayDeque<>();
+        /** Up to which event it was compared with all that it could take. */
+        private long seen;
+        /** The newest event for it in the inbox. */
+        private long newest;
+        /** Its event, by the order of receipt. */
+        private Long taken;
+
+        private Filter(InboxWait wait, TypeEventRegistration registration) {
+            this.wait = wait;
+            this.registration = registration;
+        }
+
+        private boolean hasNews() {
+            return newest > seen;
+        }
+    }
+
+    /** An event that a filter accepts. {@code earlier} is null if no run of the step has taken it. */
+    private record Match(Filter filter, long sequence, InboxMessage message, Taken earlier) {
+    }
+
+    private final TakenEvents taken;
+    private final JdbcEventInbox inbox;
+    private final EventDelivery delivery;
+    private final EventDeliveryTelemetry telemetry;
+    private final RegistryScan registry;
+    private final InstanceStore instances;
+    private final ListenGroupSnapshots listens;
+    private final ProducerBindings producers;
+    private final Duration interval;
+    private final Instance<WorkflowApplication> application;
+    private final WaitingLoop loop;
+    private final Map<WaitingStep, Step> steps = new HashMap<>();
+    private final Set<String> received = ConcurrentHashMap.newKeySet();
+    private final Set<String> warned = new HashSet<>();
+    private volatile WaitingSteps waiting;
+    private long nextLook = System.nanoTime();
+
+    @Inject
+    public EventWaits(TakenEvents taken, JdbcEventInbox inbox, EventDelivery delivery, EventDeliveryTelemetry telemetry,
+                      RegistryScan registry, InstanceStore instances, ListenGroupSnapshots listens,
+                      EventIngressSettings settings, Instance<WorkflowApplication> application) {
+        this.taken = Objects.requireNonNull(taken, "taken");
+        this.inbox = Objects.requireNonNull(inbox, "inbox");
+        this.delivery = Objects.requireNonNull(delivery, "delivery");
+        this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.instances = Objects.requireNonNull(instances, "instances");
+        this.listens = Objects.requireNonNull(listens, "listens");
+        this.producers = new ProducerBindings(settings);
+        this.interval = settings.deliveryInterval();
+        this.application = Objects.requireNonNull(application, "application");
+        this.loop = new WaitingLoop("event-waits", "deliver events to the workflows that wait for them", interval, this::pass);
+    }
+
+    /** Restored workflows begin to wait only after this event. */
+    void start(@Observes WorkflowApplicationReadyEvent ready) {
+        if (waiting != null) {
+            return;
+        }
+        if (!(application.get().eventConsumer() instanceof GovernedListens governed)) {
+            LOG.error("another component replaced the event consumer of the engine; no workflow can wait for received events");
+            return;
+        }
+        waiting = governed.forEvents();
+        loop.start(waiting);
+    }
+
+    void stop(@Observes ShutdownEvent ending) {
+        if (!loop.stop()) {
+            LOG.warn("an event was still being delivered at the end; the next start completes it");
+        }
+    }
+
+    /** An event for this instance is in the inbox now. Returns at once and never fails, so every thread can call it. */
+    void received(Ulid instance) {
+        if (waiting != null) {
+            received.add(instance.value());
+            loop.look();
+        }
+    }
+
+    /** @return when to look again, if that is before the next regular pass */
+    private Optional<Duration> pass() {
+        Set<String> told = told();
+        List<WaitingStep> listening = waiting.listening();
+        steps.keySet().retainAll(new HashSet<>(listening));
+        int opened = 0;
+        for (WaitingStep one : listening) {
+            Step step = steps.computeIfAbsent(one, Step::new);
+            if (!one.isCurrent()) {
+                leave(step);
+            } else if (!step.known && step.isDue() && opened++ < OPENINGS) {
+                open(step);
+            }
+            step.curious |= step.instance != null && told.contains(step.instance);
+        }
+        long begin = System.nanoTime();
+        boolean regular = begin - nextLook >= 0;
+        look(steps.values().stream().filter(step -> step.known && step.isDue() && (step.curious || regular)).toList());
+        if (regular) {
+            // With very many waiting steps this must not keep the database busy.
+            Duration pause = Duration.ofNanos(10 * (System.nanoTime() - begin));
+            nextLook = System.nanoTime() + (pause.compareTo(interval) < 0 ? interval : pause).toNanos();
+        }
+        steps.values().stream().filter(step -> step.isComplete() && step.isDue()).toList().forEach(this::deliver);
+        return opened > OPENINGS || steps.values().stream().anyMatch(step -> step.curious && step.known && step.isDue())
+                ? Optional.of(Duration.ZERO)
+                : Stream.concat(Stream.of(Duration.ofNanos(nextLook - System.nanoTime())), steps.values().stream()
+                        .filter(step -> !step.done && step.retry.failures() > 0).map(step -> step.retry.left()))
+                        .min(Comparator.naturalOrder());
+    }
+
+    /** The instances that got events since the last pass. */
+    private Set<String> told() {
+        Set<String> told = Set.copyOf(received);
+        received.removeAll(told); // Whoever adds one of them again stored its event before.
+        return told;
+    }
+
+    /** The engine left the step, or will do so before an event could be delivered. The next run of the step can take over. */
+    private void leave(Step step) {
+        waiting.release(step.waiting);
+        steps.remove(step.waiting);
+        if (!step.known && step.retry.failures() == 0 && step.waiting.isTooLate()) {
+            warn(step, "short", "gave up before it could get an event: a step that waits for received events needs a time "
+                    + "limit well above one second");
+        }
+    }
+
+    /** Finds out what the step waits for, and which events it, or an earlier run of it, took already. */
+    private void open(Step step) {
+        try {
+            var workflow = step.waiting.workflow();
+            Optional<InstanceRecord> instance = registry.byEngineInstanceId(workflow.instanceData().id())
+                    .flatMap(found -> instances.find(found.tenant(), Ulid.parse(found.id())));
+            if (instance.isEmpty()) {
+                notYet(step, "the registry does not know this workflow instance");
+                return;
+            }
+            InboxListenGroup listen = listens.prepare(instance.get(), workflow, step.waiting.task(), Map.of()).group();
+            String route = step.waiting.task().taskName();
+            List<Filter> filters = new ArrayList<>();
+            for (int i = 0; i < listen.dataFilters().size(); i++) {
+                TypeEventRegistration registration = step.waiting.filters().get(i);
+                filters.add(new Filter(wait(listen.task(), route, registration.type(), listen.dataFilters().get(i)),
+                        registration));
+            }
+            for (Taken event : taken.of(listen.task(), route)) {
+                filters.stream().filter(filter -> filter.wait.eventType().equals(event.message().type())
+                        && filter.wait.filterDigest().equals(event.filterDigest())).forEach(filter -> resume(filter, event));
+            }
+            step.any = listen.strategy() == InboxListenGroup.Strategy.ANY;
+            step.instance = instance.get().id().value();
+            step.filters = filters;
+            step.known = true;
+            step.curious = true;
+            if (filters.stream().noneMatch(filter -> producers.reaches(filter.wait.tenant(), definition(filter.wait),
+                    filter.wait.eventType(), route))) {
+                warn(step, "unreachable " + instance.get().tenant(), "waits for events that no approved producer of its "
+                        + "tenant sends to a step with this name");
+            }
+        } catch (StoreUnavailableException down) {
+            step.retry.postpone(Retry.FIRST);
+            throw down;
+        } catch (RuntimeException failed) {
+            failed(step, "its events could not be looked up", failed);
+        }
+    }
+
+    private static InboxWait wait(InboxTask listen, String route, String type, String filterDigest) {
+        return new InboxWait(listen.tenant(), listen.instanceId(), listen.applicationId(), listen.engineInstanceId(),
+                listen.namespace(), listen.definition(), listen.version(), listen.taskPosition(), listen.iteration(), route,
+                type, filterDigest, LONGEST_WAIT);
+    }
+
+    /** For the log. The key of a wait is only a hash, which leads nobody to the workflow. */
+    private static String place(InboxWait wait) {
+        return "step " + wait.taskPosition() + " of workflow " + wait.instanceId().value() + " (" + definition(wait) + ")";
+    }
+
+    private static String definition(InboxWait wait) {
+        return wait.namespace() + "/" + wait.definition();
+    }
+
+    private void resume(Filter filter, Taken event) {
+        if (!event.waitKey().equals(filter.wait.key())) {
+            filter.earlier.add(event);
+        } else if (isApproved(filter, event.message())) {
+            filter.taken = event.sequence(); // It matched when it was taken.
+        } else {
+            LOG.warnf("%s gives event %d back to the inbox: its producer is no longer approved", place(filter.wait),
+                    event.sequence());
+            taken.giveBack(filter.wait, event.message());
+        }
+    }
+
+    /** The approval can have been withdrawn since the event was received. */
+    private boolean isApproved(Filter filter, InboxMessage message) {
+        return producers.allow(message.tenant(), definition(filter.wait), message.source(), message.type(),
+                message.correlationKey());
+    }
+
+    private void look(List<Step> curious) {
+        List<Filter> open = curious.stream().flatMap(Step::open).toList();
+        for (int from = 0; from < open.size(); from += BATCH) {
+            List<Filter> batch = open.subList(from, Math.min(from + BATCH, open.size()));
+            long[] newest = taken.newest(batch.stream().map(filter -> filter.wait).toList());
+            for (int i = 0; i < newest.length; i++) {
+                batch.get(i).newest = newest[i];
+            }
+        }
+        curious.forEach(this::take);
+    }
+
+    /** Takes what has arrived for the step. */
+    private void take(Step step) {
+        if (step.isComplete()) {
+            step.curious = false;
+            return;
+        }
+        step.curious = true;
+        try {
+            for (Match match : matches(step)) {
+                Outcome outcome = match.earlier == null ? taken.take(match.filter.wait, match.message)
+                        : taken.takeOver(match.filter.wait, match.earlier);
+                switch (outcome) {
+                    case TAKEN -> match.filter.taken = match.sequence;
+                    case NOT_NOW -> {
+                        notYet(step, "the workflow does not run now");
+                        return;
+                    }
+                    case GONE -> {
+                        step.forget();
+                        notYet(step, "somebody else took its event");
+                        return;
+                    }
+                }
+            }
+            step.curious = step.open().anyMatch(Filter::hasNews);
+            step.retry.reset();
+        } catch (StoreUnavailableException down) {
+            step.forget();
+            step.retry.postpone(Retry.FIRST);
+            throw down;
+        } catch (RuntimeException failed) {
+            step.forget();
+            failed(step, "it could not take an event", failed);
+        }
+    }
+
+    /** One event for each filter that has one, or only the one that was received first, if one is enough for the step. */
+    private List<Match> matches(Step step) {
+        List<Match> matches = step.open().map(this::find).flatMap(Optional::stream).toList();
+        if (!step.any || matches.isEmpty()) {
+            return matches;
+        }
+        Set<Filter> matched = matches.stream().map(Match::filter).collect(Collectors.toSet());
+        boolean anEarlierOneCanFollow = step.open().anyMatch(filter -> filter.hasNews() && !matched.contains(filter));
+        return anEarlierOneCanFollow ? List.of() : List.of(Collections.min(matches, Comparator.comparing(Match::sequence)));
+    }
+
+    /** The first event that the filter accepts, unless there are so many others that the next pass has to go on. */
+    private Optional<Match> find(Filter filter) {
+        for (; !filter.earlier.isEmpty(); filter.earlier.remove()) {
+            Taken event = filter.earlier.element();
+            if (accepts(filter, event.sequence(), event.message())) {
+                return Optional.of(new Match(filter, event.sequence(), event.message(), event));
+            }
+        }
+        if (filter.hasNews()) {
+            List<JdbcEventInbox.Candidate> page = inbox.candidates(filter.wait, filter.seen, PAGE);
+            for (JdbcEventInbox.Candidate event : page) {
+                if (accepts(filter, event.sequence(), event.message())) {
+                    return Optional.of(new Match(filter, event.sequence(), event.message(), null));
+                }
+                filter.seen = event.sequence();
+            }
+            if (page.size() < PAGE) {
+                filter.seen = Math.max(filter.seen, filter.newest); // The others are taken already.
+            }
+        }
+        return Optional.empty();
+    }
+
+    private boolean accepts(Filter filter, long sequence, InboxMessage message) {
+        if (!isApproved(filter, message)) {
+            return false;
+        }
+        try {
+            return EventFilters.accepts(filter.registration, StoredCloudEventDecoder.decode(message));
+        } catch (RuntimeException unusable) {
+            // Not its message, which can quote the event.
+            LOG.warnf("%s cannot read event %d of the inbox, and leaves it there: %s", place(filter.wait), sequence,
+                    unusable.getClass().getSimpleName());
+            telemetry.unusable();
+            return false;
+        }
+    }
+
+    private void deliver(Step step) {
+        // For "any" there is a second one only if two processes ran this workflow, and each of them took one.
+        List<EventDelivery.Answer> answers = step.filters.stream().filter(filter -> filter.taken != null)
+                .sorted(Comparator.comparing(filter -> filter.taken)).limit(step.any ? 1 : Long.MAX_VALUE)
+                .map(filter -> new EventDelivery.Answer(filter.wait, filter.registration)).toList();
+        try {
+            switch (delivery.deliver(step.waiting, answers)) {
+                case DONE -> step.done = true;
+                case WORKFLOW_HELD -> notYet(step, "the workflow may not go on now");
+                case STEP_HELD -> {
+                    LOG.debugf("%s is still owned by an earlier attempt to deliver its events", step.waiting);
+                    step.retry.postpone(STEP_RETRY);
+                }
+            }
+        } catch (RuntimeException failed) {
+            step.forget();
+            failed(step, "its events could not be delivered", failed);
+        }
+    }
+
+    /** Something that usually passes soon, for example while the instance is still being started. */
+    private void notYet(Step step, String reason) {
+        step.retry.postpone(Retry.FIRST);
+        if (step.retry.failures() >= 4 && step.retry.isToBeLogged()) {
+            LOG.warnf("%s still waits for events without effect: %s", step.waiting, reason);
+        }
+    }
+
+    private void failed(Step step, String what, RuntimeException failed) {
+        step.retry.postpone(EventDelivery.LEASE);
+        if (step.retry.isToBeLogged()) {
+            LOG.warnf(failed, "%s: %s; trying again", step.waiting, what);
+        }
+    }
+
+    /** Something that is wrong with a step of a definition, not only with one workflow. It is logged once. */
+    private void warn(Step step, String subject, String what) {
+        if (warned.size() < WARNINGS && warned.add(subject + " " + step.waiting.place())) {
+            LOG.warnf("%s %s", step.waiting, what);
+        }
+    }
+}

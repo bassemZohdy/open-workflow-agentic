@@ -4,7 +4,8 @@
     "evaluation_interval": "15s"
   },
   "rule_files": [
-    "outbox-rules.json"
+    "outbox-rules.json",
+    "workflow-rules.json"
   ],
   "scrape_configs": [
     {
@@ -22,7 +23,7 @@
           "source_labels": [
             "__name__"
           ],
-          "regex": "(agentic_outbox_unpublished|agentic_outbox_failed|agentic_outbox_unpublished_oldest_age_seconds|agentic_outbox_observation_healthy|agentic_outbox_observation_age_seconds)",
+          "regex": "(agentic_outbox_unpublished|agentic_outbox_failed|agentic_outbox_unpublished_oldest_age_seconds|agentic_outbox_observation_healthy|agentic_outbox_observation_age_seconds|agentic_calls_refused_starts_total|agentic_calls_running|agentic_calls_slowed_services|agentic_calls_waited_seconds_max|agentic_calls_waiting|agentic_effects_outcomes_total|agentic_events_deliveries_total|agentic_events_receipts_total|agentic_events_starts_total|agentic_requests_refused_total|agentic_schedule_starts_total)",
           "action": "keep"
         }
       ]

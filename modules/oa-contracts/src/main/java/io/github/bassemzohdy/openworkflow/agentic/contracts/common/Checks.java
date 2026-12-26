@@ -28,6 +28,15 @@ public final class Checks {
         return value;
     }
 
+    /** Text without the NUL character, which a text column cannot hold. The message does not echo the value. */
+    public static String requireNoNul(String name, String value) {
+        Objects.requireNonNull(value, name);
+        if (value.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException(name + " must not contain a NUL character");
+        }
+        return value;
+    }
+
     /** Text that must match {@code pattern} as a whole. The message does not echo the value. */
     public static String requireMatching(String name, String value, Pattern pattern) {
         Objects.requireNonNull(value, name);

@@ -69,7 +69,8 @@ class ListenGroupSnapshotsTest {
     static EventIngressSettings settings(Duration retention,Map<String,EventIngressSettings.Producer> producers) {
         return new EventIngressSettings() {
             public Duration retention(){return retention;} public String policyFolder(){throw new AssertionError("no policy initialization");}
-            public Map<String,Producer> producers(){return producers;}
+            public Map<String,Producer> producers(){return producers;} public Duration deliveryInterval(){return Duration.ofSeconds(2);}
+            public Map<String,Start> starts(){return Map.of();}
         };
     }
     static EventIngressSettings settings() {return settings(Duration.ofHours(1),Map.of("producer",producer("tenant","producer",

@@ -12,10 +12,10 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 /**
- * Opt-in isolated-schema proposal: atomically retain a reference event, bind it to one wait under a task claim and
- * retain a staged marker. No CDI or endpoint wiring. A staged marker is not a callback reservation, a current lease,
- * a verified human authorization, an SDK predicate proof or a checkpoint receipt. Production adoption needs all of
- * those boundaries, an approved producer, a real schema and target-specific callback delivery.
+ * Atomically retains the reference event of a recorded human decision, binds it to one wait under a task claim and
+ * retains a staged marker (schema {@code human}, V77_12 and V77_14). A staged marker is not a callback reservation, a current
+ * lease, a verified human authorization, an SDK predicate proof or a checkpoint receipt. {@link HumanWakeDispatcher} adds
+ * the reservation, the check of the registration and the callback.
  */
 public final class HumanWakeStage {
     public enum Result { STAGED, ALREADY_STAGED }
@@ -55,7 +55,7 @@ public final class HumanWakeStage {
                 return Result.ALREADY_STAGED;
             }
             if (!"BLOCKED".equals(state)) throw new IllegalStateException("human wake has invalid state");
-            try (var q = c.prepareStatement("insert into human_proposal.wake_stage "
+            try (var q = c.prepareStatement("insert into human.wake_stage "
                     + "(tenant,decision_id,instance_id,wait_key,source,event_id,receipt_fingerprint,task_digest,claim_owner,claim_epoch) "
                     + "values (?,?,?,?,?,?,?,?,?,?)")) {
                 q.setString(1, decision.tenant()); q.setString(2, decision.id().value()); q.setString(3, wait.instanceId().value());
@@ -63,7 +63,7 @@ public final class HumanWakeStage {
                 q.setString(7, message.fingerprint()); q.setString(8, claim.task().digest()); q.setString(9, claim.owner());
                 q.setLong(10, claim.epoch()); q.executeUpdate();
             }
-            try (var q = c.prepareStatement("update human_proposal.pending set wake_state='STAGED' "
+            try (var q = c.prepareStatement("update human.pending set wake_state='STAGED' "
                     + "where tenant=? and decision_id=? and wake_state='BLOCKED'")) {
                 q.setString(1, decision.tenant()); q.setString(2, decision.id().value());
                 if (q.executeUpdate() != 1) throw new IllegalStateException("human wake state changed");
@@ -83,8 +83,8 @@ public final class HumanWakeStage {
         try (var q = c.prepareStatement("select d.task_id,d.expected_version,d.actor_id,d.outcome,d.content,d.fingerprint,"
                 + "d.instance_id,d.wait_key,t.status,t.version,t.assignee_id,p.audit_state,p.wake_state,p.audit_event_id,p.audit_occurred_at,"
                 + "t.instance_id,t.wait_key "
-                + "from human_proposal.decision d join human_proposal.task t on t.tenant=d.tenant and t.task_id=d.task_id "
-                + "join human_proposal.pending p on p.tenant=d.tenant and p.decision_id=d.decision_id "
+                + "from human.decision d join human.task t on t.tenant=d.tenant and t.task_id=d.task_id "
+                + "join human.pending p on p.tenant=d.tenant and p.decision_id=d.decision_id "
                 + "where d.tenant=? and d.decision_id=? for update of t,p")) {
             q.setString(1, decision.tenant()); q.setString(2, decision.id().value());
             try (var r = q.executeQuery()) {
@@ -107,7 +107,7 @@ public final class HumanWakeStage {
     static void requireExistingStage(Connection c, HumanDecision decision, InboxWait wait, InboxMessage message)
             throws SQLException {
         try (var q = c.prepareStatement("select instance_id,wait_key,source,event_id,receipt_fingerprint,task_digest "
-                + "from human_proposal.wake_stage where tenant=? and decision_id=?")) {
+                + "from human.wake_stage where tenant=? and decision_id=?")) {
             q.setString(1,decision.tenant()); q.setString(2,decision.id().value());
             try (var r=q.executeQuery()) {
                 if (!r.next() || !wait.instanceId().value().equals(r.getString(1)) || !wait.key().equals(r.getString(2))

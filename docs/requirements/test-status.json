@@ -3,6 +3,10 @@
     "status": "automated",
     "where": "apps/app-runtime:AgenticAppTest#structuredAgentOutputRejectsMalformedActionsAndUnauthorizedEscalation"
   },
+  "T02": {
+    "status": "automated",
+    "where": "apps/app-runtime:HumanTaskApiTest#whoeverStartedTheWorkOrDidItCannotApproveIt; apps/app-runtime:HumanTaskApiTest#everyStepOfATaskIsAuthorizedRecordedAndAudited"
+  },
   "T03": {
     "status": "automated",
     "where": "apps/app-runtime:EffectCrashRecoveryIT#processDeathAfterTargetCommitDoesNotDuplicateEffectOrCompensation"
@@ -22,6 +26,10 @@
   "T16": {
     "status": "planned",
     "where": "poc item 4"
+  },
+  "T17": {
+    "status": "automated",
+    "where": "apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing"
   },
   "T34": {
     "status": "planned",

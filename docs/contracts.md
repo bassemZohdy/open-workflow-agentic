@@ -83,6 +83,10 @@ Goal, requesting subject and delegation grant are carried over unchanged. A chai
 
 **`HumanTask`** is work a person must do before the agent or workflow continues. The record requires an assignee for `IN_PROGRESS` and `COMPLETED`, and a due time after creation when one is set. `agentTaskId` is null when a workflow raised the task.
 
+**`HumanActionFacts`** is what a decision about a human task is judged by: tenant, task id and version, status, due time, initiator, assignee, risk tier and the separation of duties. Every fact a rule needs is mandatory. Only the stored task produces one, never a request.
+
+**`HumanDecision`** is one person's approval or rejection of one task version, with an optional comment of at most 16,384 characters. **`HumanTaskChange`** is a request to claim, assign, reassign, delegate, escalate or cancel, with an optional reason of at most 1,000. Both carry an id that the caller chose, and a `fingerprint()` over their exact content: the same id with the same fingerprint is a repeat, with another fingerprint a conflict. Both refuse an actor who is not a person. They are data, not authorization ([human-tasks.md](human-tasks.md)).
+
 **`Evidence`** references what an agent step relied on. It holds a reference (a URI or store key, at most 2048 characters), the lower-case SHA-256 of the content at capture time, and the kind (`TOOL_RESULT`, `MODEL_OUTPUT`, `SOURCE_EXTRACT`, `HUMAN_DECISION`, `POLICY_DECISION`). Sensitive content stays where it is and is referenced here.
 
 ## 6. Audit chain (M15)
@@ -149,6 +153,7 @@ The schema cannot express two rules: a due time after creation (`HumanTask`) and
 | `AgentTaskContractTest`, `ExecutionLimitsTest`, `AgentTaskRecordTest` | Allow-lists default empty, bounds, copies, every widening case, record invariants |
 | `AuditHashTest` | Intact chain, changed field, recomputed event, removed, inserted and reordered events, truncation against a head, full rewrite |
 | `GovernanceRecordsTest` | Decision attribution, effect state machine, human task and evidence invariants |
+| `HumanDecisionTest`, `HumanTaskChangeTest` | Person-only actors, bounds, which kinds name an assignee, fingerprints that change with every field, no private text in `toString` |
 | `FailClosedPolicyDecisionPointTest` | Pass-through of ALLOW and DENY; throw, null, slow, interrupt and `Error` become `ERROR` |
 | `FailClosedBulkheadTest` | Stuck delegates exhaust the bound and refusals are prompt; live delegates never exceed the bound; permits return only when delegates return; capacity recovers; a 300-caller burst; bound validation |
 | `PortContractTest` | Port semantics with in-memory doubles and a guarded gateway |

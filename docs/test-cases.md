@@ -12,7 +12,7 @@ Existing business process uses an AI evidence-review step, deterministic policy,
 | Test | Description | Verifies | Owner WP | Status | Automated in |
 |---|---|---|---|---|---|
 | T01 | Reject malformed agent output, forbidden action and unauthorized escalation | M01, M02, M12, M14 | WP-104 | automated | apps/app-runtime:AgenticAppTest#structuredAgentOutputRejectsMalformedActionsAndUnauthorizedEscalation |
-| T02 | Prove authorized human task cannot be approved by a forbidden initiator/agent | M05, M11 | WP-106 | not-started | - |
+| T02 | Prove authorized human task cannot be approved by a forbidden initiator/agent | M05, M11 | WP-106 | automated | apps/app-runtime:HumanTaskApiTest#whoeverStartedTheWorkOrDidItCannotApproveIt; apps/app-runtime:HumanTaskApiTest#everyStepOfATaskIsAuthorizedRecordedAndAudited |
 | T03 | Prove compensation and no duplicate side effect after acknowledgment loss | M06, M07 | WP-108 | automated | apps/app-runtime:EffectCrashRecoveryIT#processDeathAfterTargetCommitDoesNotDuplicateEffectOrCompensation |
 | T04 | Trace every decision to actor, model/prompt/tool versions, and workflow step | M15, M16 | WP-301 | not-started | - |
 | T05 | Demonstrate existing enterprise-service adapters and timeout contracts, and consume an MCP tool and an A2A agent natively or through a gateway | M23 | WP-207 | not-started | - |
@@ -48,7 +48,7 @@ Production failure, backup/restore, tenancy, model routing, publisher outage and
 
 | Test | Description | Verifies | Owner WP | Status | Automated in |
 |---|---|---|---|---|---|
-| T17 | Demonstrate overload/backpressure and no committed progress corruption | M07, M28 | WP-110 | not-started | - |
+| T17 | Demonstrate overload/backpressure and no committed progress corruption | M07, M28 | WP-110 | automated | apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing |
 | T18 | Restore state, history, approvals and audit within agreed objectives | M08, M03 | WP-401 | not-started | - |
 | T19 | Authorized staged publication, secret rotation, rollback and recorded evidence | M10, M11, M18 | WP-303 | not-started | - |
 | T20 | Prove location-constrained encryption, retention, erase and tenant boundary | M13, M24 | WP-404 | not-started | - |

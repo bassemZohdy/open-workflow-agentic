@@ -186,6 +186,17 @@ Each attempt on the operations API (`docs/lifecycle.md`, section 11) writes thes
 
 The operation events carry the version stamps of their decision (`stamp.policy`, `stamp.policy-set`). The attributes are inline, not by reference, so the outcome is readable without the payload store.
 
+## 9b. Events of human tasks (WP-106)
+
+Each change of a human task writes one event in the same transaction as the change ([human-tasks.md](human-tasks.md)). All of them use the chain `human` and the resource type `human-task` with the task id.
+
+| Action | Written | Attributes beyond the stamps |
+|---|---|---|
+| `human.task.<kind>`, for example `human.task.opened`, `human.task.reassigned`, `human.task.expired` | Once per task version, except for a decision | `oa.tenant`, `oa.instance`, `human.version`, `human.to`, `human.escalation-level`, and where they apply `human.from`, `human.previous-assignee`, `human.assignee` |
+| `human.decision.recorded` | Once per decision; the event id is the decision id | `oa.tenant`, `oa.instance`, `human.expected-version`, `human.outcome` |
+
+The actor is the person, or `SERVICE` `agentic-human-tasks` for what the platform does by itself. Titles, instructions, comments and reasons are never in an event. The policy decision about a request is a separate `policy.decision` event, also when it refuses.
+
 ## 10. Gaps and what remains
 
 | Item | Owner | Note |

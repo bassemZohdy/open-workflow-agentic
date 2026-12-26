@@ -36,5 +36,15 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0027](0027-identify-retained-audit-projections-and-draft-content.md) | Identify retained audit projections and draft content | Proposed contract foundation |
 
 | [0028](0028-bind-resource-entry-and-retained-graph-outcomes.md) | Bind resource entry and retained graph outcomes | Proposed contract foundation; backend and adoption gated |
+| [0029](0029-decide-human-tasks-in-one-durable-service.md) | Decide human tasks in one durable service and release each decision to one waiting step | Proposed; implemented, product-owner questions open |
+| [0030](0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md) | Record the end of a workflow with the deletion of its engine records | Proposed; implemented for one replica |
+| [0031](0031-answer-listens-for-approved-producers-only-from-the-inbox.md) | Answer listens for approved producers only from the inbox | Proposed; implemented for one, any and all of several events |
+| [0032](0032-start-an-interrupted-workflow-again-only-if-the-engine-had-not-begun-it.md) | Start an interrupted workflow again only if the engine had not begun it | Proposed; implemented for one replica |
+| [0033](0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) | Start one workflow per approved event, in the name of a service | Proposed; implemented for single events |
+| [0034](0034-start-workflows-at-fixed-times-only-from-approved-schedules.md) | Start workflows at fixed times only from approved schedules | Proposed; implemented |
+| [0035](0035-record-a-failure-before-the-workflow-handles-it.md) | Record a failure before the workflow handles it | Proposed; implemented |
+| [0036](0036-call-services-from-workflow-steps-through-the-effect-ledger.md) | Call services from workflow steps through the effect ledger | Proposed; implemented for `call: http` |
+| [0037](0037-bound-the-calls-to-each-service-and-let-the-others-wait.md) | Bound the calls to each service, and let the others wait | Proposed; implemented for `call: http` and `call: openapi` |
+| [0038](0038-limit-the-requests-of-each-caller-and-tenant.md) | Limit the requests of each caller and tenant | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.
