@@ -213,6 +213,28 @@ class JdbcEventInboxTest {
     }
 
     @Test
+    void anEventThatAStepHasUsedKeepsItsContentUntilItsWorkflowHasEndedForLongEnough() {
+        InstanceRecord row = instance(true);
+        InboxMessage used = message(row, "used", "wait:1");
+        InboxMessage unused = message(row, "unused", "wait:2");
+        receive(used);
+        receive(unused);
+        inbox.match(row.tenant(), row.id(), "wait:1", used.type());
+        Duration month = Duration.ofDays(30);
+        later(Duration.ofDays(40)).redactUsed(month, 10_000);
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "used"), "the workflow is still waiting");
+
+        move(move(row, InstanceStatus.RUNNING, null), InstanceStatus.COMPLETED, null);
+        later(Duration.ofDays(29)).redactUsed(month, 10_000);
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "used"), "it has ended 29 days ago");
+        later(Duration.ofDays(31)).redactUsed(month, 10_000);
+        assertEquals(JdbcEventInbox.REDACTED_DATA, payload(row.tenant(), "used"));
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "unused"), "the other rule is for this one");
+        assertFalse(receive(used).created(), "the event is still known");
+        assertEquals(2, messages(row.tenant()));
+    }
+
+    @Test
     void redactionHonoursTheGraceIsBoundedAndIdempotent() {
         InstanceRecord row = instance(true);
         for (int i = 0; i < 4; i++) receive(message(row, "grace-" + i, "wait:" + i));

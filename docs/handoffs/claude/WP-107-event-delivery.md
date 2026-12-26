@@ -75,12 +75,11 @@ event aside: `POST /operations/instances/{id}/events/set-aside`, the policy reso
   `JdbcListenGroups`) and `ListenGroupSnapshots` are unchanged and still not connected.
 - **Several replicas:** the leases and the database rules fence a second process, and the regular look finds events that another process received.
   Nothing has tested this with two processes that run the same workflow. WP-109 decides who runs it.
-- **Used events:** only `human.wake_stage` refers to `inbox.signal`. A retention rule can therefore remove or redact the messages of used events
-  once their workflow has ended.
+- **Used events:** their content can be redacted after the end of their workflow (`agentic.inbox.used-retention`, off by default). The rows stay.
 - **More throughput:** the numbers in [lifecycle, 12.2](../../lifecycle.md) are for one delivery thread. The leases allow more.
 
 ## Not done
 
-- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)), retention of used events, and the compensation part of T13.
+- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)) and the compensation part of T13.
 - An approval that is withdrawn takes effect at the next start of the process, not at once.
 - Whether the caller's authority still holds at the very moment of the commit of a receipt (remaining task 4 of WP-107).

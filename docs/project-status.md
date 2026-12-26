@@ -39,8 +39,8 @@ service it runs. One event starts one workflow, however often it is sent, also a
 [ADR 0033](adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) and the
 [handoff](handoffs/claude/WP-107-event-starts.md).
 
-This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach`, `until`
-and the retention of used events are open. So is the failed compensation of T13. The owner still has to
+This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`
+are open, and so is the failed compensation of T13. The owner still has to decide how long the content of used events is kept, and to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.

@@ -1206,6 +1206,14 @@ inbox until their retention ends:
 - the approval of the producer was withdrawn after the receipt. This also holds for an
   event that a step had taken but not used.
 
+**How long the content is kept.** Nothing is removed unless
+`agentic.inbox.retention-sweep-cron` is set. Then the content of an event that no step has
+used goes soon after its retention has ended, and the event itself after
+`agentic.inbox.tombstone-retention` (90 days) more. The content of a used event goes only if
+`agentic.inbox.used-retention` is set, for example to `P30D`: so long after its workflow
+has ended. Before that a crash can make it necessary again. The rest of a used event stays,
+because the record of the step refers to it, so a repeat is still recognized.
+
 **After a restart** the workflow waits again and goes on with the events that its step
 had taken. If the process died while it delivered one, this takes about half a minute,
 until the lease of that attempt has ended.
@@ -1345,7 +1353,6 @@ start then (section 13).
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
 - Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).
-- Removing the content of used events: only events that no step took are redacted.
 - The compensation part of T13. The scenario stays `planned`.
 
 ## 13. Starts at fixed times

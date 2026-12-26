@@ -106,6 +106,43 @@ public class JdbcEventInbox {
     }
 
     /**
+     * The same for events that steps have used, once their workflow has ended more than {@code retention} ago. Until then
+     * the workflow can need the content again after a crash, and so does a checkpoint that is not yet acknowledged. These rows
+     * are never deleted, because the records of the waits refer to them.
+     *
+     * @return the number of payloads redacted
+     */
+    public int redactUsed(Duration retention, int limit) {
+        Objects.requireNonNull(retention, "retention");
+        if (retention.isNegative()) throw new IllegalArgumentException("retention must not be negative");
+        if (limit < 1 || limit > 10_000) throw new IllegalArgumentException("limit must be 1..10000");
+        Instant cutoff = clock.instant().minus(retention);
+        return Transactions.inTransaction(dataSource, c -> {
+            try (PreparedStatement s = c.prepareStatement("""
+                    update inbox.message set data_json = ? where (tenant, source, event_id) in (
+                        select m.tenant, m.source, m.event_id from inbox.message m
+                          join inbox.signal g on g.tenant = m.tenant and g.source = m.source and g.event_id = m.event_id
+                          join task.instance i on i.id = m.instance_id
+                         where i.status in ('COMPLETED', 'FAILED', 'CANCELLED') and i.updated_at < ? and m.data_json <> ?
+                           and not exists (select 1 from inbox.listen_item l where l.tenant = m.tenant
+                                            and l.source = m.source and l.event_id = m.event_id)
+                           and not exists (select 1 from inbox.checkpoint_receipt p
+                                             join inbox.delivery d using (tenant, instance_id, wait_key)
+                                            where p.tenant = m.tenant and p.instance_id = m.instance_id
+                                              and d.state <> 'ACKNOWLEDGED')
+                         order by i.updated_at limit ?
+                         for update of m skip locked)
+                    """)) {
+                s.setString(1, REDACTED_DATA);
+                s.setTimestamp(2, Timestamp.from(cutoff));
+                s.setString(3, REDACTED_DATA);
+                s.setInt(4, limit);
+                return s.executeUpdate();
+            }
+        });
+    }
+
+    /**
      * Deletes messages whose retention ended more than {@code grace} ago and that nothing refers to: a message that a
      * wait signal or a listen group item points at is part of that wait's record and is kept. A stored event can no
      * longer match once its retention ends (reads filter on it), so this only reclaims space. This is the SECOND stage:
