@@ -842,7 +842,20 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/pause` | pause | `oa.operate` or `oa.recover` | allowed with `oa.recover` | 501, see 11.3 | required |
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times). The content of events is never shown. It writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times). The content of events is never shown. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+
+`progress` is null before the engine has begun and after the workflow has ended, because the engine deletes its records then. Otherwise it has:
+
+- `finished`: how many runs of steps are finished, and `latestSteps`: the latest 100 of them, oldest first, each with `step` (its place in the definition), `run` (1 for the first), `finishedAt` and `next`, the step that follows. A group of steps is a step as well.
+- `open`: what has begun and is not decided, at most 100 of each kind:
+
+| `kind` | Fields besides `step` | Meaning |
+|---|---|---|
+| `human task` | `since`, `humanTask`, `status`, `until` | A person has not answered yet |
+| `service call` | `since`, `target`, `unknownSince` | The outcome of a call through the effect ledger is not known. With `unknownSince` it is in the queue for unknown outcomes. After a time limit the workflow can have gone on while the outcome stays open |
+| `next attempt` | `until` | The step has failed and is repeated at that time |
+
+A place longer than 128 characters is a hash (`sp1-…`) in a `service call`. A step that waits for an event, and a call that does not go through the effect ledger, are not in `open`, because only the memory of the process that runs the workflow knows of them. The `next` of the latest finished steps leads to them. What the steps work with is never shown.
 
 Resume from pause is not offered. The state machine has no paused state, so there is nothing to resume.
 
@@ -965,6 +978,7 @@ They do not cover the following, so **T16 is not annotated** (`@Acceptance` is n
 | `PepInstanceOperationTest` (oa-runtime) | Inspect, retry and recover follow the main decision; ERROR refuses them; cancel and pause keep the recovery path; DENY is final |
 | `PolicyDecisionAuditTest` (oa-runtime) | One audit event per decision, with its outcome, recovery flag and policy stamps; an append failure reaches the PEP |
 | `OperationsApiTest` (app-runtime) | Each endpoint with allow, deny, not found, conflict, bad request; history actor; outbox row in the same transaction; attempt and result audit; replay; key reuse; no change to other instances; terminal no-ops |
+| `EffectCallsTest`, `HumanTaskWorkflowTest` (app-runtime) | `progress` of real workflows: the finished step and the next one, a call without an answer, one whose outcome somebody has to look up, a pause between two attempts, an open human task; none of their data; null after the end |
 | `OperationsDegradedTest` (app-runtime) | With no policy snapshot, cancel and pause with `oa.recover` are allowed and recorded as recovery decisions; the other operations are 503 and change nothing |
 | `OperationsConcurrencyTest` (app-runtime) | Eight cancels with distinct keys apply the cancel once; a cancel racing a retry never undoes an accepted cancel; a cancel during the engine prepare stops the start before it runs |
 | `OperationsCallerDefaultsTest` (app-runtime) | Without the trusted headers, scope claims are not read and every operation is 401 with no audit |

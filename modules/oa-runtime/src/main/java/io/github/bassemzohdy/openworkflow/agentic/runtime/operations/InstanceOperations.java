@@ -417,6 +417,8 @@ public class InstanceOperations {
         }
         out.put("history", history);
         out.put("taskView", inspection.taskView(row.tenant(), row.id().value()));
+        out.put("progress", row.engineInstanceId() == null ? null
+                : inspection.progress(row.tenant(), row.id().value(), row.engineInstanceId()));
         out.put("outbox", inspection.outbox(row.id().value()));
         out.put("repairs", inspection.repairs(row.id().value()));
         out.put("events", inspection.events(row.tenant(), row.id().value()));

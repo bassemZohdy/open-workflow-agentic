@@ -1,4 +1,4 @@
-# Project status — 2026-12-25
+# Project status — 2026-12-26
 
 The project remains in active implementation. This check started from
 `56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
@@ -140,6 +140,9 @@ in Grafana yet. See [observability](operations-observability.md) and the
 
 All other log lines about one workflow now have its ID and step as fields, too.
 
+Operators can ask where a workflow is: which steps are finished, which one follows, and what is still open, such as a human task or a
+service call with an unknown outcome. See [lifecycle, 11.1](lifecycle.md).
+
 ## Releases and running workflows (WP-302)
 
 A workflow goes on with the definition it began with. If a release has other content under the same version, the running workflows of
@@ -156,17 +159,17 @@ some did so again after a restart: a cancellation during a checkpoint, many even
 a value that two records share, and a service that answers after its workflow has ended. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
 [handoff](handoffs/claude/WP-106.md).
 
-## Verification on 2026-12-25
+## Verification on 2026-12-26
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,996 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,355, test support 204, application 1,176, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 3,023 tests, no failures, errors or skips |
+| By part | Contracts 240, runtime 1,378, test support 204, application 1,180, packaged process 21 |
+| Earlier commits, built the same way | Pass: 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
-| Acceptance status consistency | 15 annotated methods pass; T01, T02, T03, T07 and T17 are recorded as automated |
+| Acceptance status consistency | 16 annotated methods pass; T01, T02, T03, T07, T17 and T28 are recorded as automated |
 | Generated requirement and progress documents | Pass |
 | Dependency boundaries and licence policy | Pass |
 | Python tooling suite | 91 tests pass |
@@ -180,7 +183,7 @@ with the two copies ran on 2026-12-24.
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
 Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
-Both are fixed, with seven new tests, which are not in the table above. No independent review is claimed.
+Both are fixed, with seven new tests. No independent review is claimed.
 
 ## Check of 2026-11-19
 

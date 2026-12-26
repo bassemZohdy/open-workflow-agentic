@@ -5,6 +5,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.outbox.TaskViewQuery;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.outbox.TaskViewRow;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -19,8 +20,8 @@ import java.util.Optional;
 import javax.sql.DataSource;
 
 /**
- * The read side of the inspect operation (WP-105d): the projection row, the outbox state, the repair events and
- * the received events of one instance. Read-only; it writes nothing and takes no lock.
+ * The read side of the inspect operation (WP-105d): the projection row, the progress, the outbox state, the repair
+ * events and the received events of one instance. Read-only; it writes nothing and takes no lock.
  */
 @ApplicationScoped
 public class InstanceInspection {
@@ -30,6 +31,9 @@ public class InstanceInspection {
 
     /** The most unused events returned by one inspection. */
     static final int MAX_EVENTS = 100;
+
+    /** The most recent finished steps, and the most open items of each kind, returned by one inspection. */
+    static final int MAX_STEPS = 100;
 
     private final DataSource dataSource;
     private final TaskViewQuery views;
@@ -201,6 +205,142 @@ public class InstanceInspection {
             out.put("latestUnused", unused);
             return out;
         });
+    }
+
+    /**
+     * How far the workflow is: the latest finished runs of its steps, oldest first, and what is still open. A group of steps
+     * is a step as well, and finishes after those in it. {@code next} is the step that the engine goes to from there. Null
+     * if the engine has no records of the workflow, because it has not begun or has ended. Steps have names from the
+     * definition. What they work with is not shown.
+     */
+    public Map<String, Object> progress(String tenant, String instanceId, String engineInstanceId) {
+        return Transactions.inTransaction(dataSource, connection -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            List<Map<String, Object>> steps = new ArrayList<>();
+            // A task_type of 1 is a completed run. The order of the records does not depend on the clocks of the computers.
+            try (PreparedStatement select = connection.prepareStatement("""
+                    with done as (
+                        select t.jsonpointer, t.iteration, t.instant, t.nextposition, p.record_order
+                          from public.workflowinstanceentity w
+                          join task.step_place p on p.application_id = w.applicationid and p.workflow_id = w.instanceid
+                          join public.taskinfoentity t on t.applicationid = p.application_id and t.task_type = 1
+                               and t.workflowinstanceid = p.workflow_id and t.jsonpointer = p.position and t.iteration = p.number
+                         where w.instanceid = ?)
+                    select (select count(*) from done) as finished, d.*
+                      from public.workflowinstanceentity w
+                      left join (select * from done order by record_order desc limit ?) d on true
+                     where w.instanceid = ?
+                     order by d.record_order
+                    """)) {
+                select.setString(1, engineInstanceId);
+                select.setInt(2, MAX_STEPS);
+                select.setString(3, engineInstanceId);
+                try (ResultSet rs = select.executeQuery()) {
+                    while (rs.next()) {
+                        out.put("finished", rs.getLong("finished"));
+                        if (rs.getString("jsonpointer") != null) {
+                            Map<String, Object> step = new LinkedHashMap<>();
+                            step.put("step", rs.getString("jsonpointer"));
+                            step.put("run", rs.getInt("iteration"));
+                            step.put("finishedAt", text(instant(rs.getTimestamp("instant"))));
+                            step.put("next", rs.getString("nextposition"));
+                            steps.add(step);
+                        }
+                    }
+                }
+            }
+            if (out.isEmpty()) {
+                return null;
+            }
+            out.put("latestSteps", steps);
+            List<Map<String, Object>> open = new ArrayList<>();
+            humanTasks(connection, tenant, instanceId, open);
+            serviceCalls(connection, tenant, instanceId, open);
+            nextAttempts(connection, engineInstanceId, open);
+            out.put("open", open);
+            return out;
+        });
+    }
+
+    private static void humanTasks(Connection connection, String tenant, String instanceId, List<Map<String, Object>> open)
+            throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select w.task_position, t.task_id, t.status, t.created_at, t.due_at
+                  from human.task t join inbox.wait_profile w using (tenant, instance_id, wait_key)
+                 where t.tenant = ? and t.instance_id = ? and t.status in ('OPEN', 'IN_PROGRESS')
+                 order by t.created_at, t.task_id limit ?
+                """)) {
+            select.setString(1, tenant);
+            select.setString(2, instanceId);
+            select.setInt(3, MAX_STEPS);
+            try (ResultSet rs = select.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> item = open("human task", rs.getString("task_position"), rs.getTimestamp("created_at"));
+                    item.put("humanTask", rs.getString("task_id"));
+                    item.put("status", rs.getString("status"));
+                    item.put("until", text(instant(rs.getTimestamp("due_at"))));
+                    open.add(item);
+                }
+            }
+        }
+    }
+
+    /**
+     * Calls through the effect ledger whose outcome is not known (yet). The workflow does not have to wait for it: after a
+     * time limit it goes on, and the outcome stays open.
+     */
+    private static void serviceCalls(Connection connection, String tenant, String instanceId, List<Map<String, Object>> open)
+            throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select l.node_id, l.target, l.created_at, m.first_seen
+                  from effect.audit_scope a join effect.ledger l using (thread_name, node_id, idempotency_key)
+                  left join effect.manual_resolution m on m.thread_name = l.thread_name and m.node_id = l.node_id
+                       and m.idempotency_key = l.idempotency_key and m.closed_at is null
+                 where a.tenant = ? and a.registry_instance_id = ? and l.state = 'INTENDED'
+                 order by l.created_at, l.node_id limit ?
+                """)) {
+            select.setString(1, tenant);
+            select.setString(2, instanceId);
+            select.setInt(3, MAX_STEPS);
+            try (ResultSet rs = select.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> item = open("service call", rs.getString("node_id"), rs.getTimestamp("created_at"));
+                    item.put("target", rs.getString("target"));
+                    item.put("unknownSince", text(instant(rs.getTimestamp("first_seen"))));
+                    open.add(item);
+                }
+            }
+        }
+    }
+
+    /** Steps that have failed and are repeated later. */
+    private static void nextAttempts(Connection connection, String engineInstanceId, List<Map<String, Object>> open)
+            throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select position, max(next_attempt_at) as next_attempt_at from task.handled_failure
+                 where workflow_id = ? and next_attempt_at > clock_timestamp()
+                 group by position, number order by 2, 1 limit ?
+                """)) {
+            select.setString(1, engineInstanceId);
+            select.setInt(2, MAX_STEPS);
+            try (ResultSet rs = select.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> item = open("next attempt", rs.getString("position"), null);
+                    item.put("until", text(instant(rs.getTimestamp("next_attempt_at"))));
+                    open.add(item);
+                }
+            }
+        }
+    }
+
+    private static Map<String, Object> open(String kind, String step, Timestamp since) throws SQLException {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("kind", kind);
+        item.put("step", step);
+        if (since != null) {
+            item.put("since", text(since.toInstant()));
+        }
+        return item;
     }
 
     private static Instant instant(Timestamp timestamp) throws SQLException {

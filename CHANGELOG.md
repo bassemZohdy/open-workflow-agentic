@@ -1,5 +1,7 @@
 # Changelog
 
+- Show operators where a workflow is. `GET /operations/instances/{id}` now has `progress`: the latest finished steps, the step after each, and what is still open, such as a human task, a service call with an unknown outcome or the pause before the next attempt. It shows no data of the workflow. (WP-105, M16, M28)
+
 - Continue a workflow only with the definition it began with. If a release has other content under the same version, the running workflows of this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps, and nobody was told. (WP-302, M09, ADR 0039, migration V77_22)
 
 - Give all log lines about one workflow its ID as a field, and the step if there is one. Until now many named it in their text only, so a log system could not find them by it. (WP-112)
