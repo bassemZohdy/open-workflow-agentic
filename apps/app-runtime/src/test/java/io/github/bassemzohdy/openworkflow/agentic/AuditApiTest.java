@@ -5,9 +5,12 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditAnchors;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditRecorder;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditRequest;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditVerificationJob;
@@ -16,8 +19,10 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 
 /** The audit query API and verification on the running application, with the development flag on (WP-111). */
@@ -37,6 +42,9 @@ class AuditApiTest {
 
     @Inject
     AuditVerificationJob verificationJob;
+
+    @ConfigProperty(name = "agentic.audit.anchor-directory")
+    Path heads;
 
     @Test
     void eventsOfAnInstancePageWithAnOpaqueCursor() {
@@ -167,7 +175,12 @@ class AuditApiTest {
     }
 
     @Test
-    void theScheduledVerificationJobRunsWithoutFailing() {
+    void theScheduledVerificationKeepsTheHeadsOutsideOfTheDatabase() {
+        String chain = "api-" + UUID.randomUUID();
+        recorder.record(AuditRequest.of(AGENT, "step.1", "run", "run-1").inChain(chain));
         verificationJob.verifyAllChains();
+        assertEquals(1, new AuditAnchors(heads).latest().get(chain).sequence());
+        String metrics = given().accept("text/plain").get("/q/metrics").asString();
+        assertTrue(metrics.lines().anyMatch(line -> line.matches("agentic_audit_checks_total\\{outcome=\"intact\",?} [1-9].*")), metrics);
     }
 }

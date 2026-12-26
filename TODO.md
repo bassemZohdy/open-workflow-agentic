@@ -1153,17 +1153,18 @@ Implemented scope:
 
 - After a restored backup no approved call is repeated unless its service recognizes the key (ADR 0044, migration V77.25). The operator records which time is lost. New calls of workflows from the backup then count as uncertain: the same key again within the replay window, otherwise a person decides. Planned times of schedules in the lost period start nothing. The application refuses to start on a restored copy with unfinished workflows and without the record, and warns after a restore to a point in time.
 - Runbook docs/backup-and-restore.md with the backup ways, the steps of a restore and what happens with each kind of work. Two drills: RestoreDrillTest loses the database of a working application and goes on with a dump that was made meanwhile; tools/pitr_drill.sh restores a server from a base backup and its archived log, also in CI. Recovery point and time are measured on one machine with small data only.
+- Heads of the audit chains outside of the database (ADR 0045): each scheduled verification writes them into a new file, and every verification compares with the latest one. It reads a chain in pages. Metric and alert for broken chains.
 
 Additional closure/integration tasks:
 
 - [ ] Agree on RPO and RTO (product owner), then measure them with realistic data and storage and automate T18 against them.
-- [ ] Export or externally anchor audit heads, archive old chains and page verification; an owner rewriting events and heads together currently evades local verification.
+- [ ] Archive old audit chains. Each verification still reads all events from the first one.
 
 Acceptance gates:
 
 - [ ] T18: implement, run in CI and record passing evidence
 
-Evidence: [docs/backup-and-restore.md](docs/backup-and-restore.md), [docs/adr/0044-treat-calls-as-uncertain-after-a-restore.md](docs/adr/0044-treat-calls-as-uncertain-after-a-restore.md), [docs/handoffs/claude/WP-401-backup-and-restore.md](docs/handoffs/claude/WP-401-backup-and-restore.md)
+Evidence: [docs/backup-and-restore.md](docs/backup-and-restore.md), [docs/adr/0044-treat-calls-as-uncertain-after-a-restore.md](docs/adr/0044-treat-calls-as-uncertain-after-a-restore.md), [docs/adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md](docs/adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md), [docs/handoffs/claude/WP-401-backup-and-restore.md](docs/handoffs/claude/WP-401-backup-and-restore.md)
 
 ### WP-402 Safe upgrades — not-started
 

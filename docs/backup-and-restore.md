@@ -38,8 +38,9 @@ Use `pg_dump` and `pg_restore` of the server's version. `pg_restore` 17 or newer
 
    If nothing is lost, record the same time twice.
 5. **Repeat what took rights away in the lost time**: revoked delegation grants, and cancelled workflows. The restored database shows them as valid or running.
-6. **Start the application**, with the release and the settings of before.
-7. **Work through the calls with an unknown outcome** (section 4), and ask those who send events and start workflows to repeat what they sent in the lost time.
+6. **Find out which audit events are missing**, if their heads are kept outside of the database (`agentic.audit.anchor-directory`, [audit, section 4](audit.md)). Compare the latest file there with `select chain_id, max(seq) from audit.head_log group by chain_id`. Write the difference down, keep the directory, and set a new, empty one. With the old one the check reports the chains as broken for ever.
+7. **Start the application**, with the release and otherwise the settings of before.
+8. **Work through the calls with an unknown outcome** (section 4), and ask those who send events and start workflows to repeat what they sent in the lost time.
 
 **The application checks step 4** when it starts. It keeps the identity of its database (`task.database_identity`).
 
@@ -67,7 +68,7 @@ A restored workflow goes on where it was at `lost_from`. It may have gone furthe
 | Event that was received in the lost time | The sender has to send it again. With the same ID it does no harm if it is known |
 | Workflow that was started in the lost time | It is unknown (404), and **what it did cannot be recognized**. A repeated start gets other keys, and does everything again. Compare with the called services before you repeat such a start |
 | Planned time of a schedule in the lost time | It starts nothing, for the same reason. The log names it. Start the workflow by hand if it is missing |
-| Audit trail | Intact, but without the events of the lost time. If the hash of the last event was kept elsewhere, it shows how many are missing |
+| Audit trail | Intact, but without the events of the lost time. The heads outside of the database show how many are missing (section 3, step 6) |
 
 These rules hold for all workflows that began before the record of step 4, until their end. Workflows that begin later are not affected.
 
@@ -92,4 +93,4 @@ These rules hold for all workflows that began before the record of step 4, until
 
 - Objectives for RPO and RTO (product owner). Without them T18 is not complete.
 - A drill with a large database and with several replicas.
-- An anchor for the audit chain outside of the database, so that a restore cannot hide lost or removed events ([audit, section 10](audit.md)).
+- Archiving old audit chains ([audit, section 10](audit.md)).

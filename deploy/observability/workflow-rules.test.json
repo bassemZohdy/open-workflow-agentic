@@ -47,6 +47,18 @@
         {
           "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
           "values": "0x40"
+        },
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"intact\"}",
+          "values": "0+3x40"
+        },
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"broken\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -83,6 +95,11 @@
         {
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
           "exp_alerts": []
         }
       ]
@@ -180,6 +197,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -263,6 +285,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -345,6 +372,11 @@
         {
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
           "exp_alerts": []
         }
       ]
@@ -442,6 +474,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -537,6 +574,11 @@
         {
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
           "exp_alerts": []
         }
       ]
@@ -634,6 +676,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -730,6 +777,11 @@
         {
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
           "exp_alerts": []
         }
       ]
@@ -832,6 +884,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -928,6 +985,11 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -1010,6 +1072,11 @@
         {
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
           "exp_alerts": []
         }
       ]
@@ -1107,6 +1174,11 @@
               }
             }
           ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
         }
       ]
     },
@@ -1190,6 +1262,151 @@
           "eval_time": "12m",
           "alertname": "WorkflowAbsent",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "an audit chain is broken",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"intact\"}",
+          "values": "0x10 3x30"
+        },
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"broken\"}",
+          "values": "0x5 1x35"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080",
+                "outcome": "broken",
+                "severity": "warning",
+                "owner": "runtime-operations"
+              },
+              "exp_annotations": {
+                "summary": "An audit chain is broken or has lost events, or could not be checked",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#audit-check-failed"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the audit chains cannot be checked",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"intact\"}",
+          "values": "0x10 3x30"
+        },
+        {
+          "series": "agentic_audit_checks_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x5 1x35"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080",
+                "outcome": "failed",
+                "severity": "warning",
+                "owner": "runtime-operations"
+              },
+              "exp_annotations": {
+                "summary": "An audit chain is broken or has lost events, or could not be checked",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#audit-check-failed"
+              }
+            }
+          ]
         }
       ]
     }

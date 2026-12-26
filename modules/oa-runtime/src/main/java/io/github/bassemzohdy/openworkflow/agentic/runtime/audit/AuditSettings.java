@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.audit;
 
 import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.WithDefault;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 
@@ -31,6 +32,12 @@ public interface AuditSettings {
     /** Cron expression of the scheduled verification of every chain (used by {@code AuditVerificationJob}). */
     @WithDefault("0 17 * * * ?")
     String verifyCron();
+
+    /**
+     * Where the scheduled verification keeps the last hash of every chain, one new file each time. Use a storage that the
+     * administrators of the database cannot change. Without it nothing is kept.
+     */
+    Optional<Path> anchorDirectory();
 
     interface Rule {
 

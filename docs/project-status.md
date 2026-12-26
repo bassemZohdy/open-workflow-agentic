@@ -175,7 +175,8 @@ covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](
 After a restore, workflows do not repeat calls that the backup knows nothing of: a service that recognizes the key is asked again, and for
 all others a person decides. A drill loses the database of a working application and goes on with its backup, another one restores a
 PostgreSQL server from a base backup and its log. Open: agreed objectives for RPO and RTO, so T18 is not marked as automated, a drill with
-much data, and an anchor for the audit chain outside of the database. See the [runbook](backup-and-restore.md),
+much data, and archiving old audit chains. The last hashes of the audit chains can be kept outside of the database, so that neither a restore
+nor an owner of the tables can hide missing events ([ADR 0045](adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md)). See the [runbook](backup-and-restore.md),
 [ADR 0044](adr/0044-treat-calls-as-uncertain-after-a-restore.md) and the [handoff](handoffs/claude/WP-401-backup-and-restore.md).
 
 ## Faults that stopped the whole process

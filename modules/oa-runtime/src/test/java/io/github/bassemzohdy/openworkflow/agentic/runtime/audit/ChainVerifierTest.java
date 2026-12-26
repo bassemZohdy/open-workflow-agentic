@@ -32,6 +32,20 @@ class ChainVerifierTest {
     }
 
     @Test
+    void aChainOfSeveralPagesIsCheckedToItsEnd() throws SQLException {
+        String chain = AuditTestDatabase.newChain();
+        for (int i = 1; i <= 1_100; i++) {
+            trail.append(AuditTrailTest.draft(chain, "step"));
+        }
+        assertEquals(ChainReport.intact(chain, 1_100), verifier.verify(chain));
+
+        Tamper.run("update audit.event set resource_id = 'forged' where chain_id = '" + chain + "' and seq = 1050");
+        ChainReport report = verifier.verify(chain);
+        assertEquals(1_050L, report.firstBrokenSequence());
+        assertEquals(1_100, report.eventCount());
+    }
+
+    @Test
     void anUnknownChainIsIntactAndEmpty() {
         ChainReport report = verifier.verify(AuditTestDatabase.newChain());
         assertTrue(report.intact());

@@ -121,7 +121,7 @@ historical count warning in favor of observation failure; it does not clear rows
 ## Alerts and dashboard for workflows
 
 `workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
-outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has seven
+outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has eight
 warnings. Like those above they are proposals: a deployment owner has to approve the thresholds and who gets them.
 
 The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
@@ -161,7 +161,7 @@ the service.
 ### A schedule did not start its workflow
 
 `failed`: the definition was missing, too many workflows wait, or the database did not answer. The next check tries again. `missed`:
-planned times passed while no process ran. Only the latest one starts a workflow. The log and the audit event name the schedule and
+planned times passed while no process ran, and only the latest one starts a workflow; or a restored database has lost them, and none does. The log and the audit event name the schedule and
 the first missed time. Decide whether the others have to be made up for.
 
 <a id="event-unusable"></a>
@@ -169,6 +169,15 @@ the first missed time. Decide whether the others have to be made up for.
 
 The event was accepted and belongs to the workflow, but the step cannot read it, so the workflow goes on waiting. The log names the
 workflow and the step. The producer has to send a correct event with a new ID.
+
+<a id="audit-check-failed"></a>
+### An audit chain is broken, or could not be checked
+
+`broken`: events were changed, removed or added, or the chain no longer fits the head that is kept outside of the database. The log
+names the chain and the first event that does not fit. If the database was restored, compare with the
+[runbook for restores](backup-and-restore.md). Otherwise treat it as a security incident: keep the database, its backups and
+the files with the heads as they are, and find out who had the rights of the owner. `failed`: the database or the directory for the
+heads could not be used. The next check tries again.
 
 <a id="workflow-absent"></a>
 ### Workflows are not in the engine

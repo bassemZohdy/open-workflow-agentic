@@ -67,11 +67,19 @@ A failure is a `ChainReport` with `intact = false`, `firstBrokenSequence`, `firs
 
 Verification runs in three ways:
 
-- **Scheduled**: `AuditVerificationJob` is a `@Scheduled` method. It runs on the db-scheduler (quarkus-db-scheduler implements the Quarkus scheduler), so one run per schedule across instances. The cron is `agentic.audit.verify-cron` (default `0 17 * * * ?`). A broken chain is logged at ERROR.
+- **Scheduled**: `AuditVerificationJob` is a `@Scheduled` method. It runs on the db-scheduler (quarkus-db-scheduler implements the Quarkus scheduler), so one run per schedule across instances. The cron is `agentic.audit.verify-cron` (default `0 17 * * * ?`). A broken chain is logged at ERROR, and `agentic_audit_checks_total` counts it (`intact`, `broken`, `failed`; [alert](operations-observability.md#audit-check-failed)).
 - **On demand**: `POST /audit/verify` (section 7).
 - **Tests**: `ChainVerifierTest` disables only the four append-only triggers (as an owner could), changes the table, and checks the verifier's answer. The cases: an altered row, an altered version stamp, a deleted middle row, a deleted tail row, a reordered pair, an inserted row with a valid hash but no head record, and an altered head record.
 
-**Not detected:** an owner who rewrites the events *and* the head records from some point. Only an external anchor of the head (section 8) catches that.
+The verifier reads a chain in pages of 1,000 events, so its length does not matter for the memory. The time grows with it: 300,000 events took 3.1 s in a process with 96 MB, on one machine with its database beside it. Before, the same check ran out of memory.
+
+**Heads outside of the database.** An owner of the tables can write the events *and* the head records again from some point, and a restore of an earlier state loses both. The database alone does not show either. With `agentic.audit.anchor-directory` each scheduled verification writes the last sequence and hash of every chain into a new file there (`audit-heads-<time>.txt`), and every verification compares the chains with the latest of these files. A chain that does not fit any more keeps its old head, so a later check does not accept the new content.
+
+- **Use a storage that the administrators of the database cannot change**, best one that keeps files unchanged for a time (write once). A directory on the server of the database proves nothing. The application only creates files, and changes or deletes none.
+- **Each verification that runs needs the directory**, so all replicas have to share it. The application does not start if it cannot write there.
+- What was added after the latest file is not covered. The time between two checks (`verify-cron`) is the gap.
+- **After a restore with a loss** the verification reports that events are missing. Write down how many, keep the old directory as evidence, and set a new, empty one.
+- Whoever controls the application can write new files, but not change the old ones. For an investigation compare the chains with old files too.
 
 ## 5. Version stamps (M15, M09, M10)
 
@@ -98,6 +106,7 @@ agentic.audit.default-form=STORE_REFERENCE_ONLY
 agentic.audit.redaction-salt=${AUDIT_REDACTION_SALT}
 agentic.audit.rules."customer.updated".form=STORE_REDACTED
 agentic.audit.rules."customer.updated".redacted-paths=customer.iban,customer.phone
+agentic.audit.anchor-directory=/mnt/audit-heads
 ```
 
 Rules are validated at startup: redacted paths need the redacted form, and any redacting rule or default needs a non-blank salt. Keep the salt in a secret store. Without it, a low-entropy value could be recovered from its digest by someone who knows the value space.
@@ -163,6 +172,7 @@ Operational rules:
 | `WriterRoleTest` | The writer role appends; it cannot update, delete or truncate events, head records or payloads (`permission denied`) |
 | `AuditConcurrencyTest` | 20 appenders × 10 events: gap-free, linked, 200 head rows (fails without the lock) |
 | `ChainVerifierTest` | The tamper cases of section 4 |
+| `AuditAnchorsTest` | A chain that was written again with valid hashes and heads, a chain that lost its end or everything, files that are incomplete or forged |
 | `RetentionPolicyTest` | Rule validation, salt requirement, redacted-path form |
 | `AuditRecorderTest` | Each retention form, salted redaction, reference deletion keeps the chain, stamps hashed, envelope written, tamper of an inline field detected |
 | `AuditQueryTest` | Filters, time range (inclusive start, exclusive end), cursor paging without gaps or repeats, malformed cursor, lookup by id |
@@ -201,12 +211,12 @@ The actor is the person, or `SERVICE` `agentic-human-tasks` for what the platfor
 
 | Item | Owner | Note |
 |---|---|---|
-| External anchor of the chain head (write-once storage, periodic export of the last hash per chain) | Out of scope for WP-111; list it in the operations work (WP-401) | Without it, an owner who rewrites events and head records together is not detected |
+| Storage for the heads outside of the database (section 4) | Each deployment | Off until `agentic.audit.anchor-directory` is set. Without it, an owner who rewrites events and head records together is not detected |
 | Verified caller identity for audit access | WP-102 (done in this change, against the fake issuer) | The caller is the verified token subject and scopes (section 7). Real-Keycloak token layout is the open WP-102 gate in `docs/identity.md` section 9 |
 | Policy decision point bound for the audit API | WP-103 | The running application binds no `PolicyDecisionPoint` for audit, so in production the audit API serves nobody until a policy is bound; only the dev flag opens it. WP-103 adds the audit rules and routes the decision through the PEP, which records `policy.decision` events and bounds concurrency. `AuditAccess` asks the port directly today |
 | Tenant filtering of audit reads | WP-404 | The trail is global. A caller's tenant is established but not yet applied to queries |
 | Recording effects and reconciler actions | WP-108, WP-105 | Use `AuditRecorder` or `AuditSink` |
 | Acceptance tests T04, T31, T34 | WP-301, WP-501, WP-203 | Not owned here |
-| Head log growth (one row per event) and archival of old chains | Operations (WP-401) | Verification reads the whole chain in memory; large chains need paged verification |
+| Head log growth (one row per event) and archival of old chains | Operations (WP-401) | Each verification reads all chains from their first event. How long events have to be kept is open |
 | Separate audit data source and the deployment roles of section 8 | WP-304 | Documented and proven on a test role; not yet wired in `app-runtime` |
 | Contract change: first-class envelope and stamp fields in `AuditEvent` | Owner decision (WP-101 contract) | Today they are reserved attribute keys; this keeps the contract unchanged |

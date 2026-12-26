@@ -52,5 +52,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0042](0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md) | Only the process that holds a workflow goes on with it | Proposed; implemented |
 | [0043](0043-handle-events-one-by-one-with-a-loop.md) | Handle events one by one with a loop, not with foreach | Proposed; implemented |
 | [0044](0044-treat-calls-as-uncertain-after-a-restore.md) | Treat calls as uncertain after a restore | Proposed; implemented |
+| [0045](0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md) | Keep the heads of the audit chains outside of the database | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.
