@@ -1,25 +1,63 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.resilience;
 
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.client.ClientRequestContext;
 import jakarta.ws.rs.client.ClientResponseContext;
 import jakarta.ws.rs.client.ClientResponseFilter;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.ext.ReaderInterceptor;
+import jakarta.ws.rs.ext.ReaderInterceptorContext;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Lets the engine read the answer of a service that has succeeded, but sent nothing or a text. The engine expects JSON and
  * would fail the step, although the service has done its work, and a {@code retry} would let it do that again. The result of
  * the step is {@code null} without content, and otherwise the text.
+ *
+ * <p>It also reads the JSON answers itself. The reader of Quarkus asks the request for its context, and another thread clears
+ * that as soon as the answer is there. When that happened in between, the reader failed with a NullPointerException, and with
+ * it a step whose service had done its work.
  */
-final class ReadableAnswers implements ClientResponseFilter {
+final class ReadableAnswers implements ClientResponseFilter, ReaderInterceptor {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private final ObjectMapper json;
+
+    ReadableAnswers(ObjectMapper json) {
+        this.json = json;
+    }
+
+    @Override
+    public Object aroundReadFrom(ReaderInterceptorContext answer) throws IOException {
+        if (answer.getType() == String.class || !isJson(answer.getMediaType())) {
+            return answer.proceed();
+        }
+        byte[] content = answer.getInputStream().readAllBytes();
+        if (content.length == 0) {
+            return null;
+        }
+        try {
+            return json.readValue(content, json.constructType(answer.getGenericType()));
+        } catch (JsonParseException invalid) {
+            throw new WebApplicationException(invalid, Response.Status.OK); // as the reader of Quarkus does
+        }
+    }
+
+    private static boolean isJson(MediaType type) {
+        if (type == null) {
+            return false;
+        }
+        String subtype = type.getSubtype().toLowerCase(Locale.ROOT);
+        return subtype.endsWith("+json") || subtype.equals("json") && type.getType().equalsIgnoreCase("application");
+    }
 
     @Override
     public void filter(ClientRequestContext request, ClientResponseContext response) throws IOException {
@@ -38,11 +76,11 @@ final class ReadableAnswers implements ClientResponseFilter {
             response.setEntityStream(new ByteArrayInputStream(content)); // The engine has to say what it makes of it.
             return;
         }
-        byte[] json = content.length == 0 ? "null".getBytes(StandardCharsets.UTF_8)
-                : JSON.writeValueAsBytes(new String(content, charset(type)));
+        byte[] readable = content.length == 0 ? "null".getBytes(StandardCharsets.UTF_8)
+                : json.writeValueAsBytes(new String(content, charset(type)));
         response.getHeaders().putSingle(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
         response.getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
-        response.setEntityStream(new ByteArrayInputStream(json));
+        response.setEntityStream(new ByteArrayInputStream(readable));
     }
 
     private static Charset charset(MediaType type) {

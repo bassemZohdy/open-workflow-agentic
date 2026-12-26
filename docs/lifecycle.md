@@ -706,6 +706,8 @@ The engine occupies a thread for each call until the service has answered. `Serv
 
 **Answers that are not JSON.** If a service succeeds without content, for example with 204, the result of the step is `null`. A `text/*` answer is a string. Before, both failed the step although the service had done its work. Other formats still fail it.
 
+**JSON answers.** The platform reads them itself. The reader of Quarkus (3.39.5) uses the context of the request, and another thread clears that as soon as the answer has arrived. If that happened at the wrong moment, the step failed with a `NullPointerException` although the service had done its work. It was rare: CI found it once in a test with several hundred calls.
+
 **A process that stops meanwhile.** The next one resumes all workflows at once, and the same limits hold. Only the calls that had no answer are made again.
 
 **The database.** A request that needs it while it cannot be reached gets 503 and can be repeated with the same key. A login may take 10 seconds and an answer 5 minutes (`loginTimeout` and `socketTimeout` of the driver, set in `application.properties`). Without the first limit, one login that a broken network swallowed was the last one of the process, because the pool opens its connections with one thread. Without the second, the outbox could wait for ever. A migration of a very large table can need more than 5 minutes for one statement. What happens to running workflows is in 12.1.

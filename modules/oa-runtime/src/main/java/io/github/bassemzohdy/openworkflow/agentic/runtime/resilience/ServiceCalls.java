@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.resilience;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Backpressure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OwnContext;
@@ -79,6 +80,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     private final TimeLimitGuard limits;
     private final HttpClientProvider clients;
     private final FaultToleranceProvider guards;
+    private final ObjectMapper json;
     private final Timer waited;
     private final Counter refused;
     private final AtomicBoolean sweeping = new AtomicBoolean();
@@ -89,7 +91,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     @Inject
     public ServiceCalls(ServiceCallSettings settings, EffectCalls ledger, TimeLimitGuard limits, HttpClientProvider clients,
-                        FaultToleranceProvider guards, MeterRegistry metrics) {
+                        FaultToleranceProvider guards, ObjectMapper json, MeterRegistry metrics) {
         this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent(), System::nanoTime);
         this.maxConcurrent = settings.maxConcurrent();
         this.maxWaiting = settings.maxWaiting();
@@ -102,6 +104,12 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         this.limits = limits;
         this.clients = clients;
         this.guards = guards;
+        this.json = json;
+        // The registry can be older than this application, when a process runs several, one after the other. It would keep the
+        // gauges of the earlier one, and these show nothing.
+        for (String name : List.of("agentic.calls.running", "agentic.calls.waiting", "agentic.calls.slowed.services")) {
+            metrics.find(name).meters().forEach(metrics::remove);
+        }
         Gauge.builder("agentic.calls.running", queue, CallQueue::running)
                 .description("Calls to outside services that are being made").register(metrics);
         Gauge.builder("agentic.calls.waiting", queue, CallQueue::waiting)
@@ -124,6 +132,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         limits = null;
         clients = null;
         guards = null;
+        json = null;
         waited = null;
         refused = null;
     }
@@ -173,7 +182,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     private Client prepared(Client client) {
         synchronized (prepared) {
             if (prepared.add(client)) {
-                client.register(new ReadableAnswers());
+                client.register(new ReadableAnswers(json));
                 client.register((ClientResponseFilter) this::observe);
                 if (!traced.isEmpty()) {
                     client.register((ClientRequestFilter) this::sendTraceparent);

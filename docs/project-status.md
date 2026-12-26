@@ -167,7 +167,9 @@ ran again by themselves. The two real-Keycloak classes report no tests in this r
 with the two copies ran on 2026-12-24.
 
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
-Windows check. After that commit only this document changed. No independent review is claimed.
+Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
+on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
+Both are fixed, with seven new tests, which are not in the table above. No independent review is claimed.
 
 ## Check of 2026-11-19
 

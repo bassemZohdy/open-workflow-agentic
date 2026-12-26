@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.resilience;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestartRun;
@@ -105,9 +106,10 @@ class OverloadRestartPhase extends WorkflowApiSupport {
         assertTrue(left > 100, "waiting: " + left);
         SlowService service = Service.service;
         until("the first calls", PATIENCE, () -> service.requests().size() == 20);
-        long begin = System.nanoTime();
-        as("bob", TENANT, "oa.read").get("/q/health/ready").then().statusCode(200);
-        assertTrue(System.nanoTime() - begin < 2_000_000_000L, "the application answers");
+        // If the waiting workflows occupied all threads, there would be no answer before the one of the service. How long this
+        // first request of a new process takes depends on the machine; OverloadTest measures one of a running process.
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () ->
+                as("bob", TENANT, "oa.read").get("/q/health/ready").then().statusCode(200), "the application answers");
         assertEquals(20, service.requests().size());
         service.answer();
         until("the end of all", PATIENCE, () -> count("task.instance where status = 'COMPLETED'") == WORKFLOWS);
