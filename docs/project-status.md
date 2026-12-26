@@ -134,7 +134,7 @@ default, and nobody has tried a real collector yet.
 The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
 it. The text of an error can contain data, so it appears only at the level DEBUG.
 
-Five alerts and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
+Six alerts for workflows and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
 in Grafana yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
 

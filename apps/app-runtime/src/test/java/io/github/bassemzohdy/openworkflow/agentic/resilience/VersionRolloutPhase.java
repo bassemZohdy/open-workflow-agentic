@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestartRun;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.WorkflowApiSupport;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.response.ValidatableResponse;
+import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -30,6 +32,9 @@ class VersionRolloutPhase extends WorkflowApiSupport {
     /** The calls that get no answer in each life, so that the workflow is still running at its end. */
     private static final List<List<String>> UNANSWERED = List.of(List.of("a/two", "b/two"), List.of("b/two", "c/check"),
             List.of("d/two"), List.of(), List.of());
+
+    @Inject
+    MeterRegistry metrics;
 
     public static class Release implements QuarkusTestProfile {
         @Override
@@ -149,12 +154,14 @@ class VersionRolloutPhase extends WorkflowApiSupport {
         assertEquals(List.of("d/two", "d/three"), calls("d"));
         // The registry has the end a moment before the engine deletes its records.
         until("the end of all records", () -> count("task.running_definition") == 0);
+        until("that no workflow is missing", () -> metrics.get("agentic.workflows.absent").gauge().value() == 0);
     }
 
     /** Several passes of the reconciler look at the workflow, and it neither goes on nor fails. */
     private void staysAsItIs(String name) throws Exception {
         String id = known.getProperty(name);
         until("the report about " + name, () -> count("task.repair_event where subject = ? and kind = 'instance.absent'", id) > 0);
+        until("the metric", () -> metrics.get("agentic.workflows.absent").gauge().value() == 1);
         Thread.sleep(3_000);
         assertEquals(InstanceStatus.RUNNING, row(TENANT, id).status(), name);
         assertEquals(List.of(), calls(name));

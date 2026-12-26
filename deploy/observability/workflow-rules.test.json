@@ -39,6 +39,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -65,6 +69,11 @@
         {
           "eval_time": "12m",
           "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
           "exp_alerts": []
         }
       ]
@@ -104,6 +113,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -144,6 +157,11 @@
           "eval_time": "12m",
           "alertname": "EventUnusable",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
         }
       ]
     },
@@ -182,6 +200,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -208,6 +230,11 @@
         {
           "eval_time": "20m",
           "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
           "exp_alerts": []
         }
       ]
@@ -247,6 +274,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -273,6 +304,11 @@
         {
           "eval_time": "12m",
           "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
           "exp_alerts": []
         }
       ]
@@ -312,6 +348,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -352,6 +392,11 @@
           "eval_time": "12m",
           "alertname": "EventUnusable",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
         }
       ]
     },
@@ -390,6 +435,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -430,6 +479,11 @@
           "eval_time": "12m",
           "alertname": "EventUnusable",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
         }
       ]
     },
@@ -468,6 +522,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -508,6 +566,11 @@
         {
           "eval_time": "12m",
           "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
           "exp_alerts": []
         }
       ]
@@ -551,6 +614,10 @@
         {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"missed\"}",
           "values": "0x9 3x30"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -592,6 +659,11 @@
           "eval_time": "12m",
           "alertname": "EventUnusable",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
         }
       ]
     },
@@ -630,6 +702,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -670,6 +746,11 @@
               }
             }
           ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
         }
       ]
     },
@@ -708,6 +789,10 @@
         {
           "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
           "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
         }
       ],
       "alert_rule_test": [
@@ -734,6 +819,172 @@
         {
           "eval_time": "12m",
           "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "workflows are not in the engine",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "2x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "Workflows that should run are not in the engine, for example because their definition has changed",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#workflow-absent"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "it is not known whether workflows are in the engine",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
           "exp_alerts": []
         }
       ]

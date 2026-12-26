@@ -26,4 +26,4 @@ changed the running workflows of this version at the next restart, and nobody wa
 
 - Replicas with different releases at the same time.
 - Prompts, models, tools, policies and settings are not pinned, so T14 stays open.
-- A metric or an alert for held workflows. They are in the log and in `task.repair_event`.
+- An alert for held workflows if there are several replicas. With one there is `WorkflowAbsent`, see [observability](../../operations-observability.md).

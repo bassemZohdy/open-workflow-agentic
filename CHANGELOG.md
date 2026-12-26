@@ -1,5 +1,7 @@
 # Changelog
 
+- Add an alert for workflows that should run and are not in the engine, for example because a release has changed their definition. Until now only the log told. The metric is `agentic_workflows_absent`. It does not work with several replicas. (WP-112, WP-302)
+
 - Fix: after a crash during an operator's request its `Idempotency-Key` can be used again. Until now each repeat was refused with 409 for ever. Now a repeat runs the operation again once five minutes are over, and does nothing twice. (WP-105, M04)
 
 - Show operators where a workflow is. `GET /operations/instances/{id}` now has `progress`: the latest finished steps, the step after each, and what is still open, such as a human task, a service call with an unknown outcome or the pause before the next attempt. It shows no data of the workflow. (WP-105, M16, M28)

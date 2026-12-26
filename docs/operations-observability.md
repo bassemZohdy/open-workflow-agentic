@@ -121,7 +121,8 @@ historical count warning in favor of observation failure; it does not clear rows
 ## Alerts and dashboard for workflows
 
 `workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
-outcomes of effects, and what schedules and events have started. `workflow-rules.json` has five warnings. Like those above
+outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has six
+warnings. Like those above
 they are proposals: a deployment owner has to approve the thresholds and who gets them.
 
 The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
@@ -161,6 +162,22 @@ the first missed time. Decide whether the others have to be made up for.
 
 The event was accepted and belongs to the workflow, but the step cannot read it, so the workflow goes on waiting. The log names the
 workflow and the step. The producer has to send a correct event with a new ID.
+
+<a id="workflow-absent"></a>
+### Workflows are not in the engine
+
+For ten minutes, workflows have been in the registry as running or waiting, but the engine does not have them, so they do not go on. The
+log names each one after a start of the process, with the reason if its records could not be used. The audit events `instance.absent` name them
+as well.
+
+- "its definition has other content now": deploy the former content under this version again, and the new one under a new version
+  ([lifecycle, 9.21](lifecycle.md)). The workflows go on after that.
+- The release does not have this version of the definition any more: deploy one that has it.
+- The records are damaged, or gone without a recorded end: nobody can tell automatically how far the workflow was. Look at it with
+  `GET /operations/instances/{id}`, and cancel it if it is not to go on.
+
+`agentic_workflows_absent` is counted in each full pass of the reconciler. It is `NaN` before the first one, and with several replicas,
+because then another replica can have the workflow. So there is no such alert with several replicas.
 
 ## Verification and remaining gates
 
