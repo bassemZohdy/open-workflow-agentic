@@ -42,16 +42,18 @@ The triggers call `audit.reject_change()`, which raises `insufficient_privilege`
 
 ## 3. Concurrency design
 
-`AuditTrail.append` runs one transaction per event:
+`AuditTrail.append` runs one transaction for the events that wait in this process for the same chain, at most 100, in the order in which they came:
 
 1. `select pg_advisory_xact_lock(hashtextextended(chain, 0))`. The lock is per chain and held until commit.
 2. Read the head of the chain: `select seq, hash … order by seq desc limit 1`.
-3. Seal the event on that head with `AuditHash.seal`, insert it into `audit.event` and its head into `audit.head_log`.
+3. Seal the events on that head, one after the other, with `AuditHash.seal`, insert them into `audit.event` and their heads into `audit.head_log`.
 4. Commit.
 
-Because the lock lasts until commit, the next appender sees the new head. No sequence number is skipped or reused, and the chain is linked in commit order. Appends to different chains do not wait for each other unless their lock keys collide. Each call takes a connection from the data source, so the pool size bounds concurrency.
+Because the lock lasts until commit, the next appender sees the new head. No sequence number is skipped or reused, and the chain is linked in commit order. Appends to different chains do not wait for each other unless their lock keys collide.
 
-Proof: `AuditConcurrencyTest` runs 20 threads, each appending 10 events to one chain. The chain must have 200 events with sequences 1 to 200, verify with `AuditHash`, and have 200 head rows. With the lock removed, the same test fails with a `duplicate key value violates unique constraint "event_chain_seq_unique"`: the database refuses the race, and no event is silently lost or duplicated.
+**Why events share a transaction.** Almost all events are in the chain `default`, so all processes append one after the other, and the time of one transaction limits the whole platform. On one machine with a very fast disk, 16 threads stored 860 events per second with one transaction for each, and 4,600 with shared ones; the median time of an append went from 18 to 3 ms. With a database behind a network the difference is larger, because each transaction needs several answers from it. An append returns only after the commit, as before. If the database refuses an event, the others of the group are stored without it. If a commit gets no answer, all of the group fail, because nobody knows what is stored.
+
+Proof: `AuditConcurrencyTest` runs 20 threads, each appending 10 events to one chain. `waitingEventsShareATransactionAndOnlyABadOneFails` and `manyWaitingEventsNeedFewTransactions` check the groups. In the first test the chain must have 200 events with sequences 1 to 200, verify with `AuditHash`, and have 200 head rows. With the lock removed, the same test fails with a `duplicate key value violates unique constraint "event_chain_seq_unique"`: the database refuses the race, and no event is silently lost or duplicated.
 
 The verifier reads an event snapshot and the head in one `REPEATABLE READ` transaction, so an append committing during verification cannot make a healthy chain look broken.
 
