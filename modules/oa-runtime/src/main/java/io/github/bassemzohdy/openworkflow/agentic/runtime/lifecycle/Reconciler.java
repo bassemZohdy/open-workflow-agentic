@@ -37,6 +37,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -128,10 +130,10 @@ public class Reconciler {
     private final StartAdmission coordinationBudget;
     private final Clock clock;
     private final Predicate<String> tenantScope;
-    private RegistryScan.DeadlineRef lifetimeCursor;
-    private RegistryScan.DeadlineRef waitCursor;
-    private RegistryScan.StaleRef startingCursor;
-    private RegistryScan.StaleRef cancelCursor;
+    private final Turn<RegistryScan.DeadlineRef> lifetimes = new Turn<>(RegistryScan.DeadlineRef::ref);
+    private final Turn<RegistryScan.DeadlineRef> waits = new Turn<>(RegistryScan.DeadlineRef::ref);
+    private final Turn<RegistryScan.StaleRef> starts = new Turn<>(RegistryScan.StaleRef::ref);
+    private final Turn<RegistryScan.StaleRef> cancels = new Turn<>(RegistryScan.StaleRef::ref);
     private String agentCursor = "";
     private final Holders holders;
     /** Workflows that another process goes on with, while the engine here still has them. By the id of the engine. */
@@ -423,9 +425,8 @@ public class Reconciler {
 
     private void startingRows(ReconcileReport report, Instant now) {
         Instant stale = now.minus(settings.startStaleAfter);
-        for (RegistryScan.Ref ref : staleBatch(InstanceStatus.STARTING, stale)) {
-            examine(report, ref.id(), "starting.examined", () -> repairStarting(ref, now, false));
-        }
+        starts.take((after, through) -> scan.stalePage(InstanceStatus.STARTING, stale, settings.batchSize, after, through),
+                ref -> examine(report, ref.id(), "starting.examined", () -> repairStarting(ref, now, false)));
     }
 
     private void repairStarting(RegistryScan.Ref ref, Instant now, boolean force) {
@@ -610,30 +611,9 @@ public class Reconciler {
 
     // ---- (vi) waits whose stored deadline has passed --------------------------------------------------------------
 
-    private synchronized void deadlinesPassed(ReconcileReport report, Instant now) {
-        var selected = new ArrayList<RegistryScan.Ref>();
-        var start = waitCursor;
-        boolean wrapped = waitCursor == null;
-        while (selected.size() < settings.batchSize) {
-            var page = scan.waitDeadlinePage(now, settings.batchSize, waitCursor, wrapped ? start : null);
-            if (page.isEmpty()) {
-                if (waitCursor != null && !wrapped) { waitCursor = null; wrapped = true; continue; }
-                waitCursor = null;
-                break;
-            }
-            for (var ref : page) {
-                waitCursor = ref;
-                if (tenantScope.test(ref.tenant())) selected.add(ref.ref());
-                if (selected.size() == settings.batchSize) break;
-            }
-            if (page.size() < settings.batchSize && selected.size() < settings.batchSize) {
-                if (wrapped) { waitCursor = null; break; }
-                waitCursor = null; wrapped = true;
-            }
-        }
-        for (var ref : selected) {
-            examine(report, ref.id(), "deadline.examined", () -> repairDeadline(ref, now));
-        }
+    private void deadlinesPassed(ReconcileReport report, Instant now) {
+        waits.take((after, through) -> scan.waitDeadlinePage(now, settings.batchSize, after, through),
+                ref -> examine(report, ref.id(), "deadline.examined", () -> repairDeadline(ref, now)));
     }
 
     private void repairDeadline(RegistryScan.Ref ref, Instant now) {
@@ -647,32 +627,10 @@ public class Reconciler {
 
     // ---- (vi-b) instances past their maximum lifetime --------------------------------------------------------------
 
-    private synchronized void lifetimesExceeded(ReconcileReport report, Instant now) {
+    private void lifetimesExceeded(ReconcileReport report, Instant now) {
         Optional<Instant> cutoff = settings.maxLifetime.map(now::minus);
-        var selected = new ArrayList<RegistryScan.Ref>();
-        var start = lifetimeCursor;
-        boolean wrapped = lifetimeCursor == null;
-        while (selected.size() < settings.batchSize) {
-            var page = scan.lifetimePage(now, cutoff, settings.batchSize, settings.startingLifetimeEnabled, lifetimeCursor,
-                    wrapped ? start : null);
-            if (page.isEmpty()) {
-                if (lifetimeCursor != null && !wrapped) { lifetimeCursor = null; wrapped = true; continue; }
-                lifetimeCursor = null;
-                break;
-            }
-            for (var ref : page) {
-                lifetimeCursor = ref;
-                if (tenantScope.test(ref.tenant())) selected.add(ref.ref());
-                if (selected.size() == settings.batchSize) break;
-            }
-            if (page.size() < settings.batchSize && selected.size() < settings.batchSize) {
-                if (wrapped) { lifetimeCursor = null; break; }
-                lifetimeCursor = null; wrapped = true;
-            }
-        }
-        for (RegistryScan.Ref ref : selected) {
-            examine(report, ref.id(), "lifetime.examined", () -> repairLifetime(ref, now));
-        }
+        lifetimes.take((after, through) -> scan.lifetimePage(now, cutoff, settings.batchSize, settings.startingLifetimeEnabled,
+                after, through), ref -> examine(report, ref.id(), "lifetime.examined", () -> repairLifetime(ref, now)));
     }
 
     /** Recheck both the original pin and any stricter current setting after acquiring the instance lock. */
@@ -968,38 +926,8 @@ public class Reconciler {
 
     private void stuckCancels(ReconcileReport report, Instant now) {
         Instant stale = now.minus(settings.cancelReissueAfter);
-        for (RegistryScan.Ref ref : staleBatch(InstanceStatus.CANCEL_REQUESTED, stale)) {
-            examine(report, ref.id(), "cancel.examined", () -> repairCancel(ref, now, false));
-        }
-    }
-
-    /** Rotate independently for starting and cancellation rows; repair changes cannot shift a keyset position. */
-    private synchronized List<RegistryScan.Ref> staleBatch(InstanceStatus status, Instant before) {
-        boolean starting = status == InstanceStatus.STARTING;
-        if (!starting && status != InstanceStatus.CANCEL_REQUESTED) throw new IllegalArgumentException("unsupported stale status");
-        var cursor = starting ? startingCursor : cancelCursor;
-        var start = cursor;
-        boolean wrapped = cursor == null;
-        var selected = new ArrayList<RegistryScan.Ref>();
-        while (selected.size() < settings.batchSize) {
-            var page = scan.stalePage(status, before, settings.batchSize, cursor, wrapped ? start : null);
-            if (page.isEmpty()) {
-                if (cursor != null && !wrapped) { cursor = null; wrapped = true; continue; }
-                cursor = null;
-                break;
-            }
-            for (var ref : page) {
-                cursor = ref;
-                if (tenantScope.test(ref.tenant())) selected.add(ref.ref());
-                if (selected.size() == settings.batchSize) break;
-            }
-            if (page.size() < settings.batchSize && selected.size() < settings.batchSize) {
-                if (wrapped) { cursor = null; break; }
-                cursor = null; wrapped = true;
-            }
-        }
-        if (starting) startingCursor = cursor; else cancelCursor = cursor;
-        return selected;
+        cancels.take((after, through) -> scan.stalePage(InstanceStatus.CANCEL_REQUESTED, stale, settings.batchSize, after, through),
+                ref -> examine(report, ref.id(), "cancel.examined", () -> repairCancel(ref, now, false)));
     }
 
     private void repairCancel(RegistryScan.Ref ref, Instant now, boolean force) {
@@ -1099,6 +1027,51 @@ public class Reconciler {
                     "status " + run.status() + ", bridge " + run.bridge()
                             + (decision == AgentRunPolicy.Decision.RESTART_BY_RECONCILER
                                     ? "; no restarter is registered (WP-201)" : ""), now);
+        }
+    }
+
+    // ---- all rows of one kind, in turn ----------------------------------------------------------------------------
+
+    /** Reads the rows behind {@code after}, up to and with {@code through}. Null is no limit. */
+    private interface Pages<R> {
+        List<R> read(R after, R through);
+    }
+
+    /**
+     * Goes through all rows of one kind. Some stay there however often they are examined, so a pass that runs out of time
+     * leaves the rest to the next one, which begins with it. Otherwise the first rows would hide all others.
+     */
+    private final class Turn<R> {
+        private final Function<R, RegistryScan.Ref> ref;
+        /** The last row that was examined. Null: the next pass begins with the first one. */
+        private R last;
+
+        private Turn(Function<R, RegistryScan.Ref> ref) {
+            this.ref = ref;
+        }
+
+        /** Examines all rows, but no more than one batch after a quarter of the interval. */
+        synchronized void take(Pages<R> pages, Consumer<RegistryScan.Ref> examine) {
+            long begin = System.nanoTime(), time = settings.interval.toNanos() / 4;
+            R first = last;
+            boolean again = first == null;
+            int examined = 0;
+            while (true) {
+                List<R> page = pages.read(last, again ? first : null);
+                for (R row : page) {
+                    if (examined >= settings.batchSize && System.nanoTime() - begin >= time) return;
+                    last = row;
+                    if (tenantScope.test(ref.apply(row).tenant())) {
+                        examined++;
+                        examine.accept(ref.apply(row));
+                    }
+                }
+                if (page.size() < settings.batchSize) {
+                    last = null;
+                    if (again) return;
+                    again = true;
+                }
+            }
         }
     }
 

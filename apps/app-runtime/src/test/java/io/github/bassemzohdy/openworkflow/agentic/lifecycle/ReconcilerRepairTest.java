@@ -1330,6 +1330,71 @@ class ReconcilerRepairTest {
         assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
     }
 
+    /** Many workflows can reach their time limit in the same moment, for example after an outage. */
+    @Test
+    void onePassEndsAllOverdueWorkflowsHoweverManyThereAre() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        List<InstanceRecord> rows = overdue(engine, tenant, 7);
+
+        inBatchesOfTwo(engine, tenant, Duration.ofMinutes(5)).reconcileOnce();
+
+        for (InstanceRecord row : rows) {
+            assertEquals(InstanceStatus.CANCEL_REQUESTED, reload(tenant, row).status());
+        }
+    }
+
+    /** The other repairs must also get their turn. What is left comes first in the next pass. */
+    @Test
+    void aPassWithoutTimeLeavesTheRestToTheNextOne() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        List<InstanceRecord> rows = overdue(engine, tenant, 5);
+        var reconciler = inBatchesOfTwo(engine, tenant, Duration.ofNanos(1));
+
+        for (int ended : new int[] {2, 4, 5}) {
+            reconciler.reconcileOnce();
+            assertEquals(ended, rows.stream().filter(row -> reload(tenant, row).status() == InstanceStatus.CANCEL_REQUESTED).count());
+        }
+    }
+
+    /** A process that has just started knows nothing about the passes before it. */
+    @Test
+    void cancellationsThatNobodyCanConfirmDoNotHideLaterOnesAfterARestart() {
+        String tenant = newTenant();
+        FakeEngine engine = new FakeEngine();
+        for (int i = 0; i < 5; i++) {
+            String gone = "gone-" + i + "-" + RUN;
+            move(move(newRow(tenant), InstanceStatus.RUNNING, gone, null), InstanceStatus.CANCEL_REQUESTED, gone, null);
+        }
+        String engineId = "behind-them-" + RUN;
+        engine.report(engineId, EngineStatus.RUNNING);
+        move(move(newRow(tenant), InstanceStatus.RUNNING, engineId, null), InstanceStatus.CANCEL_REQUESTED, engineId, null);
+
+        var settings = new LifecycleSettings(true, Duration.ofMinutes(5), Duration.ofSeconds(120), TINY, 3,
+                TINY, TINY, Duration.ofHours(24), 2, Optional.empty(), Optional.empty(), false, true);
+        new Reconciler(store, engine, sync, scan, repairs, settings, dataSource, Clock.systemUTC(), tenant::equals).reconcileOnce();
+
+        assertEquals(1, engine.cancels.get());
+    }
+
+    private List<InstanceRecord> overdue(FakeEngine engine, String tenant, int count) {
+        List<InstanceRecord> rows = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String engineId = "overdue-" + i + "-" + tenant;
+            engine.report(engineId, EngineStatus.WAITING);
+            rows.add(move(move(newRow(tenant), InstanceStatus.RUNNING, engineId, null), InstanceStatus.WAITING, engineId,
+                    Instant.now().minusSeconds(60)));
+        }
+        return rows;
+    }
+
+    private Reconciler inBatchesOfTwo(FakeEngine engine, String tenant, Duration interval) {
+        var settings = new LifecycleSettings(true, interval, Duration.ofSeconds(120), TINY, 3,
+                Duration.ofHours(1), Duration.ofHours(1), Duration.ofHours(24), 2, Optional.empty());
+        return new Reconciler(store, engine, sync, scan, repairs, settings, dataSource, Clock.systemUTC(), tenant::equals);
+    }
+
     /** Nothing ends these runs yet, so they are there in every pass. */
     @Test
     void agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre() {

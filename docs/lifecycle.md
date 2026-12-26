@@ -333,12 +333,17 @@ timers of their own ([human-tasks.md](human-tasks.md), section 7).
 Several replicas share one database only with `agentic.reconciler.multi-replica=true` in all of them (9.22). Stop all processes
 of a version before V77.24 first: they neither record nor check which process holds a workflow.
 
-Lifetime and overdue-wait scans rotate through a stable deadline and instance-id ordering across passes, so locked older rows do not
-permanently consume the whole batch while the reconciler continues running. The cursor is held in each reconciler's
-memory and resets on restart; it is not a durable failover guarantee. Stale starts and unconfirmed cancellations
-use independent cursors with the same limitation, so a held lock or a missing engine confirmation does not keep
-later stale rows out of every batch. The scan of agent runs without a live process goes
-on in the same way (`ReconcilerRepairTest.agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre`).
+The scans for overdue waits, exceeded lifetimes, stale starts and unconfirmed cancellations each go through all their rows
+in every pass, in batches. Many workflows can reach their limit in the same moment: with an engine double and a local
+database, one pass requested the cancellation of 3,000 overdue workflows in 5 seconds. A scan that has used a quarter of
+`agentic.reconciler.interval` ends after its current batch, and the next pass goes on with the row behind it. So rows that
+nobody can repair, for example a cancellation that waits for another replica, do not hide later ones, and neither does a
+restart as long as they fit into that time. The position is only in memory: with more of them than that, about 10,000 by the
+same measurement, a process that restarts all the time looks only at the first ones. Several replicas each go through all
+rows, and skip those that another one is repairing. The scan of agent runs without a live process takes one batch in each pass
+(`ReconcilerRepairTest`: `onePassEndsAllOverdueWorkflowsHoweverManyThereAre`, `aPassWithoutTimeLeavesTheRestToTheNextOne`,
+`cancellationsThatNobodyCanConfirmDoNotHideLaterOnesAfterARestart`,
+`agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre`).
 
 Before starting a restored instance, the reconciler also checks its own stored wait deadline and effective maximum
 lifetime after authority and checkpoint preparation. A deadline is expired when the current time reaches it, including
