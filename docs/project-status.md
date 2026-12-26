@@ -168,9 +168,9 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 3,054 tests, no failures, errors or skips, for `c6c47d5` |
-| By part | Contracts 240, runtime 1,392, test support 204, application 1,197, packaged process 21 |
-| Earlier commits, built the same way | Pass: 3,028 tests (`49d3dbd`; its library modules ran a second time, see below), 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | 3,060 tests for `9ea76ca`: one failed because of a test that was too tight, see below. Corrected, its class passes |
+| By part | Contracts 240, runtime 1,394, test support 204, application 1,201, packaged process 21 |
+| Earlier commits, built the same way | Pass: 3,054 tests (`c6c47d5`), 3,028 tests (`49d3dbd`; its library modules ran a second time, see below), 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
@@ -188,10 +188,14 @@ with the two copies ran on 2026-12-24.
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
 Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
-Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`, and for `8edcb74`. No independent review is claimed.
+Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`, and for `8edcb74` and `7841b8c`. No independent review is claimed.
 
 In the full build of `49d3dbd` one test failed at first: it names the version of the bundled operator policy, which has a new rule. With the
 new version in the test, all library modules passed. The application parts had passed before, and were not repeated.
+
+In the full build of `9ea76ca` one test of `EffectCallsTest` failed. It expects a second call within a time limit of 1.5 seconds, and the first answer took
+496 milliseconds, so the second call was due when the limit ended. The product was right to send nothing. The test now has several seconds of
+room. With a service that needs 600 milliseconds for each answer the old test fails, and the new one passes.
 
 An earlier full build, of `fd694fe`, had one failure in 3,025 tests, in `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
 refused. If the next share of the caller comes between the two, it is the first one. The old test failed in 1 of 20 runs in the same way,

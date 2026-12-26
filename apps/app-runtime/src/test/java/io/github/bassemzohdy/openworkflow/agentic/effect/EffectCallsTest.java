@@ -247,7 +247,7 @@ class EffectCallsTest extends EffectSupport {
         RememberingService.plan(order, "charge", Behavior.LOSE_ANSWER);
         String instance = order("timed", order);
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
-        assertEquals(2, requests(order, "charge").size(), "at once and after a second, but not after three");
+        assertEquals(3, requests(order, "charge").size(), "at once, after one second and after three, but not after seven");
         assertEquals(List.of("timeout"), caught(order));
     }
 
