@@ -28,6 +28,19 @@ public interface Holders {
     /** Those of these workflows, by the ids of the engine, that this process held and another one holds now. */
     Set<String> lost(Collection<String> engineInstanceIds);
 
+    /** How often this process came back after its lease had expired. */
+    default int returns() {
+        return 0;
+    }
+
+    /** Says that the workflows are stopped here that were lost until it came back so often. */
+    default void lostAreStopped(int returns) {
+    }
+
+    /** Ends what lost processes still block in the database. */
+    default void endLostSessions() {
+    }
+
     /** Whether it is known which process holds a workflow. */
     default boolean areKnown() {
         return true;

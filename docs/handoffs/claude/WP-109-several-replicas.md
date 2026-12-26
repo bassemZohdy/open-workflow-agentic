@@ -30,12 +30,18 @@ again and again. The log now tells when a replica cannot go on with a workflow.
 | One of two replicas is paused, loses its workflow, comes back and gets the event first | `LifecycleRecoveryIT` |
 | With one replica, a new process replaces an old one that still runs | `LifecycleRecoveryIT` |
 | A replica is lost while workflows wait for a person and for a time limit. An answer over the other replica reaches the one that runs the workflow, and an answer after the loss is carried out once (T12) | `HumanTaskFailoverTest` |
+| 200 workflows wait for a silent service. One process is killed, or silently loses its connection to the database, or both lose it | `ReplicaLoadTest` |
+
+`ReplicaLoadTest` came later (WP-110) and failed at first. A lost process still held locks in the database, because the server did not notice
+the loss: `RuntimeProcess` names the sessions, and `WorkflowHolders.endLostSessions` ends them. And it called services although it could
+not record the answers: `WorkflowHolders.mayCall` closes the queue of `ServiceCalls`. With 150 workflows on each process, a takeover took 10
+to 12 seconds with a lease of 5 seconds. A process that was lost or cut off had 22 calls repeated, two cut off together 59.
 
 Two deliberately broken versions are noticed: one without the check in checkpoints, in which the old process deletes the records of the
 workflow, and one that takes workflows although the lease is valid.
 
 ## Not done
 
-- Kubernetes, node loss, network partitions, replicas with different releases, and load with several replicas are not tested.
+- Kubernetes, node loss and replicas with different releases are not tested.
 - With several replicas, a workflow that another one runs as a step is not restored.
 - The draft of a lease for each workflow (`db/proposed/V82`, `WorkflowOwner*`) is still in the repository and not connected.

@@ -58,6 +58,6 @@ class ServiceCallsGaugesTest {
             public Optional<List<URI>> sendTraceparentTo() {
                 return Optional.empty();
             }
-        }, null, null, null, null, new ObjectMapper(), metrics);
+        }, null, null, null, null, new ObjectMapper(), metrics, null);
     }
 }

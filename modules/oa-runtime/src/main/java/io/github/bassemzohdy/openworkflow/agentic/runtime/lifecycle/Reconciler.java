@@ -345,6 +345,7 @@ public class Reconciler {
         if (observer != null) observer.retryCancellationReports();
         ReconcileReport report = new ReconcileReport();
         Instant now = clock.instant();
+        holders.endLostSessions();
         lostWorkflows(report);
         startingRows(report, now);
         deadlinesPassed(report, now);
@@ -361,6 +362,7 @@ public class Reconciler {
 
     /** Stops the workflows that another process took over, because this one did not renew its lease in time. */
     private void lostWorkflows(ReconcileReport report) {
+        int returns = holders.returns();
         Set<String> lostNow = new HashSet<>();
         for (DefinitionRef definition : engine.definitions()) {
             for (String engineId : holders.lost(engine.activeInstanceIds(definition))) {
@@ -374,6 +376,7 @@ public class Reconciler {
             }
         }
         lost = Set.copyOf(lostNow);
+        holders.lostAreStopped(returns);
     }
 
     /** Whether this process decides about the workflow. It takes one over whose process is gone. */

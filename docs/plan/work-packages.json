@@ -968,7 +968,7 @@
         ],
         "remaining_tasks": [
           "Support listens with foreach, and with all of several events of one type (until works, ADR 0041). The group records (V71, V72) are prepared for: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.",
-          "Prove the delivery with several replicas: an old owner that is alive but lost its lease, an event received by another replica, and network partitions. Extend the checks after a checkpoint to every later step, governed effect and cleanup. This needs the owner lease of WP-109.",
+          "Prove the delivery of events under load with several replicas, and with a network partition: ReplicaLoadTest covers calls, and LifecycleRecoveryIT a single event that a process receives after it has lost the workflow (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
           "Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.",
           "Have the product owner confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033. Then decide about the V83 prototype, which is not used any more."
@@ -1239,7 +1239,7 @@
       "progress": {
         "status": "partial",
         "implemented": [
-          "Several replicas can share the workflows of one database (ADR 0042, migration V77.24, docs/lifecycle.md, section 9.22; setting agentic.reconciler.multi-replica). Each process renews one lease, and the registry shows which process holds a workflow. If the holder has stopped or its lease has expired, another replica restores the workflow and goes on. Every checkpoint checks the holder under the lock of the workflow, so a process that was paused and comes back stores nothing for a workflow that it has lost. The rules for ends and interrupted starts hold for the replica that holds the workflow. With one replica, a new process replaces the old one at once. Tests with two real processes on one database: one is killed, paused or replaced while workflows wait for an event, a person or a time limit (T12). Not tested: Kubernetes, a network partition, and replicas with different releases.",
+          "Several replicas can share the workflows of one database (ADR 0042, migration V77.24, docs/lifecycle.md, section 9.22; setting agentic.reconciler.multi-replica). Each process renews one lease, and the registry shows which process holds a workflow. If the holder has stopped or its lease has expired, another replica restores the workflow and goes on. Every checkpoint checks the holder under the lock of the workflow, so a process that was paused and comes back stores nothing for a workflow that it has lost. The rules for ends and interrupted starts hold for the replica that holds the workflow. With one replica, a new process replaces the old one at once. Tests with two real processes on one database: one is killed, paused or replaced while workflows wait for an event, a person or a time limit (T12). ReplicaLoadTest cuts the connection between one of two processes and the database. Not tested: Kubernetes, and replicas with different releases.",
           "Human tasks escalate by timer (migration V77.16, docs/human-tasks.md, section 7). A step can be approved with a time after which its task goes to the next person on the escalation path who may hold it. The time is kept with the task and counts from the last change in its history, so a restart or a late sweep only delays it and each person has all of it. The sweep makes each escalation in one transaction with its history row and audit event, and the database refuses one that is too early or not a step forward on the path. Tests cover the order, people who may not hold the task, two sweeps at once, a decision at the same time, the schedule of the running application, and a time that passes while the application is down. Nobody is notified.",
           "With one replica, a start that a crash interrupted is finished (ADR 0032, migration V77.17, docs/lifecycle.md, section 9.15). The registry records with the engine's id that the engine has not begun the workflow, and in the transaction of the engine's first record that it has. No step runs before this record. So the reconciler can start a workflow again under the same engine id if nothing but the id is left; before, it became FAILED or stayed RUNNING for ever. Every repeated start counts as an attempt. A workflow that the engine may have begun is never started again, and the registry refuses a beginning after another process has begun or ended the workflow. The packaged application is stopped at each point of a start before the first step, and with the real engine each step runs once. With several replicas nothing is started again.",
           "With one replica, every workflow gets its end, also after a crash (ADR 0030, migration V77.15). The transaction that deletes the engine's records of a workflow also records how it ended, and the reconciler completes a registry row that is behind. A cancelled workflow that the engine has not started since the restart, could not restore or never stored is ended without a start, so none of its steps runs. Workflows that ended and that a restart brought back are removed. Process tests stop the application at the different points of a cancellation, a completion and a failure and compare all ends after the restart. The four cancellation scenarios of the packaged application run without test-only switches. The version before must be stopped before the new one starts. With several replicas the end without a start is off.",
@@ -1274,7 +1274,7 @@
           "Complete deployed role grants and verify mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow.",
           "Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.",
           "Establish scan fairness across restart and replicas, and verify shared-pool and cluster capacity under load.",
-          "Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, a network partition between a replica and the database, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md."
+          "Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md."
         ],
         "evidence": [
           "docs/adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md",
@@ -1342,7 +1342,8 @@
           "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/RecordedTryExecutor.java",
           "modules/oa-runtime/src/main/resources/db/migration/V77_19__handled_failure.sql",
           "docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md",
-          "docs/handoffs/claude/WP-109-handled-failures.md"
+          "docs/handoffs/claude/WP-109-handled-failures.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java"
         ]
       }
     },
@@ -1381,14 +1382,14 @@
           "A service answer without content (204) or with text no longer fails the step after the service has done its work.",
           "Restart and database outage under load are tested. OverloadRestartTest stops the process while 300 workflows wait for a silent service; the next one completes all of them and repeats at most the 20 calls that had no answer. DatabaseOutageTest disconnects and then silences the database while 60 workflows run. The process stays alive, its liveness check asks for a new process as soon as the database works again (CheckpointLiveness), and that one completes all workflows. The database driver has limits for logins (10 seconds) and answers (5 minutes); SilentDatabaseTest shows that without either of them a process does not recover. Requests get 503 instead of 500 while the database cannot be reached.",
           "A service that fails five times in a row (no answer, or 429, 502, 503 or 504) gets one call at a time from each process, and more again with each good answer. Retry-After is obeyed for at most five minutes. Calls and the repetitions of a try wait for that instead of failing (ADR 0037, rule 7). CallQueueTest, ServiceCallsTest and RetryAfterTest cover it. Approved effect calls keep their own growing pauses.",
-          "Each process takes at most 100 requests a second from one caller and 300 from one tenant, with bursts, and answers 429 with Retry-After above that. Only verified callers count (ADR 0038). RequestLimitsTest and RequestLimitsApiTest cover it."
+          "Each process takes at most 100 requests a second from one caller and 300 from one tenant, with bursts, and answers 429 with Retry-After above that. Only verified callers count (ADR 0038). RequestLimitsTest and RequestLimitsApiTest cover it.",
+          "Load, the loss of a process and a database outage are tested with two processes on one database (ReplicaLoadTest, docs/lifecycle.md, section 9.22). 200 workflows wait for a silent service while one process is killed, one silently loses its connection to the database, or both lose it. All workflows end, each step is done, and only calls without a recorded answer are repeated. This found that the locks of a lost process could stay in the database for hours, and that a process that cannot record answers went on calling services; both are corrected."
         ],
         "completed_deliverables": [
           "Proof that committed work is neither lost nor duplicated under overload"
         ],
         "remaining_tasks": [
-          "Apply shared retry budgets for model and agent calls. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers.",
-          "Test overload and database outages with several replicas."
+          "Apply shared retry budgets for model and agent calls. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers."
         ],
         "evidence": [
           "docs/policy.md",
@@ -1404,7 +1405,8 @@
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/DatabaseOutageTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SilentDatabaseTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/RetryAfterTest.java",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java"
         ]
       }
     },

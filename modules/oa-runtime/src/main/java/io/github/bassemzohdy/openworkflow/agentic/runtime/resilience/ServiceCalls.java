@@ -5,6 +5,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Backpressure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OwnContext;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -63,7 +64,7 @@ import org.jboss.logging.Logger;
  * for the checkpoints and the API.
  *
  * <p>So only some calls are made at the same time, and the others wait without a thread. If too many wait, no new workflow
- * is started. The steps that go through the effect ledger have a limit of their own, see {@link EffectCalls}.
+ * is started. All wait while this process cannot record an answer, or another one may go on with its workflows. The steps that go through the effect ledger have a limit of their own, see {@link EffectCalls}.
  */
 @ApplicationScoped
 @Unremovable
@@ -91,8 +92,9 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     @Inject
     public ServiceCalls(ServiceCallSettings settings, EffectCalls ledger, TimeLimitGuard limits, HttpClientProvider clients,
-                        FaultToleranceProvider guards, ObjectMapper json, MeterRegistry metrics) {
-        this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent(), System::nanoTime);
+                        FaultToleranceProvider guards, ObjectMapper json, MeterRegistry metrics, WorkflowHolders holders) {
+        this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent(), System::nanoTime,
+                () -> holders.mayCall());
         this.maxConcurrent = settings.maxConcurrent();
         this.maxWaiting = settings.maxWaiting();
         this.traced = settings.sendTraceparentTo().orElse(List.of()).stream().map(ServiceCalls::service)

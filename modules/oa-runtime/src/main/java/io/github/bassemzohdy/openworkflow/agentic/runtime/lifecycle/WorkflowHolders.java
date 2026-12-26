@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CheckpointLock;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import io.serverlessworkflow.impl.WorkflowApplication;
@@ -10,8 +11,12 @@ import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Objects;
@@ -21,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -38,27 +44,49 @@ public class WorkflowHolders implements Holders {
 
     private static final Logger LOG = Logger.getLogger(WorkflowHolders.class);
 
+    /**
+     * Whether the lease of the process p is valid. While the database could not be reached, nobody could renew a lease. So a
+     * process that comes back leaves the others the time of one more lease to come back, too. See {@link #setLeased}.
+     */
+    private static final String LEASED = """
+            (p.expires_at > clock_timestamp() - case when p.expires_at <= ?::timestamptz then ? else 0 end * interval '1 millisecond')
+            """;
+
+    private enum Renewal { IN_TIME, LATE, REFUSED }
+
     private final DataSource dataSource;
     private final LifecycleSettings settings;
     private final Duration lease;
     private final Supplier<String> application;
-    private final UUID id = UUID.randomUUID();
+    private final BooleanSupplier canRecord;
+    private final UUID id;
     private final ScheduledExecutorService renewal = Executors.newSingleThreadScheduledExecutor(work -> {
         Thread thread = new Thread(work, "agentic-lease");
         thread.setDaemon(true);
         return thread;
     });
     private volatile boolean replaced;
+    /** When this process renewed its lease after that had expired, by the clock of the database. Null if that never happened. */
+    private volatile OffsetDateTime cameBack;
+    private volatile int returns;
+    private volatile int stopped; // The lost workflows are stopped here up to this return.
+    private volatile long validUntil = System.nanoTime(); // By the clock of this process, and never later than in the database.
 
     @Inject
     public WorkflowHolders(DataSource dataSource, LifecycleSettings settings,
                            @ConfigProperty(name = "agentic.replicas.lease", defaultValue = "PT30S") Duration lease,
-                           Instance<WorkflowApplication> application) {
-        this(dataSource, settings, lease, () -> application.get().id());
+                           Instance<WorkflowApplication> application, RuntimeProcess process, PersistenceCommitGate checkpoints) {
+        this(dataSource, settings, lease, () -> application.get().id(), process.id(), () -> checkpoints.status().healthy());
     }
 
-    /** @param application the engine's name of the application, which is the same in all replicas */
-    public WorkflowHolders(DataSource dataSource, LifecycleSettings settings, Duration lease, Supplier<String> application) {
+    /**
+     * @param application the engine's name of the application, which is the same in all replicas
+     * @param canRecord whether this process can record steps. After a lost checkpoint it cannot, until it is started again
+     */
+    public WorkflowHolders(DataSource dataSource, LifecycleSettings settings, Duration lease, Supplier<String> application,
+                           UUID id, BooleanSupplier canRecord) {
+        this.id = Objects.requireNonNull(id, "id");
+        this.canRecord = Objects.requireNonNull(canRecord, "canRecord");
         this.application = Objects.requireNonNull(application, "application");
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.settings = Objects.requireNonNull(settings, "settings");
@@ -86,6 +114,7 @@ public class WorkflowHolders implements Holders {
 
     /** Records this process, before the engine restores or begins anything. */
     public void begin() {
+        long begin = System.nanoTime();
         Transactions.inTransaction(dataSource, c -> {
             try (var insert = c.prepareStatement(
                     "insert into task.runtime_process (id, expires_at) values (?, clock_timestamp() + ? * interval '1 millisecond')")) {
@@ -106,6 +135,7 @@ public class WorkflowHolders implements Holders {
             }
             return null;
         });
+        validUntil = begin + lease.toNanos();
     }
 
     /** After the engine has stopped, so that another process does not take what still runs here. */
@@ -129,19 +159,42 @@ public class WorkflowHolders implements Holders {
         }
     }
 
-    /** A lease that has expired can be renewed: what another process took in the meantime is lost, and only that. */
+    /**
+     * A lease that has expired can be renewed: what another process took in the meantime is lost, and only that. A process that
+     * can no longer record steps lets its lease expire if others can go on with its workflows.
+     */
     public void renew() {
+        if (settings.multiReplica && !canRecord.getAsBoolean()) {
+            return;
+        }
+        long begin = System.nanoTime();
         try {
-            int renewed = Transactions.inTransaction(dataSource, c -> {
+            Renewal answer = Transactions.inTransaction(dataSource, c -> {
                 try (var update = c.prepareStatement("""
-                        update task.runtime_process set expires_at = clock_timestamp() + ? * interval '1 millisecond'
-                         where id = ? and ended_at is null""")) {
-                    update.setLong(1, lease.toMillis());
-                    update.setObject(2, id);
-                    return update.executeUpdate();
+                        with own as (select id, expires_at <= clock_timestamp() as expired from task.runtime_process
+                                      where id = ? and ended_at is null for update)
+                        update task.runtime_process p set expires_at = clock_timestamp() + ? * interval '1 millisecond'
+                          from own where p.id = own.id returning own.expired, clock_timestamp()""")) {
+                    update.setObject(1, id);
+                    update.setLong(2, lease.toMillis());
+                    try (ResultSet row = update.executeQuery()) {
+                        if (!row.next()) {
+                            return Renewal.REFUSED;
+                        }
+                        if (row.getBoolean(1)) {
+                            cameBack = row.getObject(2, OffsetDateTime.class);
+                            return Renewal.LATE;
+                        }
+                        return Renewal.IN_TIME;
+                    }
                 }
             });
-            if (renewed == 0) {
+            if (answer == Renewal.LATE && settings.reconcilerEnabled) {
+                returns++; // Only one thread renews. The reconciler stops what is lost.
+            }
+            if (answer != Renewal.REFUSED) {
+                validUntil = begin + lease.toNanos();
+            } else {
                 replaced = true;
                 renewal.shutdown();
                 LOG.error("another process has replaced this one, so this one goes on with nothing. Stop it. To run several "
@@ -149,6 +202,53 @@ public class WorkflowHolders implements Holders {
             }
         } catch (RuntimeException unavailable) {
             LOG.warnf("the lease of this process could not be renewed: %s", unavailable.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Whether a step may ask an outside service now. If this process cannot record the answer, or if another one may have its
+     * workflows, somebody else would have to ask again.
+     */
+    public boolean mayCall() {
+        return canRecord.getAsBoolean() && !replaced
+                && (!settings.multiReplica || validUntil - System.nanoTime() > 0 && stopped == returns);
+    }
+
+    @Override
+    public int returns() {
+        return returns;
+    }
+
+    @Override
+    public void lostAreStopped(int returns) {
+        stopped = returns;
+    }
+
+    /**
+     * Ends the sessions of lost processes that still hold a lock. Otherwise nobody could go on with these workflows until the
+     * database server notices that the other side is gone, which takes two hours by default, or as long as a process is stuck.
+     */
+    @Override
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public void endLostSessions() {
+        int ended = Transactions.inTransaction(dataSource, c -> {
+            try (var end = c.prepareStatement("""
+                    select count(pg_terminate_backend(a.pid)) from task.runtime_process p
+                      join pg_stat_activity a on a.application_name = ?::text || p.id::text and a.datname = current_database()
+                     where p.id <> ? and not""" + LEASED + """
+                       and (a.xact_start is not null
+                              or exists (select 1 from pg_locks l where l.pid = a.pid and l.locktype = 'advisory'))""")) {
+                end.setString(1, RuntimeProcess.SESSION_PREFIX);
+                end.setObject(2, id);
+                setLeased(end, 3);
+                try (ResultSet row = end.executeQuery()) {
+                    row.next();
+                    return row.getInt(1);
+                }
+            }
+        });
+        if (ended > 0) {
+            LOG.warnf("ended %d database sessions of processes that are gone or stuck, because they still held locks", ended);
         }
     }
 
@@ -173,6 +273,9 @@ public class WorkflowHolders implements Holders {
                     engineId = found.getString(2);
                 }
             }
+            if (!canRecord.getAsBoolean()) {
+                return Claim.ELSEWHERE;
+            }
             // Not while the other process stores something for it.
             if (engineId != null && !CheckpointLock.tryToTake(c, application.get(), engineId)) {
                 return Claim.ELSEWHERE;
@@ -186,13 +289,15 @@ public class WorkflowHolders implements Holders {
                        and case when i.holder is null
                                 then ? or i.updated_at < clock_timestamp() - ? * interval '1 millisecond'
                                 else not exists (select 1 from task.runtime_process p where p.id = i.holder
-                                                    and p.ended_at is null and p.expires_at > clock_timestamp())
+                                                    and p.ended_at is null and """ + LEASED + """
+                    )
                            end""")) {
                 take.setObject(1, id);
                 take.setString(2, instanceId);
                 take.setObject(3, id);
                 take.setBoolean(4, !settings.multiReplica);
                 take.setLong(5, settings.startStaleAfter.toMillis());
+                setLeased(take, 6);
                 return take.executeUpdate() == 1 ? Claim.TAKEN : Claim.ELSEWHERE;
             }
         });
@@ -211,6 +316,11 @@ public class WorkflowHolders implements Holders {
         if (settings.multiReplica) {
             registered(engineInstanceId).ifPresent(this::release);
         }
+    }
+
+    private void setLeased(PreparedStatement statement, int first) throws SQLException {
+        statement.setObject(first, cameBack, Types.TIMESTAMP_WITH_TIMEZONE);
+        statement.setLong(first + 1, lease.toMillis());
     }
 
     private Optional<String> registered(String engineInstanceId) {
@@ -245,8 +355,9 @@ public class WorkflowHolders implements Holders {
                    and case when i.holder is null
                             then ? and i.updated_at >= clock_timestamp() - ? * interval '1 millisecond'
                             else i.holder <> ? and exists (select 1 from task.runtime_process p where p.id = i.holder
-                                                              and p.ended_at is null and p.expires_at > clock_timestamp())
-                       end""", instanceIds, settings.multiReplica, settings.startStaleAfter.toMillis(), id);
+                                                              and p.ended_at is null and """ + LEASED + """
+                )
+                       end""", instanceIds, settings.multiReplica, settings.startStaleAfter.toMillis(), id, cameBack, lease.toMillis());
     }
 
     @Override
@@ -266,7 +377,11 @@ public class WorkflowHolders implements Holders {
             try (var select = c.prepareStatement(sql)) {
                 select.setArray(1, c.createArrayOf("text", ids.toArray()));
                 for (int i = 0; i < more.length; i++) {
-                    select.setObject(i + 2, more[i]);
+                    if (more[i] == null) {
+                        select.setNull(i + 2, Types.TIMESTAMP_WITH_TIMEZONE);
+                    } else {
+                        select.setObject(i + 2, more[i]);
+                    }
                 }
                 try (ResultSet row = select.executeQuery()) {
                     while (row.next()) {

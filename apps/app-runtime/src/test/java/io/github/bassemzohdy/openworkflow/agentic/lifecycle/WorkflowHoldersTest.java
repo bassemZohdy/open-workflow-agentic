@@ -15,6 +15,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceServ
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.JdbcInstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleSettings;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RuntimeProcess;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StaleVersionException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartRequest;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
@@ -22,6 +23,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.
 import io.quarkus.test.junit.QuarkusTest;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import jakarta.inject.Inject;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,15 +36,18 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
 
 /** Which of several processes may go on with a workflow (WP-109, ADR 0042). Real processes: {@code LifecycleRecoveryIT}. */
 @QuarkusTest
 class WorkflowHoldersTest {
 
     private static final Duration STALE = Duration.ofMinutes(5);
+    private static final Duration LEASE = Duration.ofMinutes(5);
 
     @Inject
     DataSource dataSource;
@@ -53,7 +58,11 @@ class WorkflowHoldersTest {
     @Inject
     WorkflowApplication application;
 
+    @Inject
+    WorkflowHolders own;
+
     private final List<WorkflowHolders> processes = new ArrayList<>();
+    private volatile boolean canRecord = true;
 
     @AfterEach
     void endProcesses() {
@@ -107,6 +116,87 @@ class WorkflowHoldersTest {
         first.renew();
         assertEquals(Claim.TAKEN, first.claim(free));
         assertFalse(first.isReplaced());
+    }
+
+    /** Nobody could renew a lease while the database was away. */
+    @Test
+    void afterAnOutageTheProcessesLeaveEachOtherTheTimeToComeBack() throws Exception {
+        WorkflowHolders first = replica(), second = replica();
+        String workflow = workflow(first, false), left = workflow(first, false);
+        expire(first);
+        expire(second);
+        second.renew();
+        assertEquals(Claim.ELSEWHERE, second.claim(workflow));
+        assertEquals(Set.of(workflow), second.runElsewhere(List.of(workflow)));
+        first.renew();
+        assertEquals(Claim.HELD, first.claim(workflow));
+
+        expire(first, LEASE.plusMinutes(1));
+        assertEquals(Claim.TAKEN, second.claim(workflow), "it did not come back in time");
+        first.renew();
+        assertEquals(Claim.HELD, first.claim(left));
+        update("update task.runtime_process set ended_at = clock_timestamp() where id = ?", first.id());
+        assertEquals(Claim.TAKEN, second.claim(left), "it will not come back");
+    }
+
+    @Test
+    void aProcessThatCannotRecordStepsLeavesItsWorkflowsToOthers() throws Exception {
+        WorkflowHolders process = replica();
+        String held = workflow(process, false), free = workflow(null, true);
+        canRecord = false;
+        assertEquals(Claim.HELD, process.claim(held));
+        assertEquals(Claim.ELSEWHERE, process.claim(free));
+        expire(process);
+        process.renew();
+        canRecord = true;
+        assertEquals(Claim.TAKEN, replica().claim(held), "the lease was not renewed");
+    }
+
+    /** Otherwise it and its successor would ask the services for the same things. */
+    @Test
+    void aProcessCallsNoServiceWhileAnotherOneMayHaveItsWorkflows() throws Exception {
+        WorkflowHolders process = replica(Duration.ofSeconds(1));
+        assertTrue(process.mayCall());
+        Thread.sleep(1_100);
+        assertFalse(process.mayCall(), "it knows by itself that its lease is over");
+        process.renew();
+        assertFalse(process.mayCall(), "what it lost still runs here");
+        process.lostAreStopped(process.returns() - 1);
+        assertFalse(process.mayCall(), "these are the ones that it lost before");
+        process.lostAreStopped(process.returns());
+        assertTrue(process.mayCall());
+        canRecord = false;
+        assertFalse(process.mayCall(), "nobody would know the answer");
+    }
+
+    @Test
+    void sessionsOfALostProcessEndIfTheyHoldALock() throws Exception {
+        WorkflowHolders lost = replica(), present = replica(), other = replica();
+        try (Connection locked = session(lost, true); Connection open = session(lost, false); Connection idle = session(lost, false);
+                Connection healthy = session(present, true)) {
+            open.setAutoCommit(false);
+            assertTrue(works(open));
+            other.endLostSessions();
+            assertTrue(works(locked), "its lease is valid");
+            expire(lost);
+            lost.endLostSessions();
+            assertTrue(works(locked), "a process does not end its own sessions");
+            other.endLostSessions();
+            assertFalse(works(locked));
+            assertFalse(works(open), "a transaction can hold locks, too");
+            assertTrue(works(idle));
+            assertTrue(works(healthy));
+        }
+    }
+
+    /** The server finds the sessions of this process by the name that all of them have. */
+    @Test
+    void theSessionsOfTheApplicationHaveTheNameOfTheProcess() throws Exception {
+        try (var connection = dataSource.getConnection(); var statement = connection.createStatement();
+                var row = statement.executeQuery("show application_name")) {
+            row.next();
+            assertEquals(RuntimeProcess.sessionName(own.id()), row.getString(1));
+        }
     }
 
     @Test
@@ -186,9 +276,14 @@ class WorkflowHoldersTest {
     }
 
     private WorkflowHolders replica() {
+        return replica(LEASE);
+    }
+
+    private WorkflowHolders replica(Duration lease) {
         var settings = new LifecycleSettings(true, Duration.ofSeconds(30), Duration.ofSeconds(120), STALE, 3, Duration.ofSeconds(5),
                 Duration.ofSeconds(30), Duration.ofHours(24), 100, Optional.empty(), Optional.empty(), false, true);
-        var process = new WorkflowHolders(dataSource, settings, Duration.ofMinutes(5), application::id);
+        var process = new WorkflowHolders(dataSource, settings, lease, application::id, UUID.randomUUID(),
+                () -> canRecord);
         process.begin();
         processes.add(process);
         return process;
@@ -227,7 +322,36 @@ class WorkflowHoldersTest {
     }
 
     private void expire(WorkflowHolders process) throws SQLException {
-        update("update task.runtime_process set expires_at = clock_timestamp() - interval '1 second' where id = ?", process.id());
+        expire(process, Duration.ofSeconds(1));
+    }
+
+    private void expire(WorkflowHolders process, Duration ago) throws SQLException {
+        update("update task.runtime_process set expires_at = clock_timestamp() - ? * interval '1 second' where id = ?",
+                ago.toSeconds(), process.id());
+    }
+
+    /** A session of this process with a lock, or only with its name. */
+    private Connection session(WorkflowHolders process, boolean withLock) throws SQLException {
+        var source = new PGSimpleDataSource();
+        try (var connection = dataSource.getConnection()) {
+            source.setUrl(connection.getMetaData().getURL());
+        }
+        source.setUser(System.getenv().getOrDefault("DB_USER", "postgres"));
+        source.setPassword(System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
+        source.setApplicationName(RuntimeProcess.sessionName(process.id()));
+        Connection session = source.getConnection();
+        if (withLock) {
+            session.createStatement().execute("select pg_advisory_lock(" + ThreadLocalRandom.current().nextLong() + ")");
+        }
+        return session;
+    }
+
+    private static boolean works(Connection session) {
+        try (var statement = session.createStatement()) {
+            return statement.execute("select 1");
+        } catch (SQLException ended) {
+            return false;
+        }
     }
 
     private void update(String sql, Object... values) throws SQLException {
