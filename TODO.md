@@ -569,10 +569,11 @@ Implemented scope:
 - Operators with the verified scope oa.recover set aside an event that no step has used (POST /operations/instances/{id}/events/set-aside, V77_23). The step and the operator compete for the lock of the instance, so only one of them gets the event. ExternalEventWorkflowTest covers it, also with both at the same time.
 - The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.
 - T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses.
+- A step collects up to 128 events until another one comes (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.
 
 Additional closure/integration tasks:
 
-- [ ] Connect the group records (V71, V72) for listens with foreach or until, and for several events of one type at once: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.
+- [ ] Support listens with foreach, with until and an expression, and with all of several events of one type (until another event works, ADR 0041). The group records (V71, V72) are prepared for: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.
 - [ ] Prove the delivery with several replicas: an old owner that is alive but lost its lease, an event received by another replica, and network partitions. Extend the checks after a checkpoint to every later step, governed effect and cleanup. This needs the owner lease of WP-109.
 - [ ] Establish commit-time event authority across blocked database commits, beyond the last application-level check.
 - [ ] Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.

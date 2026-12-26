@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * The engine's event consumer, in front of the configured transport. It keeps the listens that only the platform may
@@ -177,7 +178,7 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
             case PRODUCER -> {
                 requireSupported(task, listen);
                 yield forEvents.register(registration(((Choice) builder).governed(), callback, workflow, task),
-                        filters(listen.getListen().getTo()).size());
+                        filters(listen.getListen().getTo()).size() + filters(until(listen.getListen().getTo())).size());
             }
         };
     }
@@ -221,11 +222,17 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
 
     private static void requireSupported(TaskContext task, ListenTask listen) {
         ListenTo to = listen.getListen().getTo();
-        List<EventFilter> filters = filters(to);
-        if (listen.getForeach() != null || to.getAnyEventConsumptionStrategy() != null
-                && to.getAnyEventConsumptionStrategy().getUntil() != null) {
-            throw refused(task, "take events of an approved producer one by one: foreach and until are not supported");
+        AnyEventConsumptionStrategy any = to.getAnyEventConsumptionStrategy();
+        List<EventFilter> ending = filters(until(to));
+        if (listen.getForeach() != null) {
+            throw refused(task, "take events of an approved producer one by one: foreach is not supported");
         }
+        if (any != null && any.getUntil() != null
+                && (ending.isEmpty() || until(to).getAllEventConsumptionStrategy() != null)) {
+            throw refused(task, "take events of an approved producer until an expression holds, until any event at all comes, or "
+                    + "until all of several have come; name the event that ends it, or several of which one does");
+        }
+        List<EventFilter> filters = Stream.concat(filters(to).stream(), ending.stream()).toList();
         if (filters.size() > InboxListenGroup.MAX_SLOTS) {
             throw refused(task, "wait for more than " + InboxListenGroup.MAX_SLOTS + " events");
         }

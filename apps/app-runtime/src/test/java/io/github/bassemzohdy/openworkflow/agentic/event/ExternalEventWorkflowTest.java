@@ -34,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -52,6 +53,7 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
     private static final String OFFER = "event-test/offer";
     private static final String CHECKS = "event-test/checks";
     private static final String FUNCTION = "event-test/function";
+    private static final String READINGS = "event-test/readings";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static class Profile implements QuarkusTestProfile {
@@ -63,9 +65,11 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
                     "agentic.persistence.commit-timeout", "PT3S"));
             Map.of("tenant", tenant, "kind", "USER", "subject", "shop", "source", "urn:test:shop",
                     "types", "order.paid,order.delivered,parcel.arrived,contract.signed,contract.paid,offer.sent,"
-                            + "offer.accepted,offer.refused,document.checked,goods.received",
-                    "definitions", String.join(",", ORDER, PARCELS, CONTRACT, OFFER, CHECKS, FUNCTION),
-                    "correlations", "payment,delivery,parcel,contract,offer,answer,legalCheck,financeCheck,goods,moreGoods")
+                            + "offer.accepted,offer.refused,document.checked,goods.received,"
+                            + "meter.read,meter.corrected,day.opened,day.closed",
+                    "definitions", String.join(",", ORDER, PARCELS, CONTRACT, OFFER, CHECKS, FUNCTION, READINGS),
+                    "correlations", "payment,delivery,parcel,contract,offer,answer,legalCheck,financeCheck,goods,moreGoods,"
+                            + "opening,readings")
                     .forEach((key, value) -> settings.put("agentic.events.producers.shop." + key, value));
             settings.putAll(step("checks", tenant, CHECKS, "do/0/together/branch/2/person/do/0/ask", "alice"));
             return settings;
@@ -256,6 +260,109 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
         assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
         assertEquals(List.of("offer.refused {\"why\":\"price\"}"), effects(tenant(), instance), "the first one counts");
         assertEquals(2, count("inbox.signal where instance_id = ?", instance));
+    }
+
+    private static Map<String, Object> readings(String first) {
+        return Map.of("meter", "m1", "first", first, "later", "PT5M");
+    }
+
+    private ValidatableResponse read(String instance, String meter, int value) throws Exception {
+        return send(instance, "readings", "meter.read", Map.of("meter", meter, "value", value));
+    }
+
+    @Test
+    void aStepCollectsEventsUntilAnotherOneComes() throws Exception {
+        String instance = start(tenant(), READINGS, readings("PT5M"));
+        read(instance, "m1", 1).statusCode(202);
+        waiting(instance);
+        read(instance, "m2", 2).statusCode(202);
+        send(instance, "readings", "meter.corrected", Map.of("value", 300)).statusCode(202); // Two filters accept it.
+        String third = id();
+        for (int status : List.of(202, 200)) {
+            send(instance, "readings", "meter.read", third, Map.of("meter", "m1", "value", 3)).statusCode(status);
+        }
+        until("the collection", () -> waits(instance, "REGISTERED") == 3);
+        assertEquals(List.of(), effects(tenant(), instance));
+        as("operator", tenant(), "oa.inspect").get("/operations/instances/" + instance).then().statusCode(200)
+                .body("events.received", equalTo(4)).body("events.unused", equalTo(1));
+
+        send(instance, "readings", "day.closed", Map.of("value", 9)).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+        assertEquals(List.of("[1,300,3]"), effects(tenant(), instance), "in the order of receipt, without the last event");
+        assertEquals(4, waits(instance, "ACKNOWLEDGED"));
+        assertEquals(4, count("inbox.checkpoint_receipt where instance_id = ?", instance));
+        read(instance, "m1", 4).statusCode(410);
+    }
+
+    @Test
+    void whatComesAfterTheLastEventIsNotCollected() throws Exception {
+        // More of them than the step looks at in one pass, before it begins to wait.
+        String full = start(tenant(), READINGS, Map.of("meter", "m1", "first", "PT5M", "later", "PT5M", "opening", true));
+        List<Integer> before = IntStream.rangeClosed(1, 40).boxed().toList();
+        for (int value : before) {
+            read(full, "m1", value).statusCode(202);
+        }
+        for (int i = 0; i < 40; i++) { // The step has to look past them to see the end.
+            read(full, "m2", 0).statusCode(202);
+        }
+        send(full, "readings", "meter.read", Map.of("meter", "m1", "value", 0, "last", true)).statusCode(202);
+        read(full, "m1", 41).statusCode(202);
+        send(full, "readings", "meter.corrected", Map.of("value", 42)).statusCode(202);
+        send(full, "opening", "day.opened", Map.of()).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), full));
+        assertEquals(List.of(before.toString().replace(" ", "")), effects(tenant(), full));
+        assertEquals(42, waits(full, "ACKNOWLEDGED"));
+        assertEquals(42, count("inbox.signal where instance_id = ?", full));
+
+        // The step begins to wait while they come.
+        for (String instance : startAll(20, READINGS, readings("PT5M"))) {
+            read(instance, "m1", 1).statusCode(202);
+            read(instance, "m1", 2).statusCode(202);
+            send(instance, "readings", "meter.read", Map.of("meter", "m1", "value", 3, "last", true)).statusCode(202);
+            int late = read(instance, "m1", 4).extract().statusCode();
+            assertTrue(late == 202 || late == 410, "answered with " + late);
+            assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+            assertEquals(List.of("[1,2]"), effects(tenant(), instance));
+            assertEquals(3, count("inbox.signal where instance_id = ?", instance));
+        }
+        String nothing = start(tenant(), READINGS, readings("PT5M"));
+        send(nothing, "readings", "day.closed", Map.of()).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), nothing));
+        assertEquals(List.of("[]"), effects(tenant(), nothing));
+    }
+
+    @Test
+    void theNextRunOfAStepGoesOnWithTheCollection() throws Exception {
+        String instance = start(tenant(), READINGS, readings("PT3S"));
+        read(instance, "m1", 1).statusCode(202);
+        read(instance, "m1", 2).statusCode(202);
+        until("the next run", () -> waits(instance, "EXPIRED") == 2 && waits(instance, "REGISTERED") == 2);
+        read(instance, "m1", 3).statusCode(202);
+        send(instance, "readings", "day.closed", Map.of()).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+        assertEquals(List.of("[1,2,3]"), effects(tenant(), instance));
+    }
+
+    @Test
+    void aStepCollectsOnlySoManyEvents() throws Exception {
+        String most = start(tenant(), READINGS, readings("PT5M"));
+        String tooMany = start(tenant(), READINGS, readings("PT5M"));
+        for (int i = 1; i <= 128; i++) {
+            read(most, "m1", i).statusCode(202);
+            read(tooMany, "m1", i).statusCode(202);
+        }
+        read(tooMany, "m1", 129).statusCode(202);
+        send(tooMany, "readings", "day.closed", Map.of()).statusCode(202);
+        send(most, "readings", "day.closed", Map.of()).statusCode(202);
+        long begin = System.nanoTime();
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), most));
+        System.out.printf("delivered 128 collected events in %d ms%n", (System.nanoTime() - begin) / 1_000_000);
+        assertEquals(List.of(IntStream.rangeClosed(1, 128).boxed().toList().toString().replace(" ", "")),
+                effects(tenant(), most));
+        assertEquals(InstanceStatus.WAITING, row(tenant(), tooMany).status());
+        assertEquals(List.of(), effects(tenant(), tooMany));
+        cancelInAnyCase(tooMany);
+        assertEquals(InstanceStatus.CANCELLED, end(tenant(), tooMany));
     }
 
     @Test
