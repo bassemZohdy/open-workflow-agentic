@@ -33,6 +33,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.SafeRecovery;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -236,7 +237,8 @@ public class InstanceOperations {
             case KEY_REUSED -> throw new Refusal("key-reused", Response.Status.CONFLICT.getStatusCode(),
                     "the Idempotency-Key was used for a different request");
             case IN_PROGRESS -> throw new Refusal("in-progress", Response.Status.CONFLICT.getStatusCode(),
-                    "an operation with this Idempotency-Key is still running or did not finish");
+                    "an operation with this Idempotency-Key is still running or did not finish; if it did not, the key can be used "
+                            + "again " + OperationKeys.ABANDONED.toMinutes() + " minutes after it began");
             case RESERVED -> {
                 // Run below.
             }
@@ -252,10 +254,13 @@ public class InstanceOperations {
                 case RECOVER -> recover(row, caller.subject());
                 default -> throw new IllegalStateException("not a mutating operation: " + operation);
             };
-            keys.complete(tenant, key, done.outcome().status(), done.outcome().body());
+            if (!keys.complete(tenant, key, reservation.since(), done.outcome().status(), done.outcome().body())) {
+                WorkflowLog.about(instanceId, null, () -> LOG.warnf("operation %s on %s took so long that a repeat of it has "
+                        + "taken over its Idempotency-Key", operation.wire(), instanceId));
+            }
             return done;
         } catch (RuntimeException failed) {
-            releaseQuietly(tenant, key);
+            releaseQuietly(tenant, key, reservation.since());
             throw failed;
         }
     }
@@ -491,11 +496,12 @@ public class InstanceOperations {
                 instanceId.value(), attributes));
     }
 
-    private void releaseQuietly(String tenant, String key) {
+    private void releaseQuietly(String tenant, String key, Timestamp since) {
         try {
-            keys.release(tenant, key);
+            keys.release(tenant, key, since);
         } catch (RuntimeException failed) {
-            LOG.errorf(failed, "idempotency key %s could not be released; it stays reserved until removed", key);
+            LOG.errorf(failed, "idempotency key %s could not be released; it stays reserved for %s", key,
+                    OperationKeys.ABANDONED);
         }
     }
 
