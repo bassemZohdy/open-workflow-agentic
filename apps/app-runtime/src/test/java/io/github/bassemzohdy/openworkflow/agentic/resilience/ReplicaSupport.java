@@ -36,14 +36,21 @@ abstract class ReplicaSupport {
         final Process process;
 
         Replica(String name, String definition, int workflows) throws Exception {
+            this(name, "flow", definition, "1.0.0", workflows);
+        }
+
+        /** @param release the folder with the definitions that it has */
+        Replica(String name, String release, String definition, String version, int workflows) throws Exception {
             this.name = name;
             cable = new Cable(url);
-            process = HumanQuarkusProcessRunner.start(ReplicaLoadPhase.class.getName() + "#run", Map.of(
-                    ReplicaLoadPhase.NAME, name, ReplicaLoadPhase.DATABASE, cable.url(),
-                    ReplicaLoadPhase.PORT, Integer.toString(port), ReplicaLoadPhase.IDP_PORT, Integer.toString(freePort()),
-                    ReplicaLoadPhase.SERVICE, service.address("x").replace("x/", ""),
-                    ReplicaLoadPhase.DEFINITION, definition, ReplicaLoadPhase.WORKFLOWS, Integer.toString(workflows),
-                    ReplicaLoadPhase.NOTES, notes.toString()), args, output);
+            process = HumanQuarkusProcessRunner.start(ReplicaLoadPhase.class.getName() + "#run", Map.ofEntries(
+                    Map.entry(ReplicaLoadPhase.NAME, name), Map.entry(ReplicaLoadPhase.DATABASE, cable.url()),
+                    Map.entry(ReplicaLoadPhase.PORT, Integer.toString(port)),
+                    Map.entry(ReplicaLoadPhase.IDP_PORT, Integer.toString(freePort())),
+                    Map.entry(ReplicaLoadPhase.SERVICE, service.address("x").replace("x/", "")),
+                    Map.entry(ReplicaLoadPhase.RELEASE, release), Map.entry(ReplicaLoadPhase.DEFINITION, definition),
+                    Map.entry(ReplicaLoadPhase.VERSION, version), Map.entry(ReplicaLoadPhase.WORKFLOWS, Integer.toString(workflows)),
+                    Map.entry(ReplicaLoadPhase.NOTES, notes.toString())), args, output);
             replicas.add(this);
             until(name + " is ready", () -> Files.exists(notes.resolve(name + "-ready")));
         }
@@ -107,6 +114,13 @@ abstract class ReplicaSupport {
                 System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
     }
 
+    /** A session that seems to be one of a replica. */
+    Connection sessionOf(String application) throws Exception {
+        Connection connection = connect(url);
+        connection.setClientInfo("ApplicationName", application);
+        return connection;
+    }
+
     @BeforeEach
     void prepare() throws Exception {
         String server = System.getenv().getOrDefault("DB_URL", "jdbc:postgresql://localhost:5432/agentic");
@@ -140,14 +154,19 @@ abstract class ReplicaSupport {
         long end = System.nanoTime() + Duration.ofMinutes(2).toNanos();
         while (!check.call()) {
             if (System.nanoTime() > end) {
-                var printed = new StringBuilder("timed out: " + what + "\n" + registry() + "\n" + locks());
-                for (Replica replica : replicas) {
-                    printed.append("\n==== ").append(replica.name).append('\n').append(Files.readString(replica.output));
-                }
-                throw new AssertionError(printed);
+                throw failure("timed out: " + what);
             }
             Thread.sleep(100);
         }
+    }
+
+    /** With all that is known about the replicas. */
+    AssertionError failure(String what) throws Exception {
+        var printed = new StringBuilder(what + "\n" + registry() + "\n" + locks());
+        for (Replica replica : replicas) {
+            printed.append("\n==== ").append(replica.name).append('\n').append(Files.readString(replica.output));
+        }
+        return new AssertionError(printed);
     }
 
     /** Not behind a cable of a replica. */

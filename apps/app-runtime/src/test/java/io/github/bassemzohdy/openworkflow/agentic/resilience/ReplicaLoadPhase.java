@@ -25,7 +25,9 @@ class ReplicaLoadPhase extends WorkflowApiSupport {
     static final String PORT = "REPLICA_PORT";
     static final String IDP_PORT = "REPLICA_IDP_PORT";
     static final String SERVICE = "REPLICA_SERVICE";
+    static final String RELEASE = "REPLICA_RELEASE";
     static final String DEFINITION = "REPLICA_DEFINITION";
+    static final String VERSION = "REPLICA_VERSION";
     static final String WORKFLOWS = "REPLICA_WORKFLOWS";
     /** Here the test finds the notes that the replica is ready, and leaves the one that it can begin. */
     static final String NOTES = "REPLICA_NOTES";
@@ -37,11 +39,14 @@ class ReplicaLoadPhase extends WorkflowApiSupport {
                     Map.entry("quarkus.http.test-port", System.getenv(PORT)),
                     Map.entry("agentic.reconciler.enabled", "true"), Map.entry("agentic.reconciler.interval", "PT1S"),
                     Map.entry("agentic.reconciler.multi-replica", "true"), Map.entry("agentic.replicas.lease", "PT5S"),
-                    Map.entry("agentic.persistence.commit-timeout", "PT10S"),
-                    Map.entry("agentic.effects.calls.two.definition", "load-test/three-calls"),
-                    Map.entry("agentic.effects.calls.two.definition-version", "1.0.0"),
-                    Map.entry("agentic.effects.calls.two.position", "do/1/two"),
-                    Map.entry("agentic.effects.calls.two.replay-window", "PT1H")));
+                    Map.entry("agentic.persistence.commit-timeout", "PT10S")));
+            if (!System.getenv(RELEASE).equals("flow")) {
+                settings.put("quarkus.flow.definitions.dir", System.getenv(RELEASE));
+                return settings;
+            }
+            settings.putAll(Map.of("agentic.effects.calls.two.definition", "load-test/three-calls",
+                    "agentic.effects.calls.two.definition-version", "1.0.0", "agentic.effects.calls.two.position", "do/1/two",
+                    "agentic.effects.calls.two.replay-window", "PT1H"));
             Map.of("tenant", "replicas", "kind", "USER", "subject", "shop", "source", "urn:test:shop",
                     "types", "order.paid,order.delivered", "definitions", "load-test/two-events", "correlations", "paid,delivered")
                     .forEach((key, value) -> settings.put("agentic.events.producers.shop." + key, value));
@@ -68,7 +73,7 @@ class ReplicaLoadPhase extends WorkflowApiSupport {
         try (var clients = Executors.newFixedThreadPool(10)) {
             for (int i = 0; i < Integer.parseInt(System.getenv(WORKFLOWS)); i++) {
                 String order = name + "-" + i;
-                Map<String, Object> request = Map.of("definitionId", System.getenv(DEFINITION), "definitionVersion", "1.0.0",
+                Map<String, Object> request = Map.of("definitionId", System.getenv(DEFINITION), "definitionVersion", System.getenv(VERSION),
                         "idempotencyKey", order, "input", Map.of("service", System.getenv(SERVICE) + order + "/"));
                 clients.submit(() -> {
                     while (as("bob", "replicas", "oa.operate").body(request).post("/instances").statusCode() == 503) {

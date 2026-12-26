@@ -109,7 +109,19 @@ public class WorkflowHolders implements Holders {
     void begin(@Observes @Priority(1) StartupEvent start) {
         begin();
         long pause = lease.toMillis() / 3;
-        renewal.scheduleWithFixedDelay(this::renew, pause, pause, TimeUnit.MILLISECONDS);
+        renewal.scheduleWithFixedDelay(this::keepUp, pause, pause, TimeUnit.MILLISECONDS);
+    }
+
+    /** The reconciler ends lost sessions too, but not while it waits for one of their locks itself. */
+    private void keepUp() {
+        renew();
+        if (settings.reconcilerEnabled) {
+            try {
+                endLostSessions();
+            } catch (RuntimeException unavailable) {
+                LOG.debugf(unavailable, "the sessions of lost processes could not be ended; the next attempt follows");
+            }
+        }
     }
 
     /** Records this process, before the engine restores or begins anything. */

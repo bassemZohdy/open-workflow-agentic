@@ -69,7 +69,7 @@ class ReplicaEventTest extends ReplicaSupport {
             }
             Thread.sleep(100);
         }
-        throw new AssertionError("nobody confirms " + event);
+        throw failure("nobody confirms " + event);
     }
 
     /** Both events of all workflows, also of those that do not wait for the second one yet. */
@@ -135,7 +135,15 @@ class ReplicaEventTest extends ReplicaSupport {
         try (var producers = Executors.newFixedThreadPool(16)) {
             List<Future<?>> all = sendAll(producers);
             until("some events were used", () -> count("inbox.checkpoint_receipt") > WORKFLOWS / 2);
+            // It asks for a new process if it cannot record an answer, so one of its calls has to be open.
+            service.stopAnswering();
+            int before = service.requests().size();
+            until("an open call", () -> {
+                List<String> requests = service.requests();
+                return requests.subList(before, requests.size()).stream().anyMatch(request -> request.startsWith("one-"));
+            });
             both.get(0).cable.block();
+            service.answer();
             for (Future<?> sent : all) {
                 sent.get();
             }
@@ -145,5 +153,27 @@ class ReplicaEventTest extends ReplicaSupport {
         allEndWithEachEventUsedOnce(CALLS);
         assertEquals(200, both.get(1).health("ready"));
         until("the request for a new process", () -> both.get(0).health("live") == 503);
+    }
+
+    /** The reconciler of the other replica waits for that lock itself, and has begun to do so while the lease was still valid. */
+    @Test
+    void aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt() throws Exception {
+        twoWithWaitingWorkflows();
+        String holder;
+        try (var statement = database().createStatement(); var row = statement.executeQuery(
+                "select holder from task.instance where idempotency_key = 'one-0'")) {
+            row.next();
+            holder = row.getString(1);
+        }
+        try (var lost = sessionOf("open-workflow " + holder); var statement = lost.createStatement()) {
+            lost.setAutoCommit(false);
+            // The other replica must end this workflow, because its wait is over.
+            statement.execute("update task.instance set wait_deadline = now() - interval '1 minute' where idempotency_key = 'two-0'");
+            lost.commit();
+            statement.execute("select 1 from task.instance where idempotency_key = 'two-0' for update");
+            until("the reconciler waits", () -> count("pg_stat_activity where wait_event_type = 'Lock'") > 0);
+            both.get(0).kill();
+            until("the takeover", () -> count("task.instance where status = 'WAITING' and holder <> '" + holder + "'") == 2 * WORKFLOWS - 1);
+        }
     }
 }
