@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
 
 @QuarkusTest
 class JdbcEventInboxTest {
@@ -426,14 +427,12 @@ class JdbcEventInboxTest {
                 s.setString(1, row.tenant()); s.setString(2, row.id().value()); assertEquals(1, s.executeUpdate());
             }
             String marker = "inbox-race-" + UUID.randomUUID();
-            DataSource tagged = (DataSource) java.lang.reflect.Proxy.newProxyInstance(DataSource.class.getClassLoader(),
-                    new Class<?>[]{DataSource.class}, (proxy, method, args) -> {
-                        try {
-                            Object value = method.invoke(dataSource, args);
-                            if (value instanceof Connection connection) connection.setClientInfo("ApplicationName", marker);
-                            return value;
-                        } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
-                    });
+            // Not from the pool: other tests would get the connection with this name.
+            PGSimpleDataSource tagged = new PGSimpleDataSource();
+            tagged.setUrl(c.getMetaData().getURL());
+            tagged.setUser(System.getenv().getOrDefault("DB_USER", "postgres"));
+            tagged.setPassword(System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
+            tagged.setApplicationName(marker);
             var result = worker.submit(() -> new JdbcEventInbox(tagged).match(row.tenant(), row.id(), "wait:1", event.type()));
             try {
                 // Observe actual PostgreSQL lock contention, not just executor scheduling.
