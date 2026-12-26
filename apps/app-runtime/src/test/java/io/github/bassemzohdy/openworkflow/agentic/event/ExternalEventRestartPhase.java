@@ -45,6 +45,7 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
     private static final String CONTRACT = "event-test/contract";
     private static final String CHECKS = "event-test/checks";
     private static final String READINGS = "event-test/readings";
+    private static final String PEAK = "event-test/peak";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Where the database stops what the platform does with an event. */
@@ -88,7 +89,7 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
                 Map.of("tenant", TENANT, "kind", "USER", "subject", shop, "source", source(shop),
                         "types", "order.paid,order.delivered,parcel.arrived,contract.signed,contract.paid,document.checked,"
                                 + "meter.read,meter.corrected,day.opened,day.closed",
-                        "definitions", String.join(",", ORDER, PARCELS, CONTRACT, CHECKS, READINGS),
+                        "definitions", String.join(",", ORDER, PARCELS, CONTRACT, CHECKS, READINGS, PEAK),
                         "correlations", "payment,delivery,parcel,contract,legalCheck,financeCheck,readings")
                         .forEach((key, value) -> settings.put("agentic.events.producers." + shop + "." + key, value));
             }
@@ -147,7 +148,10 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
 
     /** A step that has collected these events, and waits for more. */
     private String collected(String... shops) throws Exception {
-        String readings = start(TENANT, READINGS, Map.of("meter", "m1", "first", "PT5M", "later", "PT5M"));
+        return collect(start(TENANT, READINGS, Map.of("meter", "m1", "first", "PT5M", "later", "PT5M")), shops);
+    }
+
+    private String collect(String readings, String... shops) throws Exception {
         for (int i = 0; i < shops.length; i++) {
             read(shops[i], readings, i + 1).statusCode(202);
         }
@@ -214,6 +218,11 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
         known.put("half", half);
 
         known.put("collecting", collected("shop", "former", "shop"));
+        // The inbox got the first one back, like that of a producer that was not approved for a while.
+        String peak = collect(start(TENANT, PEAK, Map.of("most", 10)), "shop", "shop");
+        execute("delete from inbox.signal where instance_id = '" + peak + "' and event_id like '%value=1}'");
+        assertEquals(1, count("inbox.signal where instance_id = ?", peak));
+        known.put("peak", peak);
         // Of two parallel steps one has carried out its event.
         String checks = start(TENANT, CHECKS, Map.of());
         check(checks, "legalCheck", "fine").statusCode(202);
@@ -334,6 +343,14 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
         close(collecting).statusCode(202);
         assertEquals(InstanceStatus.COMPLETED, end(TENANT, collecting));
         assertEquals(List.of("[1,3,4]"), effects(TENANT, collecting));
+
+        // The condition has to see the events in the order of their receipt, although the step took the second one first.
+        String peak = known.getProperty("peak");
+        until("both events", () -> count("inbox.signal where instance_id = ?", peak) == 2);
+        assertEquals(List.of(), effects(TENANT, peak));
+        read("shop", peak, 0).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(TENANT, peak));
+        assertEquals(List.of("[1,2,0]"), effects(TENANT, peak));
 
         // The former producer is no longer approved, so its event must not have an effect any more.
         String withdrawn = known.getProperty("withdrawn");

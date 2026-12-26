@@ -75,7 +75,10 @@ event aside: `POST /operations/instances/{id}/events/set-aside`, the policy reso
   records. `ExternalEventWorkflowTest` and `ExternalEventRestartTest` cover it, and notice three broken copies: one that also collects what comes
   after the end, one that does not look for the end first, and one that forgets a collection after a restart. No test covers the rule that all
   filters of a step are looked up in one statement; that race is too narrow. In one run, 128 collected events were delivered within a second.
-- **`foreach`, `until` with an expression, `all` with several events of one type:** `GovernedListens` refuses them when the step begins to wait. The group records (V71, V72,
+- **`until` with a condition** works the same way. `EventWaits` evaluates it with the predicate of the engine. The engine evaluates it again at the
+  delivery, so a condition that depends on the time can leave the step waiting.
+  `ExternalEventRestartTest` notices a copy that ignores the order of receipt when an event comes back after a restart.
+- **`foreach`, `all` with several events of one type:** `GovernedListens` refuses them when the step begins to wait. The group records (V71, V72,
   `JdbcListenGroups`) and `ListenGroupSnapshots` are unchanged and still not connected.
 - **Several replicas:** the leases and the database rules fence a second process, and the regular look finds events that another process received.
   Nothing has tested this with two processes that run the same workflow. WP-109 decides who runs it.

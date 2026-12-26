@@ -1208,13 +1208,14 @@ time for the same type need different names.
 | `one` | The first event that matches |
 | `any`, without `until` | The one that was received first |
 | `any`, `until` another event | All that were received before that one, in the order of receipt |
+| `any`, `until` a condition holds | All up to the one with which it holds, in the order of receipt |
 | `all`, with different types | One event for each type, in the order of receipt |
 
 A step that listens in another way fails when it begins to wait, because the platform
 could not keep these promises. That is a step
 
 - with `foreach`,
-- with `until` and an expression, `all`, or an empty list of events,
+- with `until` and `all`, or an empty list of events,
 - with `all` and two filters for the same type, or with the same filter twice,
 - with `correlate` that does not say what it expects (`expect`),
 - that waits for events of approved producers together with other events or people,
@@ -1239,6 +1240,17 @@ readings, without the event that ended it. If only `day.closed` comes, the list 
 `POST /instances/{id}/events/readings` and has to be approved for both types. A restart keeps the collection, and so does
 the next run of the step if a run ends by its time limit. A step can collect up to 128 events. If more come before the
 last one, it does not go on, and the log says so; give it a time limit, so that the workflow notices.
+
+Instead of an event, a condition can end the collection:
+
+```yaml
+        until: ${ (map(.value) | add) >= $workflow.input.limit }
+```
+
+It is evaluated after each event, on the list of all that the step has collected so far. The event with which it holds is the
+last one in the output. The condition can use the events, the input and the context of the workflow, but not the time or
+random numbers, because it is evaluated a second time when the step goes on. If it fails, for example because an
+event has other data than it expects, the step does not go on, and the log says so.
 
 **Once.** A step takes an event by recording it in the inbox. From then on the event
 belongs to this step, also after a restart, and does not expire any more. The engine's
@@ -1403,7 +1415,7 @@ start then (section 13).
 
 ### 12.7 Not built
 
-- `foreach`, `until` with an expression, and `all` with several events of the same type.
+- `foreach`, and `all` with several events of the same type.
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
 - Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).

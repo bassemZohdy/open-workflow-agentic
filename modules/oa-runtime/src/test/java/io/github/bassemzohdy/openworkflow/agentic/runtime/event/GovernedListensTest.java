@@ -109,6 +109,7 @@ class GovernedListensTest extends GovernedListensFixture {
             "any: [ { with: { type: order.paid } } ]                                                           | 1",
             "any: [ { with: { type: order.paid } }, { with: { type: order.sent } } ]                           | 2",
             "any: [ { with: { type: order.paid, subject: a } }, { with: { type: order.paid, subject: b } } ]   | 2",
+            "any: [ { with: { type: order.paid } }, { with: { type: order.sent } } ], until: '${ length == 1 }' | 2",
     })
     void aStepWaitsForOneEventOfAnApprovedProducerAndNoPublishedEventCanAnswer(String to, int filters) throws Exception {
         AtomicInteger begun = new AtomicInteger();
@@ -172,7 +173,6 @@ class GovernedListensTest extends GovernedListensFixture {
             "- ask: { listen: { to: { any: [ PAID ], until: { one: OTHER } } } }       | together with other events",
             "- ask: { listen: { to: { any: [ OTHER ], until: { any: [ PAID ] } } } }   | together with other events",
             "- ask: { listen: { to: { any: [ PAID ], until: { all: [ SENT ] } } } }    | until all of several",
-            "- ask: { listen: { to: { any: [ PAID ], until: '${ . == 1 }' } } }        | until an expression holds",
             "- ask: { listen: { to: { one: PAID } }, foreach: { do: [ { a: { set: { b: 1 } } } ] } } | foreach",
             "- ask: { listen: { to: { any: [ PAID ], until: { any: [ ] } } } }         | until any event at all",
             "- ask: { listen: { to: { any: [ PAID, SENT ], until: { one: PAID } } } }  | the same event twice",

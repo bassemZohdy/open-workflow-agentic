@@ -54,6 +54,7 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
     private static final String CHECKS = "event-test/checks";
     private static final String FUNCTION = "event-test/function";
     private static final String READINGS = "event-test/readings";
+    private static final String PEAK = "event-test/peak";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static class Profile implements QuarkusTestProfile {
@@ -67,7 +68,8 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
                     "types", "order.paid,order.delivered,parcel.arrived,contract.signed,contract.paid,offer.sent,"
                             + "offer.accepted,offer.refused,document.checked,goods.received,"
                             + "meter.read,meter.corrected,day.opened,day.closed",
-                    "definitions", String.join(",", ORDER, PARCELS, CONTRACT, OFFER, CHECKS, FUNCTION, READINGS),
+                    "definitions", String.join(",", ORDER, PARCELS, CONTRACT, OFFER, CHECKS, FUNCTION, READINGS,
+                            PEAK),
                     "correlations", "payment,delivery,parcel,contract,offer,answer,legalCheck,financeCheck,goods,moreGoods,"
                             + "opening,readings")
                     .forEach((key, value) -> settings.put("agentic.events.producers.shop." + key, value));
@@ -329,6 +331,45 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
         send(nothing, "readings", "day.closed", Map.of()).statusCode(202);
         assertEquals(InstanceStatus.COMPLETED, end(tenant(), nothing));
         assertEquals(List.of("[]"), effects(tenant(), nothing));
+    }
+
+    @Test
+    void aStepCollectsEventsUntilItsConditionHolds() throws Exception {
+        String falling = start(tenant(), PEAK, Map.of("most", 10));
+        read(falling, "m1", 1).statusCode(202);
+        waiting(falling);
+        send(falling, "readings", "meter.corrected", Map.of("value", 5)).statusCode(202);
+        until("the collection", () -> waits(falling, "REGISTERED") == 2);
+        assertEquals(List.of(), effects(tenant(), falling));
+        read(falling, "m1", 4).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), falling));
+        assertEquals(List.of("[1,5,4]"), effects(tenant(), falling), "with the event that ends it");
+        assertEquals(3, count("inbox.checkpoint_receipt where instance_id = ?", falling));
+
+        // All of them, and more than belong to it, are there before the step begins to wait.
+        String full = start(tenant(), PEAK, Map.of("most", 40, "opening", true));
+        List<Integer> expected = IntStream.rangeClosed(1, 40).boxed().toList();
+        for (int value : expected) {
+            read(full, "m1", value).statusCode(202);
+        }
+        send(full, "readings", "meter.corrected", Map.of("value", 0)).statusCode(202);
+        send(full, "opening", "day.opened", Map.of()).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), full));
+        assertEquals(List.of(expected.toString().replace(" ", "")), effects(tenant(), full));
+        assertEquals(41, count("inbox.signal where instance_id = ?", full), "40 readings and the opening");
+    }
+
+    @Test
+    void aStepWhoseConditionFailsDoesNotGoOn() throws Exception {
+        String instance = start(tenant(), PEAK, Map.of("most", 10));
+        read(instance, "m1", 1).statusCode(202);
+        send(instance, "readings", "meter.read", "a secret text without a value").statusCode(202);
+        until("both events", () -> waits(instance, "REGISTERED") == 2);
+        read(instance, "m1", 0).statusCode(202);
+        assertEquals(InstanceStatus.WAITING, row(tenant(), instance).status());
+        assertEquals(List.of(), effects(tenant(), instance));
+        cancelInAnyCase(instance);
+        assertEquals(InstanceStatus.CANCELLED, end(tenant(), instance));
     }
 
     @Test

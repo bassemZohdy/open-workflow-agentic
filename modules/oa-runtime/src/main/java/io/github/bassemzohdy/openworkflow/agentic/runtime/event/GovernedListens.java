@@ -227,10 +227,10 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
         if (listen.getForeach() != null) {
             throw refused(task, "take events of an approved producer one by one: foreach is not supported");
         }
-        if (any != null && any.getUntil() != null
+        if (any != null && any.getUntil() != null && any.getUntil().getAnyEventUntilCondition() == null
                 && (ending.isEmpty() || until(to).getAllEventConsumptionStrategy() != null)) {
-            throw refused(task, "take events of an approved producer until an expression holds, until any event at all comes, or "
-                    + "until all of several have come; name the event that ends it, or several of which one does");
+            throw refused(task, "take events of an approved producer until any event at all comes, or until all of several have "
+                    + "come; name the event that ends it, or several of which one does");
         }
         List<EventFilter> filters = Stream.concat(filters(to).stream(), ending.stream()).toList();
         if (filters.size() > InboxListenGroup.MAX_SLOTS) {
