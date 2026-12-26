@@ -1,7 +1,7 @@
 # Project status — 2026-12-26
 
 The project remains in active implementation. This check started from
-`56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
+`c4e1bdb775980e3b99b1e48c8d0e44b58919823c`, which matched remote main after the merge of pull request 150.
 
 | Tracking source | Current result |
 | --- | --- |
@@ -163,8 +163,8 @@ a value that two records share, and a service that answers after its workflow ha
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 3,023 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,378, test support 204, application 1,180, packaged process 21 |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | 3,024 of 3,025 tests passed, none skipped. The failure was a fault of the test, see below. Its corrected class passes, and the full build has not been repeated since |
+| By part | Contracts 240, runtime 1,378, test support 204, application 1,182, packaged process 21 |
 | Earlier commits, built the same way | Pass: 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
@@ -183,7 +183,11 @@ with the two copies ran on 2026-12-24.
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
 Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
-Both are fixed, with seven new tests. No independent review is claimed.
+Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`. No independent review is claimed.
+
+The failure in the full build came from `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
+refused. If the next share of the caller comes between the two, it is the first one. The old test failed in 1 of 20 runs in the same way,
+the corrected one in none of 20.
 
 ## Check of 2026-11-19
 
