@@ -983,6 +983,24 @@ class ReconcilerRepairTest {
         return new Reconciler(store, engine, sync, scan, repairs, config, dataSource, clock, tenant::equals);
     }
 
+    /** While a new release replaces the old one, the replica that accepted the start can crash before it began the workflow. */
+    @Test
+    void aReplicaWithoutTheDefinitionLeavesAnInterruptedStartToAnother() {
+        String tenant = newTenant();
+        FakeEngine old = new FakeEngine();
+        InstanceRecord row = newRow(tenant, new DefinitionRef(FakeEngine.PROBE.definitionId(), "of-the-next-release"));
+        var reconciler = multiReplicaReconciler(old, tenant, Optional.empty(), Clock.systemUTC());
+
+        for (int pass = 0; pass < 5; pass++) {
+            reconciler.reconcileOnce();
+        }
+
+        InstanceRecord now = reload(tenant, row);
+        assertEquals(InstanceStatus.STARTING, now.status());
+        assertEquals(0, now.startAttempts());
+        assertEquals("unconfirmed", repairs(row, "start"));
+    }
+
     @Test
     void remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt() {
         String tenant = newTenant(), engineId = "remote-start-" + RUN;

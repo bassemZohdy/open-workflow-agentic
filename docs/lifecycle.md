@@ -787,9 +787,9 @@ A workflow goes on with the definition it began with ([ADR 0039](adr/0039-contin
 - A workflow that is held does not run, but its time limits go on. By default one that waits fails at its deadline (9.2). It can be cancelled at any time.
 - `task.definition_content` shows what a version said when a workflow began with it.
 - Prompts, models, tools, policies and settings are not held. A new release changes them for running workflows, too.
-- This was tested with one replica that is replaced as a whole. For several replicas with different releases, see 9.2.
+- With several replicas the new release can replace the old one replica by replica. Each workflow is left to a replica that has its version, also if the only one that has it is lost: it then waits for the next one, and a start that was interrupted waits, too. **Start workflows of a new version only when all replicas have it**: one without it answers 422. This holds for replicas of the same build with different definitions. Different builds at the same time are not tested.
 
-Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `DefinitionContentTest` covers what counts as a change.
+Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `RollingReleaseTest` replaces two replicas one after the other. `DefinitionContentTest` covers what counts as a change.
 
 ### 9.22 Several replicas
 
@@ -801,7 +801,7 @@ Several processes can share the workflows of one database, and each workflow run
 4. **A process that lost a workflow stores nothing for it.** Every checkpoint checks the holder in its own transaction. This also holds for a process that was paused and does not know of its loss. Its other workflows go on. Its reconciler ends the lost workflow in its memory and logs `another process goes on with the workflow`.
 5. **A short outage of the database takes nothing away.** If nobody took the workflows, the process renews its lease and goes on. During an outage all leases expire. So a process that comes back leaves the others one more lease of time before it takes their workflows.
 6. **A process that may have lost its workflows calls no service for them.** The calls of 9.19 wait while its lease is not valid, and until it has stopped what it lost.
-7. **What a lost process still blocks in the database ends.** All sessions of a process have its name (`application_name` is `open-workflow <id in task.runtime_process>`). The other processes end those that hold a lock, at each pass of the reconciler. Otherwise a workflow could stay blocked after a broken network until the database server notices it, which takes about two hours with the usual settings of Linux.
+7. **What a lost process still blocks in the database ends.** All sessions of a process have its name (`application_name` is `open-workflow <id in task.runtime_process>`). The other processes end those that hold a lock, at each pass of the reconciler and each time they renew their lease. The second is needed because the reconciler can wait for such a lock itself. Otherwise a workflow could stay blocked after a broken network until the database server notices it, which takes about two hours with the usual settings of Linux.
 8. **A process that lost a checkpoint (12.1) does not renew its lease.** It needs a restart, and the others do not wait for that.
 
 With one replica (the default) a new process does not wait: when it starts, it declares all others ended. An old one that still runs can then store nothing. It logs `another process has replaced this one`, and it has to be stopped.
@@ -817,7 +817,7 @@ Limits:
 
 Point 7 also holds with one replica, for the process that a new one has replaced.
 
-Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
+Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
 
 ## 10. Outbox and projection (WP-105b)
 

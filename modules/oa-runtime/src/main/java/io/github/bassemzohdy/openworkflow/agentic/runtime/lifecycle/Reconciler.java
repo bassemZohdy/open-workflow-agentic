@@ -453,6 +453,11 @@ public class Reconciler {
                 return;
             }
         }
+        if (settings.multiReplica && !canGoOn(row)) {
+            // For example of the next release, which another replica has.
+            auditOnce("start", row.id().value(), "unconfirmed", "this replica does not have the definition", now);
+            return;
+        }
         if (!startIsDue(row, now, force)) {
             return;
         }

@@ -690,6 +690,7 @@ Implementation status: **partial**.
 - Implemented: The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application.
 - Implemented: A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed.
 - Implemented: Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.
+- Implemented: The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).
 
 Remaining gates:
 
@@ -726,7 +727,7 @@ Implementation status: **partial**.
 
 Remaining gates:
 
-- Apply shared retry budgets for model and agent calls. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers.
+- Apply a shared retry budget to model and agent calls once they are active and something retries them: today the delivered application refuses every model call, and nothing repeats one. Bound the remaining boundaries, such as arbitrary outbox consumers.
 
 Evidence: [docs/policy.md](../../docs/policy.md), [docs/lifecycle.md](../../docs/lifecycle.md), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/FailingServiceTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/FailingServiceTest.java), [docs/handoffs/claude/WP-110-overload.md](../../docs/handoffs/claude/WP-110-overload.md), [docs/adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md](../../docs/adr/0037-bound-the-calls-to-each-service-and-let-the-others-wait.md), [docs/adr/0038-limit-the-requests-of-each-caller-and-tenant.md](../../docs/adr/0038-limit-the-requests-of-each-caller-and-tenant.md), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ServiceCallsTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ServiceCallsTest.java), [modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/CallQueueTest.java](../../modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/CallQueueTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadRestartTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/OverloadRestartTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/DatabaseOutageTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/DatabaseOutageTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SilentDatabaseTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SilentDatabaseTest.java), [modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/RetryAfterTest.java](../../modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/RetryAfterTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java)
 
@@ -1058,12 +1059,13 @@ Deliverables:
 Implementation status: **partial**.
 - Implemented: Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations.
 - Implemented: Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.
+- Implemented: Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.
 
 Remaining gates:
 
 - Pin prompt, model, tool, policy and configuration versions to each instance.
 - Automate T14, which also needs pinned models and configuration.
-- Prove a rolling release, in which replicas with different releases run at the same time.
+- Prove a rolling release in which replicas of different builds run at the same time. RollingReleaseTest covers replicas of one build with different definitions.
 
 Evidence: [docs/lifecycle.md](../../docs/lifecycle.md), [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md](../../docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md), [docs/handoffs/claude/WP-302-definition-content.md](../../docs/handoffs/claude/WP-302-definition-content.md)
 

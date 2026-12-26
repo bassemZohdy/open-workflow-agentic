@@ -721,6 +721,7 @@ Implemented scope:
 - The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application.
 - A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed.
 - Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.
+- The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).
 
 Additional closure/integration tasks:
 
@@ -758,7 +759,7 @@ Implemented scope:
 
 Additional closure/integration tasks:
 
-- [ ] Apply shared retry budgets for model and agent calls. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers.
+- [ ] Apply a shared retry budget to model and agent calls once they are active and something retries them: today the delivered application refuses every model call, and nothing repeats one. Bound the remaining boundaries, such as arbitrary outbox consumers.
 
 Acceptance gates:
 
@@ -1048,12 +1049,13 @@ Implemented scope:
 
 - Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations.
 - Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.
+- Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.
 
 Additional closure/integration tasks:
 
 - [ ] Pin prompt, model, tool, policy and configuration versions to each instance.
 - [ ] Automate T14, which also needs pinned models and configuration.
-- [ ] Prove a rolling release, in which replicas with different releases run at the same time.
+- [ ] Prove a rolling release in which replicas of different builds run at the same time. RollingReleaseTest covers replicas of one build with different definitions.
 
 Acceptance gates:
 

@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.DefinitionNotFoundException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.DefinitionRef;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowEngine;
@@ -52,6 +53,9 @@ final class FakeEngine implements WorkflowEngine {
 
     @Override
     public EngineLaunch prepare(DefinitionRef definition, Map<String, Object> input) {
+        if (!hasDefinition(definition)) {
+            throw new DefinitionNotFoundException(definition);
+        }
         prepares.incrementAndGet();
         String id = "fake-" + ids.incrementAndGet() + "-" + System.nanoTime();
         active.put(id, EngineStatus.PENDING);
