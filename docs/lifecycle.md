@@ -683,6 +683,7 @@ The application does not start if an entry fits no step, or if the step is in a 
 - **Expressions in the request must give the same result again.** The address, the query and the body are compared, the headers are not.
 - **Only workflows of the registry can do this.** In a sub-workflow (`run: workflow`) an approved step fails.
 - **A retry by an operator (11.3) starts a new workflow** with other keys. It makes all calls again.
+- **After a backup was restored**, each new call of a workflow from the backup counts as one that may have been made ([backup and restore](backup-and-restore.md)).
 
 **Undoing a call** ([ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md)). If a workflow cannot go on, a step can take back what an earlier one did:
 
@@ -1512,6 +1513,9 @@ with a new name is a new schedule.
 application runs again. The others are not made up for. The log has a warning, and the
 audit record of the start has their number and the first of them. If the application was
 down for a week, the daily report is written once.
+
+**After a restore** the times that the database has lost start nothing, because they may have
+started their workflows before ([backup and restore](backup-and-restore.md)).
 
 **New and changed entries.** The times of a new entry count from the first start of the
 application with it. If an entry is changed, the times since the last check count by the new

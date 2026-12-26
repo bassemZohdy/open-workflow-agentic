@@ -22,10 +22,7 @@ abstract class EffectSupport extends WorkflowApiSupport {
 
     /** Approves the calls of the other workflows in {@code flow/effect-*.yaml}. */
     static Map<String, String> approvals() {
-        Map<String, String> settings = new HashMap<>();
-        approve(settings, "charge", "order", "do/0/order/try/0/charge", "PT1H");
-        approve(settings, "ship", "order", "do/0/order/try/1/ship", "PT1H");
-        approve(settings, "gift", "order", "do/1/gifts/do/0/gift", "PT1H");
+        Map<String, String> settings = orderApprovals();
         approve(settings, "bundle-gift", "bundle", "do/0/bundle/try/0/group/do/0/gifts/do/0/gift", "PT1H");
         approve(settings, "bundle-ship", "bundle", "do/0/bundle/try/1/ship", "PT1H");
         approve(settings, "nested-charge", "nested", "do/0/outer/try/0/inner/try/0/charge", "PT1H");
@@ -47,12 +44,28 @@ abstract class EffectSupport extends WorkflowApiSupport {
         return settings;
     }
 
+    /** Approves only the calls of {@code flow/effect-order.yaml}. */
+    static Map<String, String> orderApprovals() {
+        Map<String, String> settings = new HashMap<>();
+        approve(settings, "charge", "order", "do/0/order/try/0/charge", "PT1H");
+        approve(settings, "ship", "order", "do/0/order/try/1/ship", "PT1H");
+        approve(settings, "gift", "order", "do/1/gifts/do/0/gift", "PT1H");
+        return settings;
+    }
+
     /** Approves only the calls of {@code flow/effect-purchase.yaml}. */
     static Map<String, String> purchaseApprovals() {
         Map<String, String> settings = new HashMap<>();
         approve(settings, "purchase-charge", "purchase", "do/0/order/try/0/charge", "PT1H");
         approve(settings, "purchase-ship", "purchase", "do/0/order/try/2/ship", "PT1H");
         undo(settings, "purchase-refund", "purchase", "do/0/order/catch/do/0/refund", "PT1H", "purchase-charge");
+        return settings;
+    }
+
+    /** Approves the call of {@code flow/effect-payout.yaml}. Its service does not promise to recognize a repeated one. */
+    static Map<String, String> payoutApprovals() {
+        Map<String, String> settings = new HashMap<>();
+        approve(settings, "payout", "payout", "do/0/payout/try/1/pay", "PT0S");
         return settings;
     }
 

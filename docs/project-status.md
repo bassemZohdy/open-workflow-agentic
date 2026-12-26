@@ -5,7 +5,7 @@ The project remains in active implementation. This check started from
 
 | Tracking source | Current result |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 17 partial, 25 not started |
+| Work packages | 53 total: 11 completed, 18 partial, 24 not started |
 | Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
@@ -170,6 +170,14 @@ covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](
 [ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md) and the
 [handoff](handoffs/claude/WP-302-definition-content.md).
 
+## Backup and restore (WP-401)
+
+After a restore, workflows do not repeat calls that the backup knows nothing of: a service that recognizes the key is asked again, and for
+all others a person decides. A drill loses the database of a working application and goes on with its backup, another one restores a
+PostgreSQL server from a base backup and its log. Open: agreed objectives for RPO and RTO, so T18 is not marked as automated, a drill with
+much data, and an anchor for the audit chain outside of the database. See the [runbook](backup-and-restore.md),
+[ADR 0044](adr/0044-treat-calls-as-uncertain-after-a-restore.md) and the [handoff](handoffs/claude/WP-401-backup-and-restore.md).
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found six faults in the checkpoint path. Each could stop every workflow of a process, and
@@ -226,7 +234,7 @@ and remaining verification limits are recorded separately.
 
 | Tracking source | Result on 2026-11-19 |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 17 partial, 25 not started |
+| Work packages | 53 total: 11 completed, 18 partial, 24 not started |
 | Acceptance scenarios | 3 of 39 automated; no status promoted in this change |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Pull requests at the start of the check | None open; PR #99 is merged |

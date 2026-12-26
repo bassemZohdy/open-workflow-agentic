@@ -51,6 +51,8 @@ public class JdbcEffectLedger implements EffectLedger {
     private final EffectAuditProducer projection;
     private final TransactionManager transactions;
 
+    static final String UNKNOWN = "effect.outcome.unknown";
+
     public record Prepared(Effect effect, boolean attempted, Instant replayUntil, Instant createdAt) { }
 
     @Inject
@@ -192,12 +194,33 @@ public class JdbcEffectLedger implements EffectLedger {
         });
     }
 
+    /**
+     * Since when calls of this workflow can be missing here, because the database is a restored backup, or null. The workflow
+     * is in the backup, so it can have gone on after that. Then even a call that is new here may have been made.
+     */
+    private static Instant lostFrom(Connection c, EffectScope scope) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("""
+                select min(p.lost_from) from task.restore_point p join task.instance i on i.created_at <= p.recorded_at
+                 where i.tenant = ? and i.id = ? and p.lost_from < p.lost_until""")) {
+            s.setString(1, scope.tenant()); s.setString(2, scope.instanceId().value());
+            try (ResultSet r = s.executeQuery()) {
+                Timestamp lost = r.next() ? r.getTimestamp(1) : null;
+                return lost == null ? null : lost.toInstant();
+            }
+        }
+    }
+
     private Prepared insert(Connection c, Effect intent, String fingerprint, Instant replayUntil, String purpose) throws SQLException {
         return insert(c,intent,fingerprint,replayUntil,purpose,null);
     }
 
     private Prepared insert(Connection c,Effect intent,String fingerprint,Instant replayUntil,String purpose,
                             EffectAuditProducer.Origin origin) throws SQLException {
+        Instant lostFrom = origin == null ? null : lostFrom(c, origin.scope());
+        if (lostFrom != null && replayUntil != null) { // A lost call can have been the first one with this key.
+            Instant until = lostFrom.plus(Duration.between(intent.recordedAt(), replayUntil));
+            replayUntil = until.isAfter(intent.recordedAt()) ? until : null;
+        }
         int inserted;
         try (PreparedStatement s = c.prepareStatement("""
                 insert into effect.ledger (thread_name, node_id, idempotency_key, target, state, detail, recorded_at,
@@ -233,7 +256,8 @@ public class JdbcEffectLedger implements EffectLedger {
                         projection.capture(c,initial);
                     }
                 } else if(origin!=null) projection.requireOrigin(c,intent.key(),origin);
-                return stored;
+                return lostFrom == null || stored.attempted() ? stored
+                        : new Prepared(stored.effect(), true, stored.replayUntil(), stored.createdAt());
             }
         }
     }
@@ -312,7 +336,14 @@ public class JdbcEffectLedger implements EffectLedger {
     boolean requireManualResolution(EffectKey key, String reason, boolean again) {
         Checks.requireText("reason", reason, 64);
         return transaction(c -> {
-            Effect current = locked(c, key).effect();
+            Prepared stored = locked(c, key);
+            Effect current = stored.effect();
+            if (!stored.attempted() && UNKNOWN.equals(reason)) {
+                // Not by this database, but by the one whose backup it is (insert). There is no dispatch to journal.
+                try (PreparedStatement s = c.prepareStatement("update effect.ledger set attempted = true" + WHERE)) {
+                    bind(s, key); s.executeUpdate();
+                }
+            }
             if (!again) {
                 try (PreparedStatement s = c.prepareStatement("select 1 from effect.manual_resolution" + WHERE
                         + " and closed_at is null and reason = ?")) {

@@ -114,6 +114,8 @@ class ScheduledStartsTest {
     /** What does not work at the moment. */
     private final Set<String> undeployed = new HashSet<>();
     private boolean unwritable;
+    /** The end of the time that the database has lost in a restore, or null. */
+    private Instant lostUntil;
     private boolean unaudited;
 
     private final Time clock = new Time();
@@ -130,6 +132,11 @@ class ScheduledStartsTest {
         @Override
         void begin(Key schedule, Instant now) {
             checked.putIfAbsent(schedule, now);
+        }
+
+        @Override
+        Instant lostUntil(Instant checkedUntil) {
+            return lostUntil != null && lostUntil.isAfter(checkedUntil) ? lostUntil : checkedUntil;
         }
 
         @Override
@@ -266,6 +273,23 @@ class ScheduledStartsTest {
         at(starts, clock, SIX.plus(Duration.ofDays(3)));
         assertEquals(List.of("2030-01-04T06:00:00Z", "2030-01-05T06:00:00Z"), started());
         assertEquals(2, counted("missed"));
+    }
+
+    /** Whether they started their workflows is lost too, so nobody knows it. */
+    @Test
+    void whatWasPlannedInALostTimeStartsNothing() {
+        starts(Map.of("daily", REPORT));
+        lostUntil = SIX.plus(Duration.ofDays(1)).plusSeconds(1);
+        ScheduledStarts starts = starts(Map.of("daily", REPORT));
+        undeployed.add("test/report");
+        at(starts, clock, SIX.plus(Duration.ofDays(2)).plusSeconds(20));
+        at(starts, clock, SIX.plus(Duration.ofDays(2)).plusSeconds(80));
+        assertEquals(List.of(), started());
+        assertEquals(2, counted("failed"));
+        assertEquals(2, counted("missed"), "each lost time counts once, also if the start after them fails");
+        undeployed.clear();
+        starts.startDue();
+        assertEquals(List.of("2030-01-04T06:00:00Z"), started(), "the time after the loss");
     }
 
     @Test

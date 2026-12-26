@@ -94,6 +94,7 @@ public class ScheduledStarts {
                     store.begin(schedule.key(), now);
                     continue;
                 }
+                checkedUntil = withoutLost(schedule, checkedUntil);
                 startDue(schedule, checkedUntil, now);
                 // If the clock was ahead, the times until then come once more. Those that started a workflow do not again.
                 store.checked(schedule.key(), checkedUntil, now);
@@ -109,6 +110,22 @@ public class ScheduledStarts {
                 store.forget(schedule, checkedUntil);
             }
         });
+    }
+
+    /** What was planned while a restored database had lost its record can have been started, so it is not started again. */
+    private Instant withoutLost(Schedules.Schedule schedule, Instant checkedUntil) {
+        Instant lostUntil = store.lostUntil(checkedUntil);
+        if (!lostUntil.isAfter(checkedUntil)) {
+            return checkedUntil;
+        }
+        store.checked(schedule.key(), checkedUntil, lostUntil);
+        schedule.timetable().due(checkedUntil, lostUntil).ifPresent(lost -> {
+            count("missed", lost.missed() + 1);
+            LOG.warnf("schedule %s of tenant %s starts nothing for %d planned times from %s to %s, because the restored database "
+                    + "does not know whether they were started", schedule.key().name(), schedule.key().tenant(), lost.missed() + 1,
+                    lost.first(), lost.latest());
+        });
+        return lostUntil;
     }
 
     private void startDue(Schedules.Schedule schedule, Instant since, Instant now) {

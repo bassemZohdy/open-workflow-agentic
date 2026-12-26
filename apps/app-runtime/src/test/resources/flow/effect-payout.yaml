@@ -1,0 +1,31 @@
+# Waits for the confirmation of the shop, and pays. The service gives no guarantee, so nobody can repeat that call.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: payout
+  version: '1.0.0'
+do:
+  - payout:
+      try:
+        - confirmation:
+            listen:
+              to:
+                one:
+                  with:
+                    type: order.confirmed
+        - pay:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "pay" }
+              body: { order: 7 }
+      catch:
+        do:
+          - tell:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.service + "caught-" + ($error.type | split("/") | last | split(":") | last) }
+                body: {}

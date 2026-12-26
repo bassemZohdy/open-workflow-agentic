@@ -436,7 +436,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
          */
         private boolean isLeftToSomebody() {
             try (var connection = dataSource.getConnection(); var select = connection.prepareStatement("""
-                    select l.created_at + make_interval(secs => ?) <= clock_timestamp()
+                    select least(l.created_at + make_interval(secs => ?), coalesce(l.replay_until, l.created_at)) <= clock_timestamp()
                            or (select count(*) from effect.event e where e.thread_name = l.thread_name
                                   and e.node_id = l.node_id and e.idempotency_key = l.idempotency_key) > ?
                       from effect.ledger l join effect.manual_resolution m using (thread_name, node_id, idempotency_key)

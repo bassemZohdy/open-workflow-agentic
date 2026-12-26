@@ -137,13 +137,16 @@ public class DurableEffects {
             if (withheld == null && result.outcome() == EffectTarget.Outcome.UNKNOWN && prepared.replayUntil() != null
                     && now.isBefore(prepared.replayUntil()) && !window.isZero()
                     && now.isBefore(prepared.createdAt().plus(window))) {
+                ledger.markAttempted(command.key()); // It is not yet, if only a restored backup made it uncertain.
+                audit.run();
+                requireNotInterrupted();
                 var attempt = dispatch(target, command.key(), prepared);
                 result = attempt.reply(); withheld = attempt.withheld();
             }
         }
         if (result.outcome() == EffectTarget.Outcome.UNKNOWN) {
             requireNotInterrupted();
-            ledger.requireManualResolution(command.key(), "effect.outcome.unknown");
+            ledger.requireManualResolution(command.key(), JdbcEffectLedger.UNKNOWN);
             count("unknown");
             LOG.warnf("Effect awaits reconciliation: thread=%s node=%s", command.key().threadId(), command.key().nodeId());
             if (withheld != null) throw withheld;

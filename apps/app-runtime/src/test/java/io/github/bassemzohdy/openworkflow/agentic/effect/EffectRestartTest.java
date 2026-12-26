@@ -30,7 +30,7 @@ class EffectRestartTest {
         });
     }
 
-    private static String calls(Connection database, String order, String what) throws SQLException {
+    static String calls(Connection database, String order, String what) throws SQLException {
         try (var select = database.prepareStatement("""
                 select count(*) || ' ' || count(distinct key) || ' '
                        || (select count(*) from service_test.done d where d.order_id = r.order_id and d.what = r.what)
