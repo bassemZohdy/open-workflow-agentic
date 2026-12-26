@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.effect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestartRun;
 import java.sql.Connection;
@@ -23,6 +24,9 @@ class EffectRestartTest {
             assertEquals("2 1 1", calls(database, "crash", "charge"), "the same key again");
             assertEquals("1 1 1", calls(database, "crash", "ship"));
             assertEquals("1 1 1", calls(database, "unknown", "charge"), "the service gives no guarantee");
+            assertEquals("1 1 1", calls(database, "undo", "charge"));
+            String refund = calls(database, "undo", "refund");
+            assertTrue(refund.endsWith(" 1 1") && !refund.startsWith("1 "), "the same key again: " + refund);
         });
     }
 

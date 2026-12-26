@@ -21,6 +21,10 @@
           "values": "0x40"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "0x40"
         },
@@ -63,6 +67,11 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -92,6 +101,10 @@
         },
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
           "values": "0x40"
         },
         {
@@ -150,6 +163,11 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -179,6 +197,10 @@
         },
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
           "values": "0x40"
         },
         {
@@ -220,6 +242,11 @@
         {
           "eval_time": "20m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {
@@ -256,6 +283,10 @@
           "values": "0x40"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "0x40"
         },
@@ -298,6 +329,11 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -327,6 +363,10 @@
         },
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
           "values": "0x40"
         },
         {
@@ -385,6 +425,11 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -415,6 +460,10 @@
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
           "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
         },
         {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
@@ -472,6 +521,107 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "a service refuses to undo a call",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agentic_calls_refused_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_calls_slowed_services{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x9 1x30"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unusable\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"confirmed\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"started\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_events_deliveries_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"held\"}",
+          "values": "0+5x40"
+        },
+        {
+          "series": "agentic_workflows_absent{job=\"open-workflow-agentic\",instance=\"runtime:8080\"}",
+          "values": "0x40"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning",
+                "owner": "runtime-operations",
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080"
+              },
+              "exp_annotations": {
+                "summary": "A service refused to undo a call",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#effect-not-undone"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -501,6 +651,10 @@
         },
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
           "values": "0x40"
         },
         {
@@ -542,6 +696,11 @@
         {
           "eval_time": "12m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {
@@ -592,6 +751,10 @@
           "values": "0x40"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "0x40"
         },
@@ -634,6 +797,11 @@
         {
           "eval_time": "12m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {
@@ -684,6 +852,10 @@
           "values": "0x40"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "0x40"
         },
@@ -722,6 +894,11 @@
         {
           "eval_time": "12m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {
@@ -771,6 +948,10 @@
           "values": "7x9 0x30"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "7x9 0x30"
         },
@@ -813,6 +994,11 @@
         },
         {
           "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
           "alertname": "ScheduledStartFailed",
           "exp_alerts": []
         },
@@ -842,6 +1028,10 @@
         },
         {
           "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"unknown\"}",
+          "values": "0x40"
+        },
+        {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
           "values": "0x40"
         },
         {
@@ -883,6 +1073,11 @@
         {
           "eval_time": "12m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {
@@ -932,6 +1127,10 @@
           "values": "0x40"
         },
         {
+          "series": "agentic_effects_outcomes_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"not_undone\"}",
+          "values": "0x40"
+        },
+        {
           "series": "agentic_schedule_starts_total{job=\"open-workflow-agentic\",instance=\"runtime:8080\",outcome=\"failed\"}",
           "values": "0x40"
         },
@@ -970,6 +1169,11 @@
         {
           "eval_time": "12m",
           "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
           "exp_alerts": []
         },
         {

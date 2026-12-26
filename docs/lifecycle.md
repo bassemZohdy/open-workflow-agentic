@@ -672,13 +672,14 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | Setting of `agentic.effects.calls.<name>` | Default | |
 |---|---|---|
 | `definition`, `definition-version`, `position` | | The step, for example `do/0/order/try/0/charge` |
+| `undoes` | none | The name of the entry whose call this step takes back, see below |
 | `key-header` | `Idempotency-Key` | The header for the key. The step must not set it itself |
 | `replay-window` | `PT0S` | How long the service recognizes a key, up to 30 days |
 | `rejected-statuses` | none | The error statuses that mean "not done, and it will not be done" |
 | `time-limit` | `PT1M` | How long one call may take, up to an hour |
 | `max-concurrent` | `2` | Calls at the same time in this process, up to 4 |
 
-The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`.
+The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`, unless one of these steps undoes the call.
 
 - **The HTTP client must not repeat requests by itself**, otherwise the application does not start with an approved step. The shipped settings turn that off for the default client. A named client needs `resilience.retry.max-retries=0` too.
 - **Do not list a status that can also mean "not yet known"**, such as 408, 429 of a gateway, 500 or 504.
@@ -686,7 +687,39 @@ The application does not start if an entry fits no step, or if the step is in a 
 - **Only workflows of the registry can do this.** In a sub-workflow (`run: workflow`) an approved step fails.
 - **A retry by an operator (11.3) starts a new workflow** with other keys. It makes all calls again.
 
-Tests: `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
+**Undoing a call** ([ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md)). If a workflow cannot go on, a step can take back what an earlier one did:
+
+```yaml
+- order:
+    try:
+      - charge: { call: http, ... }
+      - ship: { call: http, ... }
+    catch:
+      do:
+        - refund: { call: http, ... }
+```
+
+```properties
+agentic.effects.calls.charge.position=do/0/order/try/0/charge
+agentic.effects.calls.refund.position=do/0/order/catch/do/0/refund
+agentic.effects.calls.refund.undoes=charge
+```
+
+| The earlier call | What `refund` does |
+|---|---|
+| Was done | It calls its service. When that has confirmed, the ledger shows the earlier call as `COMPENSATED` |
+| Was rejected, or never made | Nothing. Its input is its output |
+| Has an unknown outcome | It waits until the outcome is known |
+| Is undone already | It goes on with the stored answer. Nothing is sent |
+
+- **The service refuses the undo** (`rejected-statuses`): the step fails, and nothing is tried again. The earlier call still counts as done. It is in the queue for somebody, the metric `agentic_effects_outcomes_total` counts `not_undone`, an [alert](operations-observability.md#effect-not-undone) follows, and the operator view shows it under `unresolvedCalls` (11.1).
+- **The outcome of the undo is unknown**: as for each other call. Here a service that cannot be reached counts as unknown too, because a refusal is final.
+- **A later attempt of a `retry`** makes an undone call again, with a new key.
+- **Places:** the undo comes after the earlier step in the same list, also if that one is inside a group or a `try` there, or in the `catch` of the `try` around it. The application does not start if the earlier step is in a loop or a parallel branch without the undo, or if a step in between leads back.
+- **Nothing is undone by itself**, also not when a workflow is cancelled.
+- An undo needs two database connections while it runs.
+
+Tests: `UndoCallsTest`, `PurchaseTest` (T13) and `StepPlacesTest` for undoing. `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
 
 ### 9.19 Slow services and overload
 
@@ -843,7 +876,7 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
 | `POST /operations/instances/{id}/events/set-aside` | set-aside-event | `oa.recover` | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `unresolvedCalls` lists calls through the effect ledger that somebody has to look at, also after the end of the workflow: the latest 100 whose outcome nobody knows, or that the service refused to undo (9.18). `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
 
 `progress` is null before the engine has begun and after the workflow has ended, because the engine deletes its records then. Otherwise it has:
 
@@ -1353,7 +1386,6 @@ start then (section 13).
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
 - Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).
-- The compensation part of T13. The scenario stays `planned`.
 
 ## 13. Starts at fixed times
 

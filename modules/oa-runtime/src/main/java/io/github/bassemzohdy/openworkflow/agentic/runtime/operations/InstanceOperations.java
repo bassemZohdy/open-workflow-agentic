@@ -477,6 +477,7 @@ public class InstanceOperations {
         out.put("outbox", inspection.outbox(row.id().value()));
         out.put("repairs", inspection.repairs(row.id().value()));
         out.put("events", inspection.events(row.tenant(), row.id().value()));
+        out.put("unresolvedCalls", inspection.unresolvedCalls(row.tenant(), row.id().value()));
         out.put("authority", inspection.authority(row.id().value()));
         return out;
     }

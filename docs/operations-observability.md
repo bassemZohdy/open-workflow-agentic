@@ -121,9 +121,8 @@ historical count warning in favor of observation failure; it does not clear rows
 ## Alerts and dashboard for workflows
 
 `workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
-outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has six
-warnings. Like those above
-they are proposals: a deployment owner has to approve the thresholds and who gets them.
+outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has seven
+warnings. Like those above they are proposals: a deployment owner has to approve the thresholds and who gets them.
 
 The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
 Otherwise Prometheus would first see a counter with the value 1 and not notice the first event, which can be the only one.
@@ -149,6 +148,14 @@ service. The runtime needs no restart.
 The connection broke or the process stopped during a call through the effect ledger. If the service recognizes a repeated key, the
 step repeats the call by itself, and the outcome `confirmed` follows. Otherwise the step waits until somebody has found out at the
 service what happened. Do not start the workflow again: that would make the call with another key.
+
+<a id="effect-not-undone"></a>
+### A service refused to undo a call
+
+A workflow had to take back what an earlier call did, for example to pay money back, and the service answered with one of its
+`rejected-statuses`. The platform does not try again. The earlier call still counts as done. The log names the workflow, and the operator
+view of the workflow lists the call under `unresolvedCalls`, also after the workflow has ended. Somebody has to settle it with
+the service.
 
 <a id="scheduled-start-failed"></a>
 ### A schedule did not start its workflow

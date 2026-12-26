@@ -1,5 +1,6 @@
 # Changelog
 
+- A workflow step can undo what an earlier service call did, for example pay money back (`agentic.effects.calls.<name>.undoes`). It is sent only if the earlier call was done, and once, also after a crash. If the service refuses, the earlier call still counts as done; an alert and the new `unresolvedCalls` in `GET /operations/instances/{id}` show that somebody has to act. This completes the scenario T13 for one replica. ([ADR 0040](docs/adr/0040-undo-a-call-with-a-step-of-the-workflow.md), WP-107, WP-108, M06)
 - With the new setting `agentic.inbox.used-retention`, the retention sweep of the inbox also removes the content of events that steps have used, so long after the end of their workflow. Without it, nothing changes. (WP-107)
 - Operators with `oa.recover` can set aside a received event that no step has used, so that no step takes it later. The inspection shows who did it and why. Migration `V77_23`. (WP-107)
 - Add an alert for workflows that should run and are not in the engine, for example because a release has changed their definition. Until now only the log told. The metric is `agentic_workflows_absent`. It does not work with several replicas. (WP-112, WP-302)

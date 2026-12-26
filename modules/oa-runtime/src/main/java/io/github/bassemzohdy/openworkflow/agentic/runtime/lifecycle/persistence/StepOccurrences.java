@@ -11,6 +11,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
 
@@ -25,6 +26,25 @@ import javax.sql.DataSource;
 @ApplicationScoped
 public class StepOccurrences {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /**
+     * Where a step is in relation to one that runs later.
+     *
+     * @param position the position of the earlier step
+     * @param shared   how many lists of steps contain both, apart from that of the workflow itself
+     * @param caught   whether the later step handles a failure of the {@code try} that contains the earlier one
+     * @param inside   the lists around the earlier step only, from the outside in, without that {@code try}. Each of them
+     *                 runs once in the list around it
+     */
+    public record Earlier(String position, int shared, boolean caught, List<Around> inside) {
+        public Earlier {
+            inside = List.copyOf(inside);
+        }
+    }
+
+    /** A step with a list inside, and which part of it the list is. */
+    public record Around(String step, String part) {
+    }
 
     @Inject DataSource dataSource;
 
@@ -41,9 +61,7 @@ public class StepOccurrences {
         try (var c = dataSource.getConnection()) {
             requireRecords(c, application, id);
             for (int i = 0; i < around.size(); i++) {
-                Scope list = around.get(i);
-                encoder.text(list.step()).number(completed(c, application, id, list.step(), list.run(), around.subList(0, i)))
-                        .text(list.part()).number(list.isAttempt() ? 0 : list.pass());
+                encode(encoder, c, application, id, around, i);
             }
             String position = step.position().jsonPointer();
             encoder.text(position).number(completed(c, application, id, position, step.iteration(), around));
@@ -51,6 +69,35 @@ public class StepOccurrences {
             throw new StoreUnavailableException("the records of workflow steps are unavailable", unavailable);
         }
         return "so1-" + CanonicalEncoder.sha256Hex(encoder.toBytes());
+    }
+
+    /** What {@link #of} said about the run of an earlier step that belongs to this run of the later one. */
+    public String of(WorkflowContext workflow, TaskContext later, Earlier earlier) {
+        String application = workflow.definition().application().id();
+        String id = workflow.instanceData().id();
+        List<Scope> around = new ArrayList<>(StepHistory.around(later).subList(0, earlier.shared() + (earlier.caught() ? 1 : 0)));
+        if (earlier.caught()) {
+            around.add(around.removeLast().attempt());
+        }
+        var encoder = new CanonicalEncoder("oa.step.occurrence.v1");
+        try (var c = dataSource.getConnection()) {
+            requireRecords(c, application, id);
+            for (int i = 0; i < around.size(); i++) {
+                encode(encoder, c, application, id, around, i);
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the records of workflow steps are unavailable", unavailable);
+        }
+        earlier.inside().forEach(list -> encoder.text(list.step()).number(0).text(list.part()).number(0));
+        encoder.text(earlier.position()).number(0);
+        return "so1-" + CanonicalEncoder.sha256Hex(encoder.toBytes());
+    }
+
+    private static void encode(CanonicalEncoder encoder, Connection c, String application, String id, List<Scope> around, int i)
+            throws SQLException {
+        Scope list = around.get(i);
+        encoder.text(list.step()).number(completed(c, application, id, list.step(), list.run(), around.subList(0, i)))
+                .text(list.part()).number(list.isAttempt() ? 0 : list.pass());
     }
 
     private static void requireRecords(Connection c, String application, String id) throws SQLException {

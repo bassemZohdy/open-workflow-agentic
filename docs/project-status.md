@@ -6,7 +6,7 @@ The project remains in active implementation. This check started from
 | Tracking source | Current result |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 17 partial, 25 not started |
-| Acceptance scenarios | 6 of 39 automated: T01, T02, T03, T07, T17 and T28 |
+| Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
 
@@ -40,7 +40,7 @@ service it runs. One event starts one workflow, however often it is sent, also a
 [handoff](handoffs/claude/WP-107-event-starts.md).
 
 This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`
-are open, and so is the failed compensation of T13. The owner still has to decide how long the content of used events is kept, and to
+are open. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.
@@ -84,6 +84,10 @@ The platform records the call first, sends the same key again after a crash or a
 has one. If nobody can know the outcome, the step waits until somebody records it. The interface for that is in pull request 149. See
 [lifecycle, 9.18](lifecycle.md), [ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md) and the
 [handoff](handoffs/claude/WP-105-effect-calls.md). OpenAPI and other kinds of calls are repeated as before.
+
+A step can also undo an earlier call, for example pay money back. It is sent only if that call was done. If the service refuses, the
+earlier call still counts as done, and operators see that somebody has to settle it. An entry cannot be closed by hand yet when the
+workflow has ended. See [ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md).
 
 **Not active in the shipped configuration:** no step is approved. The log names the steps that can change something.
 
@@ -170,7 +174,7 @@ a value that two records share, and a service that answers after its workflow ha
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
-| Acceptance status consistency | 16 annotated methods pass; T01, T02, T03, T07, T17 and T28 are recorded as automated |
+| Acceptance status consistency | 17 annotated methods pass; T01, T02, T03, T07, T13, T17 and T28 are recorded as automated |
 | Generated requirement and progress documents | Pass |
 | Dependency boundaries and licence policy | Pass |
 | Python tooling suite | 91 tests pass |

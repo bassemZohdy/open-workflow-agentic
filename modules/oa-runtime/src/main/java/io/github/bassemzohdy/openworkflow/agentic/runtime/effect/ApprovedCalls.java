@@ -3,6 +3,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.effect;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepOccurrences.Earlier;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.types.Workflow;
 import java.time.Duration;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -34,11 +36,14 @@ final class ApprovedCalls {
     private record Step(String definition, String version, String position) {
     }
 
+    /** @param undoes the name of the call that this one takes back */
     record Call(String name, String keyHeader, Duration replayWindow, Set<Integer> rejectedStatuses, Duration timeLimit,
-                int maxConcurrent) {
+                int maxConcurrent, Optional<String> undoes) {
     }
 
     private final Map<Step, Call> calls = new HashMap<>();
+    private final Map<String, Step> undone = new HashMap<>(); // By the name of the call that does it.
+    private final Map<String, Earlier> places = new ConcurrentHashMap<>(); // The same steps, as seen from that call.
 
     /** @throws IllegalArgumentException naming the entry that cannot be used */
     ApprovedCalls(EffectCallSettings settings) {
@@ -57,6 +62,21 @@ final class ApprovedCalls {
                 throw new IllegalArgumentException("agentic.effects.calls." + name + ": " + invalid.getMessage(), invalid);
             }
         });
+        calls.forEach((step, call) -> call.undoes().ifPresent(name -> {
+            var original = calls.entrySet().stream().filter(entry -> entry.getValue().name().equals(name)).findAny()
+                    .orElseThrow(() -> refused(call, "there is no entry " + name + " that it could undo"));
+            Step other = original.getKey();
+            if (!other.definition().equals(step.definition()) || !other.version().equals(step.version())) {
+                throw refused(call, "it can only undo a step of its own definition");
+            }
+            if (original.getValue().undoes().isPresent()) {
+                throw refused(call, "the step " + name + " undoes another one itself");
+            }
+            if (undone.containsValue(other)) {
+                throw refused(call, "another entry undoes " + name + " as well");
+            }
+            undone.put(call.name(), other);
+        }));
     }
 
     private static Call call(String name, EffectCallSettings.Call call) {
@@ -77,16 +97,31 @@ final class ApprovedCalls {
         if (rejected.stream().anyMatch(status -> status < 400 || status > 599)) {
             throw new IllegalArgumentException("rejected-statuses are error statuses, from 400 to 599");
         }
-        return new Call(name, header, call.replayWindow(), rejected, call.timeLimit(), call.maxConcurrent());
+        return new Call(name, header, call.replayWindow(), rejected, call.timeLimit(), call.maxConcurrent(),
+                call.undoes());
     }
 
     boolean isEmpty() {
         return calls.isEmpty();
     }
 
-    /** How many database connections the calls can hold at the same time. */
     int maxConcurrent() {
         return calls.values().stream().mapToInt(Call::maxConcurrent).sum();
+    }
+
+    /** How many database connections the calls can hold at the same time: one for each effect that they change. */
+    int maxConnections() {
+        return calls.values().stream().mapToInt(call -> call.maxConcurrent() * (call.undoes().isPresent() ? 2 : 1)).sum();
+    }
+
+    /** The step that this call undoes. Known when the definitions have been checked. */
+    Earlier undoneBy(Call call) {
+        return Optional.ofNullable(places.get(call.name()))
+                .orElseThrow(() -> new IllegalStateException("the definitions have not been checked yet"));
+    }
+
+    boolean canBeUndone(Call call) {
+        return calls.values().stream().anyMatch(other -> other.undoes().filter(call.name()::equals).isPresent());
     }
 
     /**
@@ -128,6 +163,15 @@ final class ApprovedCalls {
                     return false;
                 }
                 requireUsable(entry.getValue(), tree, step.position());
+                Step original = undone.get(entry.getValue().name());
+                if (original != null) {
+                    try {
+                        places.put(entry.getValue().name(), StepPlaces.earlier(tree, original.position(), step.position()));
+                    } catch (IllegalArgumentException unusable) {
+                        throw refused(entry.getValue(), "it cannot undo " + entry.getValue().undoes().orElseThrow() + ": "
+                                + unusable.getMessage());
+                    }
+                }
                 return true;
             });
             changes(tree, "", position -> {
@@ -143,16 +187,17 @@ final class ApprovedCalls {
     }
 
     /** The position of a step is also the place of the step in the definition. */
-    private static void requireUsable(Call call, JsonNode definition, String position) {
+    private void requireUsable(Call call, JsonNode definition, String position) {
         JsonNode node = definition;
         String[] names = position.split("/");
         for (int i = 0; i < names.length; i++) {
             String next = names[i];
             if (next.equals("try") && node.has("catch") && !node.path("catch").path("retry").isMissingNode()
-                    && !node.path("catch").path("do").isEmpty()) {
+                    && !node.path("catch").path("do").isEmpty()
+                    && !isUndoneIn(call, String.join("/", List.of(names).subList(0, i)) + "/catch/do/")) {
                 throw refused(call, "the \"try\" around the step has a retry, and steps in its \"catch\" that run before the next "
-                        + "attempt. If they undo the call, the next attempt has to repeat it, and otherwise it must not. Give the "
-                        + "retry and these steps a \"try\" of their own each");
+                        + "attempt. If they undo the call, the next attempt has to repeat it, and otherwise it must not. Approve the "
+                        + "step that undoes it with \"undoes\", or give the retry and these steps a \"try\" of their own each");
             }
             if (next.equals("foreach")) {
                 throw refused(call, "the steps that a listen runs for each event cannot be approved");
@@ -168,6 +213,12 @@ final class ApprovedCalls {
                 throw refused(call, "the step sets the header " + call.keyHeader() + " itself");
             }
         }
+    }
+
+    /** Then the ledger knows whether the next attempt has to repeat the call. */
+    private boolean isUndoneIn(Call call, String list) {
+        return calls.entrySet().stream().anyMatch(entry -> entry.getValue().undoes().filter(call.name()::equals).isPresent()
+                && entry.getKey().position().startsWith(list));
     }
 
     private static IllegalArgumentException refused(Call call, String reason) {

@@ -957,7 +957,8 @@
           "The application local-event fallback now serializes whole SDK registration/removal mutations, preventing a new same-type listener from being added to a bucket detached by removal of its last old listener. A deterministic test forces that interleaving in the actual pinned SDK and verifies loss in the raw broker and survival in the replacement. Publishing callbacks remain outside the mutation monitor. Injected-application tests cover successive waits and preservation of an explicit transport; the same managed executor is retained. This is a local broker fix, not durable governed inbox dispatch, distributed recovery acceptance or attribution of the historical issue75 failure.",
           "Operators see for each workflow how many events it has received and which of them no step has used, without the content (GET /operations/instances/{id}, events). ExternalEventWorkflowTest covers it.",
           "Operators with the verified scope oa.recover set aside an event that no step has used (POST /operations/instances/{id}/events/set-aside, V77_23). The step and the operator compete for the lock of the instance, so only one of them gets the event. ExternalEventWorkflowTest covers it, also with both at the same time.",
-          "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it."
+          "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.",
+          "T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses."
         ],
         "completed_deliverables": [
           "CloudEvents HTTP endpoint with correlation keys",
@@ -969,7 +970,6 @@
           "Prove the delivery with several replicas: an old owner that is alive but lost its lease, an event received by another replica, and network partitions. Extend the checks after a checkpoint to every later step, governed effect and cleanup. This needs the owner lease of WP-109.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
           "Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.",
-          "Automate the complete T13. Duplicate and late events and the cancellation race have end-to-end tests. The failed compensation is missing.",
           "Have the product owner confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033. Then decide about the V83 prototype, which is not used any more."
         ],
         "evidence": [
@@ -1016,7 +1016,8 @@
           "deploy/checkpoint-audit-roles.md",
           "deploy/wait-profile-roles.md",
           "docs/handoffs/gpt/WP-107-local-listener-race.md",
-          "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json"
+          "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/PurchaseTest.java"
         ]
       }
     },
@@ -1118,14 +1119,15 @@
           "An explicit co-located outcome store inspects the released terminal research checkpoint, retains its exact run/checkpoint/content fingerprint once, and rechecks the stored representation on verification. The audited research root pins its checkpoint target to the entry database and returns only this association after live checks, withholding private graph output pending a separately verified release. Historical association may survive caller rollback or authority loss and never authorizes another graph entry. Checkpoint data can change after any read, so current authority and exact-content checks remain mandatory at any future output boundary. Production role/configuration, recovery dispatch and T03 remain open.",
           "A separate-process actual graph/checkpoint test halts after terminal completion before outcome association, then reconstructs the historical outcome after cancellation in a fresh JVM. A second halt loses the association reply; repeated fresh-process recovery retains one entry/outcome and exactly three model reservations/provider calls. Changed checkpoint bytes refuse verification and reassociation without rewriting history. Caller, approval, policy, provider and no-ambient-JTA manager remain fixtures; proposed V78/V79 are private test setup. Production Flow recovery, current output authorization and package/acceptance closure remain open.",
           "The research-outcome recovery/status increment merged in PR146 as d476aa8d379ce3766b2d5c64ff1dea4e62ee7ea1 after full build 44440610397 and conformance 44440610496 passed. The retained full-build artifact contains 286 XML suites and 2337 tests with zero failures/errors/skips, including the new recovery IT; the actual merged tree equals the tested merge-checkout tree. This is author evidence, with no package/acceptance promotion or independent final review.",
-          "Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. The operator interface for that is not part of the application yet."
+          "Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. The operator interface for that is not part of the application yet.",
+          "A step of a workflow can undo the call of an earlier approved step (agentic.effects.calls.<name>.undoes, ADR 0040). It is sent only if that call was done, with one key for each call. A refused undo leaves the original confirmed, in effect.manual_resolution, with a metric, an alert and unresolvedCalls in the operator view. UndoCallsTest, EffectRestartTest and StepPlacesTest cover it."
         ],
         "completed_deliverables": [
           "Write-ahead intent with a stable idempotency key; reuse the same key for engine retries and restart re-execution"
         ],
         "remaining_tasks": [
           "Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary.",
-          "Integrate policy-verified manual decisions and central audit projection. The explicit effect boundary already emits execution, compensation, dispatch and lookup spans; actual Flow/restart trace linkage remains open. Low-cardinality metrics and CDI ambient-rollback tests are included."
+          "Integrate policy-verified manual decisions, also for calls of ended workflows whose outcome is unknown or that were not undone, and central audit projection. The explicit effect boundary already emits execution, compensation, dispatch and lookup spans; actual Flow/restart trace linkage remains open. Low-cardinality metrics and CDI ambient-rollback tests are included."
         ],
         "evidence": [
           "docs/handoffs/gpt/WP-108.md",
@@ -1199,7 +1201,8 @@
           "docs/handoffs/claude/WP-105-effect-calls.md",
           "docs/adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectCallsTest.java",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectRestartTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectRestartTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/UndoCallsTest.java"
         ]
       }
     },

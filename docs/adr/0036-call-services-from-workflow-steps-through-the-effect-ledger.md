@@ -20,7 +20,7 @@ Only the service can recognize that two requests are the same. For that it needs
 4. **An unknown outcome is not a failure.** The step repeats the call with the same key as long as the service promises to recognize it (`replay-window`). After that it waits until somebody has recorded the outcome. It neither fails nor goes on, because the workflow would then decide on something that nobody knows.
 5. **Only known answers are failures**: the statuses that the deployment lists (`rejected-statuses`), and a request that was never sent. The next attempt then has a new key, because the ledger never changes a known outcome.
 6. **The answer is kept until the workflow ends** (`effect.reply`). If somebody recorded that the call was done, but its answer is not known, the step fails with an error of its own.
-7. **A `retry` with steps in its `catch` cannot surround an approved step.** These steps run between two attempts. If they take the call back, the next attempt has to repeat it, and otherwise it must not. The definition does not say which.
+7. **A `retry` with steps in its `catch` cannot surround an approved step.** These steps run between two attempts. If they take the call back, the next attempt has to repeat it, and otherwise it must not. The definition does not say which. Since [ADR 0040](0040-undo-a-call-with-a-step-of-the-workflow.md) this is possible if one of these steps is approved as the one that undoes the call.
 
 ## Consequences
 

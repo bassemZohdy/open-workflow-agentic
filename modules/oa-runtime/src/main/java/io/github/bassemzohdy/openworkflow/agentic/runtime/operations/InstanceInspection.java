@@ -223,6 +223,42 @@ public class InstanceInspection {
     }
 
     /**
+     * Calls through the effect ledger that somebody has to look at, also after the end of the workflow: nobody knows whether
+     * they were done, or they were done and the service refused to undo them. The latest ones, oldest first.
+     */
+    public List<Map<String, Object>> unresolvedCalls(String tenant, String instanceId) {
+        return Transactions.inTransaction(dataSource, connection -> {
+            List<Map<String, Object>> calls = new ArrayList<>();
+            try (PreparedStatement select = connection.prepareStatement("""
+                    select * from (
+                        select l.node_id, l.target, l.state, m.first_seen, u.compensation_node
+                          from effect.audit_scope a join effect.ledger l using (thread_name, node_id, idempotency_key)
+                          join effect.manual_resolution m using (thread_name, node_id, idempotency_key)
+                          left join effect.compensation u using (thread_name, node_id, idempotency_key)
+                         where a.tenant = ? and a.registry_instance_id = ? and m.closed_at is null
+                         order by m.first_seen desc, l.node_id limit ?) latest
+                     order by first_seen, node_id
+                    """)) {
+                select.setString(1, tenant);
+                select.setString(2, instanceId);
+                select.setInt(3, MAX_STEPS);
+                try (ResultSet rs = select.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> call = new LinkedHashMap<>();
+                        call.put("step", rs.getString("node_id"));
+                        call.put("target", rs.getString("target"));
+                        call.put("problem", rs.getString("state").equals("INTENDED") ? "outcome unknown" : "not undone");
+                        call.put("undoneBy", rs.getString("compensation_node"));
+                        call.put("since", text(instant(rs.getTimestamp("first_seen"))));
+                        calls.add(call);
+                    }
+                }
+            }
+            return calls;
+        });
+    }
+
+    /**
      * How far the workflow is: the latest finished runs of its steps, oldest first, and what is still open. A group of steps
      * is a step as well, and finishes after those in it. {@code next} is the step that the engine goes to from there. Null
      * if the engine has no records of the workflow, because it has not begun or has ended. Steps have names from the

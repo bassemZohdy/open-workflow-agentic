@@ -7,7 +7,7 @@ This plan turns the 64 requirements and 39 acceptance tests ([requirements](../r
 ## Current progress and next work
 
 The plan contains **53 work packages**: **11 completed**, **17 partial**, and **25 not started**. Five completed
-packages are research outcomes; their prototype code is removed. Only **T01, T02, T03, T07, T17 and T28 (6 of 39 acceptance
+packages are research outcomes; their prototype code is removed. Only **T01, T02, T03, T07, T13, T17 and T28 (7 of 39 acceptance
 cases)** are recorded as automated. [TODO.md](../../TODO.md) is the complete generated checklist;
 [CHANGELOG.md](../../CHANGELOG.md) records shipped scope and requirement evidence.
 

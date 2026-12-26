@@ -47,5 +47,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0037](0037-bound-the-calls-to-each-service-and-let-the-others-wait.md) | Bound the calls to each service, and let the others wait | Proposed; implemented for `call: http` and `call: openapi` |
 | [0038](0038-limit-the-requests-of-each-caller-and-tenant.md) | Limit the requests of each caller and tenant | Proposed; implemented |
 | [0039](0039-continue-a-workflow-only-with-the-definition-it-began-with.md) | Continue a workflow only with the definition it began with | Proposed; implemented |
+| [0040](0040-undo-a-call-with-a-step-of-the-workflow.md) | Undo a call with a step of the workflow | Proposed; implemented for `call: http` |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

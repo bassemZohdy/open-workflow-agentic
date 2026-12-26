@@ -37,7 +37,7 @@ Weeks-long wait, due timer, event correlation, definition pinning and restart/re
 | Test | Description | Verifies | Owner WP | Status | Automated in |
 |---|---|---|---|---|---|
 | T12 | Pod/node failover while awaiting human action or due timer; deliver intended outcome once | M03, M04, M05 | WP-109 | planned | poc item 4 |
-| T13 | Duplicate/late external events, cancellation race and failed compensation | M04, M06 | WP-107 | planned | poc item 5 |
+| T13 | Duplicate/late external events, cancellation race and failed compensation | M04, M06 | WP-107 | automated | apps/app-runtime:PurchaseTest#eventsThatComeTwiceOrLateCancellationsAndARefusedRefundLeaveNoFalseRecord |
 | T14 | Safe config/model/definition v1 continuation through v2 rollout and rollback | M09, M10 | WP-302 | not-started | - |
 | T15 | Recover reauthorized delegated identity and correctly-scoped memory | M11, M19 | WP-206 | not-started | - |
 | T16 | Inspect, cancel and retry individual tasks through authorized operations | M16, M28 | WP-105 | planned | poc item 4 |

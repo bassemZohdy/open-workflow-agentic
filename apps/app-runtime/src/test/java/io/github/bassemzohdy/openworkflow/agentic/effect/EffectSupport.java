@@ -20,7 +20,7 @@ abstract class EffectSupport extends WorkflowApiSupport {
 
     static final String TENANT = "effects";
 
-    /** Approves the calls of the workflows in {@code flow/effect-*.yaml}. */
+    /** Approves the calls of the other workflows in {@code flow/effect-*.yaml}. */
     static Map<String, String> approvals() {
         Map<String, String> settings = new HashMap<>();
         approve(settings, "charge", "order", "do/0/order/try/0/charge", "PT1H");
@@ -35,6 +35,24 @@ abstract class EffectSupport extends WorkflowApiSupport {
         settings.put("agentic.effects.calls.pay.time-limit", "PT2S");
         approve(settings, "remind", "remind", "do/1/remind", "PT1H");
         approve(settings, "timed", "timed", "do/0/pay/try/0/charge", "PT1H");
+        approve(settings, "refund-charge", "refund", "do/0/order/try/0/charge", "PT1H");
+        approve(settings, "refund-ship", "refund", "do/0/order/try/1/ship", "PT1H");
+        undo(settings, "refund", "refund", "do/0/order/catch/do/0/refund", "PT1H", "refund-charge");
+        approve(settings, "again-charge", "again", "do/0/order/try/0/charge", "PT1H");
+        undo(settings, "again-refund", "again", "do/0/order/catch/do/0/refund", "PT1H", "again-charge");
+        approve(settings, "book", "trip", "do/0/hotel/try/0/book", "PT0S");
+        undo(settings, "unbook", "trip", "do/1/flight/catch/do/0/unbook", "PT0S", "book");
+        approve(settings, "borrow", "loan", "do/0/rounds/do/0/group/do/0/borrow", "PT1H");
+        undo(settings, "return", "loan", "do/0/rounds/do/1/return", "PT1H", "borrow");
+        return settings;
+    }
+
+    /** Approves only the calls of {@code flow/effect-purchase.yaml}. */
+    static Map<String, String> purchaseApprovals() {
+        Map<String, String> settings = new HashMap<>();
+        approve(settings, "purchase-charge", "purchase", "do/0/order/try/0/charge", "PT1H");
+        approve(settings, "purchase-ship", "purchase", "do/0/order/try/2/ship", "PT1H");
+        undo(settings, "purchase-refund", "purchase", "do/0/order/catch/do/0/refund", "PT1H", "purchase-charge");
         return settings;
     }
 
@@ -42,6 +60,12 @@ abstract class EffectSupport extends WorkflowApiSupport {
         Map.of("definition", "effect-test/" + definition, "definition-version", "1.0.0", "position", position,
                 "replay-window", window, "rejected-statuses", "422", "max-concurrent", "1")
                 .forEach((key, value) -> settings.put("agentic.effects.calls." + name + "." + key, value));
+    }
+
+    private static void undo(Map<String, String> settings, String name, String definition, String position, String window,
+                             String original) {
+        approve(settings, name, definition, position, window);
+        settings.put("agentic.effects.calls." + name + ".undoes", original);
     }
 
     static String service(String order) {

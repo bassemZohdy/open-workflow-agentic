@@ -41,6 +41,18 @@
           }
         },
         {
+          "alert": "EffectNotUndone",
+          "expr": "sum by(job,instance) (increase(agentic_effects_outcomes_total{job=\"open-workflow-agentic\",outcome=\"not_undone\"}[15m])) > 0",
+          "labels": {
+            "severity": "warning",
+            "owner": "runtime-operations"
+          },
+          "annotations": {
+            "summary": "A service refused to undo a call",
+            "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#effect-not-undone"
+          }
+        },
+        {
           "alert": "ScheduledStartFailed",
           "expr": "sum by(job,instance,outcome) (increase(agentic_schedule_starts_total{job=\"open-workflow-agentic\",outcome=~\"failed|missed\"}[15m])) > 0",
           "labels": {

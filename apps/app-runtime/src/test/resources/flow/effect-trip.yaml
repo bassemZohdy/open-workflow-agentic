@@ -1,0 +1,38 @@
+# Books a hotel, in a try of its own, and gives it back if a later step fails. Nobody can repeat that call.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: trip
+  version: '1.0.0'
+do:
+  - hotel:
+      try:
+        - book:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "book" }
+              body: { order: 7 }
+      catch:
+        retry:
+          delay: { milliseconds: 50 }
+          limit: { attempt: { count: 3 } }
+  - flight:
+      try:
+        - fly:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "fly" }
+              body: { order: 7 }
+      catch:
+        do:
+          - unbook:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.service + "unbook" }
+                body: { order: 7 }
