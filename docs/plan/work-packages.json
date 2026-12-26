@@ -959,7 +959,8 @@
           "Operators with the verified scope oa.recover set aside an event that no step has used (POST /operations/instances/{id}/events/set-aside, V77_23). The step and the operator compete for the lock of the instance, so only one of them gets the event. ExternalEventWorkflowTest covers it, also with both at the same time.",
           "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.",
           "T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses.",
-          "A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it."
+          "A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.",
+          "A loop around a listen handles events one by one, also after a crash. A listen with foreach is refused for all events, because the engine runs its steps at the same time and loses their failures (ADR 0043). ExternalEventWorkflowTest, ExternalEventRestartTest and GovernedListensTest cover it."
         ],
         "completed_deliverables": [
           "CloudEvents HTTP endpoint with correlation keys",
@@ -967,7 +968,6 @@
           "Duplicate, early, late and out-of-order event handling; cancellation race rules"
         ],
         "remaining_tasks": [
-          "Support listens with foreach, and with all of several events of one type (until works, ADR 0041). The group records (V71, V72) are prepared for: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.",
           "Prove the delivery of events under load with several replicas, and with a network partition: ReplicaLoadTest covers calls, and LifecycleRecoveryIT a single event that a process receives after it has lost the workflow (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
           "Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.",
@@ -1018,7 +1018,8 @@
           "deploy/wait-profile-roles.md",
           "docs/handoffs/gpt/WP-107-local-listener-race.md",
           "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/PurchaseTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/PurchaseTest.java",
+          "docs/adr/0043-handle-events-one-by-one-with-a-loop.md"
         ]
       }
     },

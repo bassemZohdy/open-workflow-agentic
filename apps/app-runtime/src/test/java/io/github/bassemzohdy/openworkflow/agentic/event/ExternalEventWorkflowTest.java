@@ -55,6 +55,7 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
     private static final String FUNCTION = "event-test/function";
     private static final String READINGS = "event-test/readings";
     private static final String PEAK = "event-test/peak";
+    private static final String SINGLE = "event-test/single";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public static class Profile implements QuarkusTestProfile {
@@ -69,7 +70,7 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
                             + "offer.accepted,offer.refused,document.checked,goods.received,"
                             + "meter.read,meter.corrected,day.opened,day.closed",
                     "definitions", String.join(",", ORDER, PARCELS, CONTRACT, OFFER, CHECKS, FUNCTION, READINGS,
-                            PEAK),
+                            PEAK, SINGLE),
                     "correlations", "payment,delivery,parcel,contract,offer,answer,legalCheck,financeCheck,goods,moreGoods,"
                             + "opening,readings")
                     .forEach((key, value) -> settings.put("agentic.events.producers.shop." + key, value));
@@ -177,6 +178,25 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
         }
         assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
         assertEquals(List.of("a 1", "b 2", "c 3", "d 4", "e 5"), effects(tenant(), instance));
+    }
+
+    /** What foreach would do for a listen, with the next event only after the steps for this one. */
+    @Test
+    void aLoopHandlesEachEventUntilTheLastOneComes() throws Exception {
+        String instance = start(tenant(), SINGLE, Map.of());
+        read(instance, "m1", 1).statusCode(202);
+        until("the first effect", () -> effects(tenant(), instance).equals(List.of("1")));
+        waiting(instance);
+        List<String> expected = new ArrayList<>(List.of("1"));
+        for (int value = 2; value <= 12; value++) {
+            read(instance, "m1", value).statusCode(202);
+            expected.add("" + value);
+        }
+        send(instance, "readings", "day.closed", Map.of()).statusCode(202);
+        expected.add("closed");
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+        assertEquals(expected, effects(tenant(), instance));
+        assertEquals(13, waits(instance, "ACKNOWLEDGED"));
     }
 
     @Test

@@ -554,7 +554,6 @@ Limits:
 - A step that failed or timed out leaves no record of its own, so a later attempt can get the number of the failed one. Steps that got a human task or an event from the inbox are the exception: their recorded waits show how often they ran. So an old answer cannot reach a later question, and a step finds the event again that an earlier run took.
 - If the process stops after a failure and before that is recorded, the failed step runs again. Nothing of the handling has happened then.
 - A workflow that an earlier version stopped in a `catch` has no record of the failure. Its failed step runs again. If it fails again, the handling goes on where it was; if not, the workflow goes on as if it had not failed.
-- A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
 A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, belong to other content of the definition (9.21), or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
@@ -1242,9 +1241,10 @@ time for the same type need different names.
 A step that listens in another way fails when it begins to wait, because the platform
 could not keep these promises. That is a step
 
-- with `foreach`,
+- with `foreach`, whoever sends its events ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)). Use a loop, see below,
 - with `until` and `all`, or an empty list of events,
-- with `all` and two filters for the same type, or with the same filter twice,
+- with `all` and two filters for the same type, or with the same filter twice. For three events of one type use `any` with
+  `until: ${ length == 3 }`. If they differ, use parallel steps with different names,
 - with `correlate` that does not say what it expects (`expect`),
 - that waits for events of approved producers together with other events or people,
 - with more than 128 filters,
@@ -1279,6 +1279,30 @@ It is evaluated after each event, on the list of all that the step has collected
 last one in the output. The condition can use the events, the input and the context of the workflow, but not the time or
 random numbers, because it is evaluated a second time when the step goes on. If it fails, for example because an
 event has other data than it expects, the step does not go on, and the log says so.
+
+**Handling events one by one.** Put the step into a loop:
+
+```yaml
+- readings:
+    listen:
+      to:
+        any:
+          - with: { type: meter.read }
+          - with: { type: day.closed }
+      read: envelope
+- which:
+    switch:
+      - closed: { when: '${ .[0].type == "day.closed" }', then: summary }
+      - read: { then: handle }
+- handle:
+    # what to do with .[0].data
+    then: readings
+- summary:
+    # after the last event
+```
+
+Each round takes the next event, in the order of receipt, after the steps for the one before. Events that come meanwhile
+wait in the inbox. A crash loses none of them, and repeats at most the step that was running.
 
 **Once.** A step takes an event by recording it in the inbox. From then on the event
 belongs to this step, also after a restart, and does not expire any more. The engine's
@@ -1443,7 +1467,6 @@ start then (section 13).
 
 ### 12.7 Not built
 
-- `foreach`, and `all` with several events of the same type.
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
 - Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).

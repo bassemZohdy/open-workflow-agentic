@@ -167,11 +167,14 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
             }
             return transport.register(open(builder), callback, workflow, task);
         }
+        if (listen.getForeach() != null) { // The engine runs its steps for all events at the same time, and misses their failure.
+            throw refused(task, "use foreach, because it is not reliable; put the listen and the steps for each event into a loop");
+        }
         return switch (answer(workflow, task, listen)) {
             case TRANSPORT -> transport.register(open(builder), callback, workflow, task);
             case PERSON -> {
-                if (listen.getForeach() != null || listen.getListen().getTo().getOneEventConsumptionStrategy() == null) {
-                    throw refused(task, "wait for a human decision: only a listen to one event without foreach can");
+                if (listen.getListen().getTo().getOneEventConsumptionStrategy() == null) {
+                    throw refused(task, "wait for a human decision: only a listen to one event can");
                 }
                 yield forPeople.register(registration((TypeEventRegistrationBuilder) builder, callback, workflow, task), 1);
             }
@@ -224,9 +227,6 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
         ListenTo to = listen.getListen().getTo();
         AnyEventConsumptionStrategy any = to.getAnyEventConsumptionStrategy();
         List<EventFilter> ending = filters(until(to));
-        if (listen.getForeach() != null) {
-            throw refused(task, "take events of an approved producer one by one: foreach is not supported");
-        }
         if (any != null && any.getUntil() != null && any.getUntil().getAnyEventUntilCondition() == null
                 && (ending.isEmpty() || until(to).getAllEventConsumptionStrategy() != null)) {
             throw refused(task, "take events of an approved producer until any event at all comes, or until all of several have "
@@ -238,7 +238,8 @@ public final class GovernedListens implements EventConsumer<EventRegistration, E
         }
         if (to.getAllEventConsumptionStrategy() != null
                 && filters.stream().map(GovernedListens::type).distinct().count() < filters.size()) {
-            throw refused(task, "wait for all of several events with the same type, because one event could match twice");
+            throw refused(task, "wait for all of several events with the same type, because one event could match twice; "
+                    + "use parallel steps, or any with an until that counts them");
         }
         Set<JsonNode> different = new HashSet<>();
         if (!filters.stream().map(WorkflowFormat.JSON.mapper()::<JsonNode>valueToTree).allMatch(different::add)) {

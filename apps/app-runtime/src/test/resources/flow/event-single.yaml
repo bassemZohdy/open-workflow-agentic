@@ -1,0 +1,40 @@
+# Handles the readings of a meter one by one, until the day is closed. Each round of the loop takes the next event.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: single
+  version: '1.0.0'
+do:
+  - readings:
+      listen:
+        to:
+          any:
+            - with:
+                type: meter.read
+            - with:
+                type: day.closed
+        read: envelope
+  - which:
+      switch:
+        - closed:
+            when: ${ .[0].type == "day.closed" }
+            then: summary
+        - read:
+            then: carryOut
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ .[0].data.value | tostring }
+      then: readings
+  - summary:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: closed

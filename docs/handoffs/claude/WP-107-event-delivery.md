@@ -78,8 +78,10 @@ event aside: `POST /operations/instances/{id}/events/set-aside`, the policy reso
 - **`until` with a condition** works the same way. `EventWaits` evaluates it with the predicate of the engine. The engine evaluates it again at the
   delivery, so a condition that depends on the time can leave the step waiting.
   `ExternalEventRestartTest` notices a copy that ignores the order of receipt when an event comes back after a restart.
-- **`foreach`, `all` with several events of one type:** `GovernedListens` refuses them when the step begins to wait. The group records (V71, V72,
-  `JdbcListenGroups`) and `ListenGroupSnapshots` are unchanged and still not connected.
+- **`foreach`** is refused for all events, and a loop takes its place ([ADR 0043](../../adr/0043-handle-events-one-by-one-with-a-loop.md)). A probe
+  with two events of another source showed why: `[begin 0, begin 0, end 0, end 0]`, and with a failing step the workflow was still `RUNNING`
+  after 12 seconds. In the engine, `ListenExecutor.processCe` starts the steps without waiting and drops their failure. `all` with several events
+  of one type stays refused, too. The group records (V71, V72, `JdbcListenGroups`) and `ListenGroupSnapshots` are still not connected.
 - **Several replicas:** the leases and the database rules fence a second process, and the regular look finds events that another process received.
   Nothing has tested this with two processes that run the same workflow. WP-109 decides who runs it.
 - **Used events:** their content can be redacted after the end of their workflow (`agentic.inbox.used-retention`, off by default). The rows stay.

@@ -24,7 +24,7 @@ A step can listen to `any` of several events `until` another one comes, for exam
 ## Consequences
 
 - No migration is needed. The group records of V71 and V72 stay unused.
-- A workflow cannot react to single events of a collection. That needs `foreach`.
+- A workflow cannot react to single events of a collection. That needs a loop ([ADR 0043](0043-handle-events-one-by-one-with-a-loop.md)).
 - If a producer loses its approval, a restart gives its collected events back to the inbox. The wait of each one stays open without an event, so that the step can take it again if the approval returns.
 - A condition must depend only on the events, the input and the context. If it uses the time or a random number, the engine can come to another result than the platform. The step then does not go on, and the log says so.
 - If a condition fails, for example because an event has a text where it expects an object, the step does not go on. The log says that the condition failed, and nothing about the events. Give such a step a time limit.
@@ -42,4 +42,4 @@ A step can listen to `any` of several events `until` another one comes, for exam
 
 ## Open
 
-For the product owner: whether 128 events are enough. `foreach` stays refused, and so does `until` with `all` or with an empty list of events.
+For the product owner: whether 128 events are enough. `foreach` stays refused ([ADR 0043](0043-handle-events-one-by-one-with-a-loop.md)), and so does `until` with `all` or with an empty list of events.

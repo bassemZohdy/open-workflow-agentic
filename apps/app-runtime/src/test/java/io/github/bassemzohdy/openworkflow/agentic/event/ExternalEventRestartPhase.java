@@ -46,6 +46,7 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
     private static final String CHECKS = "event-test/checks";
     private static final String READINGS = "event-test/readings";
     private static final String PEAK = "event-test/peak";
+    private static final String SINGLE = "event-test/single";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Where the database stops what the platform does with an event. */
@@ -89,7 +90,7 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
                 Map.of("tenant", TENANT, "kind", "USER", "subject", shop, "source", source(shop),
                         "types", "order.paid,order.delivered,parcel.arrived,contract.signed,contract.paid,document.checked,"
                                 + "meter.read,meter.corrected,day.opened,day.closed",
-                        "definitions", String.join(",", ORDER, PARCELS, CONTRACT, CHECKS, READINGS, PEAK),
+                        "definitions", String.join(",", ORDER, PARCELS, CONTRACT, CHECKS, READINGS, PEAK, SINGLE),
                         "correlations", "payment,delivery,parcel,contract,legalCheck,financeCheck,readings")
                         .forEach((key, value) -> settings.put("agentic.events.producers." + shop + "." + key, value));
             }
@@ -229,7 +230,21 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
         until("the first check", () -> effects(TENANT, checks).equals(List.of("legal fine")));
         known.put("checks", checks);
 
+        // A loop has handled two events. The crash comes with the third one.
+        for (Point point : List.of(Point.OWNED, Point.HANDED_OVER)) {
+            String single = start(TENANT, SINGLE, Map.of());
+            read("shop", single, 1).statusCode(202);
+            read("shop", single, 2).statusCode(202);
+            until("the second event", () -> effects(TENANT, single).equals(List.of("1", "2")));
+            until("the next round", () -> row(TENANT, single).status() == InstanceStatus.WAITING);
+            known.put("single " + point, single);
+        }
+
         prepareStops();
+        for (Point point : List.of(Point.OWNED, Point.HANDED_OVER)) {
+            String single = known.getProperty("single " + point);
+            stop(point, single, () -> read("shop", single, 3));
+        }
         stop(Point.TAKEN, checks, () -> check(checks, "financeCheck", "paid"));
         String withdrawn = order();
         stop(Point.OWNED, withdrawn, () -> pay("former", withdrawn, 60));
@@ -336,6 +351,13 @@ class ExternalEventRestartPhase extends WorkflowApiSupport {
             String readings = known.getProperty("collected " + point);
             assertEquals(InstanceStatus.COMPLETED, end(TENANT, readings));
             assertEquals(List.of("[1,2]"), effects(TENANT, readings));
+        }
+        for (Point point : List.of(Point.OWNED, Point.HANDED_OVER)) {
+            String single = known.getProperty("single " + point);
+            read("shop", single, 4).statusCode(202);
+            close(single).statusCode(202);
+            assertEquals(InstanceStatus.COMPLETED, end(TENANT, single));
+            assertEquals(List.of("3", "4", "closed"), effects(TENANT, single), "the others were carried out before the crash");
         }
         // What the former producer sent is no part of the collection any more.
         String collecting = known.getProperty("collecting");
