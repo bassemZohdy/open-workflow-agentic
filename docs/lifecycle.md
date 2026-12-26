@@ -841,8 +841,9 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/retry` | retry | `oa.operate` | refused, 503 | 202 (a `STARTING` row restarted, or a new linked instance for a `FAILED` row); 200 for a repeat of a retry of a `FAILED` row | required |
 | `POST /operations/instances/{id}/pause` | pause | `oa.operate` or `oa.recover` | allowed with `oa.recover` | 501, see 11.3 | required |
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
+| `POST /operations/instances/{id}/events/set-aside` | set-aside-event | `oa.recover` | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times). The content of events is never shown. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
 
 `progress` is null before the engine has begun and after the workflow has ended, because the engine deletes its records then. Otherwise it has:
 
@@ -863,10 +864,10 @@ Resume from pause is not offered. The state machine has no paused state, so ther
 
 Each call builds one `AuthorizationRequest`: the subject is the operator (kind `USER`), the action is `OPERATION`, the resource is `operation:<name>`, and the task id is the instance id. The scopes come from the caller.
 
-- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry and recover go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
+- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry, recover and set-aside-event go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
 - The request has no instance field, so the instance id travels in the task id. This is a deviation from the shape in `docs/policy.md`, recorded for the owner (11.9).
 - A DENY from the policy gives 403. An ERROR gives 503. Both leave the instance and its history unchanged.
-- The bundled snapshot is `policy/operations/operations.cedar` (version `2026-10-19.1`). Its rules are listed in that file. Cancel and pause also accept `oa.recover`, so the operator who can recover the runtime can stop work in a normal run.
+- The bundled snapshot is `policy/operations/operations.cedar` (version `2026-12-26.1`). Its rules are listed in that file. Cancel and pause also accept `oa.recover`, so the operator who can recover the runtime can stop work in a normal run.
 - The policy source is a classpath folder named by `agentic.operations.policy-folder`. If it cannot be loaded, no snapshot exists and every decision is ERROR. Only cancel and pause with `oa.recover` are then allowed.
 
 ### 11.3 Semantics
@@ -893,6 +894,12 @@ Each call builds one `AuthorizationRequest`: the subject is the operator (kind `
 
 **Recover.** Refused with 409 for a terminal instance. Otherwise: a history row with the same status and the reason `operator.recover`, then the reconciler's `recover`, whose counts are returned in the body. A repair that another reconciler holds (`busy`) is a 409, and the same key can be used again.
 
+**Set aside an event.** The body names a received event that no step has used, as inspect shows it, and says why: `{"source": …, "id": …, "reason": …}`, the reason with at most 500 characters. No step takes the event after that, not even one that begins to wait later. The workflow itself does not change, so there is no history row; it can have ended already.
+- 200 with `outcome` `event-set-aside`, or `already-set-aside` if somebody did it before. Their reason stays.
+- 409 `refused-taken` if a step has taken the event, and 404 `event-not-found` if the instance has no such event. If a step begins to wait at the same moment, either the step gets the event or the operator succeeds, never both: both need the lock of the instance.
+- It cannot be undone. The producer can send a correct event with a new ID. A repeat of the same event stays a duplicate.
+- If `agentic.inbox.retention-sweep-cron` is set, the content is redacted soon after, and the record goes with the event after `agentic.inbox.tombstone-retention`. The audit trail keeps the operator, the source and the ID. It does not contain the reason, which can name persons.
+
 **Concurrency.** Every state change goes through `InstanceStore.replace`, which takes the row lock and checks the version. A call decided on a version that has moved gets 409 `stale`, and nothing is overwritten. The reconciler's advisory lock on the instance makes its own repairs exclusive, so a repair that holds the lock makes retry and recover answer 409, and a cancel is re-sent by the reconciler. The idempotency reservation (11.5) makes two identical requests one operation. `InstanceService.start` does not run an instance whose row changed while the engine was being prepared: the start returns the row as the operator left it.
 
 **Isolation.** An operation changes only the instance named in its path. Another tenant's id is 404, and the audit trail records that refusal without revealing the instance.
@@ -903,19 +910,19 @@ Errors are RFC 9457 problem documents with `correlationId`. The detail is writte
 
 | Status | When | Changes made |
 |---|---|---|
-| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}` | none; not audited, because it names no operation |
+| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}`; an event to set aside without source, ID or reason | none; not audited, because it names no operation |
 | 401 | No trusted caller (the default) | none; not audited |
 | 403 | The policy denied the operation | none |
-| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed) | none |
-| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
+| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed); `event-not-found` | none |
+| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-taken`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
 | 422 | A retry of a FAILED instance whose pinned definition the engine does not hold (`refused-definition`) | none; no row is created |
 | 501 | Pause | none |
 | 503 | The policy decision is ERROR; the audit trail cannot record the attempt; or the registry is unavailable (the same key may be repeated) | none for the first two |
 
 ### 11.5 Idempotency
 
-- A mutating call (cancel, retry, recover and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
-- The key identifies one request: its operation and its instance. The same key with another request is 409 `key-reused`.
+- A mutating call (cancel, retry, recover, set-aside-event and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
+- The key identifies one request: its operation and its instance, and for an event also its source, ID and reason. The same key with another request is 409 `key-reused`.
 - The key is reserved in `task.operation_request` before the operation runs. A repeat of a completed request returns the stored status and body, and writes an audit event with outcome `replayed`. A repeat while the first call is still running is 409 `in-progress`.
 - A call that is refused or fails releases its reservation, so the key can be used again. A call that completes stores its response and is never changed again.
 - Pause does not store its response, because 501 is not a success.
@@ -928,9 +935,9 @@ Every attempt writes events through the trail (WP-111), with the operator as act
 
 1. `policy.decision`: written by the policy enforcement point (through the shared audit sink) for every decision, including the recovery rule's decision when it applies. Its version stamps carry the policy id and the policy-set version.
 2. `operation.attempt`: written before any change, with `oa.outcome` `allowed`, `denied` or `error`, and the same stamps. If it cannot be written, the call is 503 and nothing changes.
-3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
+3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `event-set-aside`, `already-set-aside`, `event-not-found`, `refused-taken`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
 
-Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
+Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. An event to set aside is named by `event.source` and `event.id`. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
 
 ### 11.7 Operations writes that the history and outbox record
 
@@ -1337,7 +1344,7 @@ start then (section 13).
 - `foreach`, `until`, and `all` with several events of the same type.
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
-- Resolving an event by hand, with the scope `oa.recover`.
+- Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).
 - Removing the content of used events: only events that no step took are redacted.
 - The compensation part of T13. The scenario stays `planned`.
 

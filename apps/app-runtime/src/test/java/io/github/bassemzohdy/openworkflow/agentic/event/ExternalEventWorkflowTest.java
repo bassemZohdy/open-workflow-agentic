@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -413,6 +414,89 @@ class ExternalEventWorkflowTest extends WorkflowApiSupport {
             }
             for (Future<?> one : made) {
                 one.get();
+            }
+        }
+    }
+
+    private ValidatableResponse setAside(String tenant, String scope, String instance, String event, String key, String reason)
+            throws Exception {
+        return as("operator", tenant, scope).header("Idempotency-Key", key)
+                .body(Map.of("source", "urn:test:shop", "id", event, "reason", reason))
+                .post("/operations/instances/" + instance + "/events/set-aside").then();
+    }
+
+    @Test
+    void noStepUsesAnEventThatAnOperatorHasSetAside() throws Exception {
+        String instance = start(tenant(), ORDER, Map.of("order", "7"));
+        waiting(instance);
+        String wrong = id();
+        send(instance, "delivery", "order.delivered", wrong, Map.of("carrier", "mistake")).statusCode(202);
+
+        String key = id();
+        String why = "The shop sent it for another order";
+        setAside(tenant(), "oa.operate oa.inspect", instance, wrong, key, why).statusCode(403);
+        setAside(tenant(), "oa.recover", instance, wrong, key, " ").statusCode(400);
+        setAside(tenant(), "oa.recover", instance, wrong, key, "x".repeat(501)).statusCode(400);
+        setAside(tenant(), "oa.recover", instance, wrong, "not a key", why).statusCode(400);
+        as("operator", tenant(), "oa.recover").header("Idempotency-Key", key)
+                .post("/operations/instances/" + instance + "/events/set-aside").then().statusCode(400);
+        setAside("another-tenant", "oa.recover", instance, wrong, key, why).statusCode(404);
+        setAside(tenant(), "oa.recover", instance, id(), key, why).statusCode(404);
+        assertEquals(0, count("inbox.set_aside where event_id = ?", wrong));
+
+        setAside(tenant(), "oa.recover", instance, wrong, key, why).statusCode(200).body("outcome", equalTo("event-set-aside"));
+        setAside(tenant(), "oa.recover", instance, wrong, key, why).statusCode(200).body("outcome", equalTo("event-set-aside"));
+        setAside(tenant(), "oa.recover", instance, wrong, key, "Another reason").statusCode(409);
+        setAside(tenant(), "oa.recover", instance, wrong, id(), "Another reason").statusCode(200)
+                .body("outcome", equalTo("already-set-aside"));
+        as("operator", tenant(), "oa.inspect").get("/operations/instances/" + instance).then().statusCode(200)
+                .body("events.received", equalTo(1)).body("events.unused", equalTo(0)).body("events.setAside", equalTo(1))
+                .body("events.latestUnused", equalTo(List.of())).body("events.latestSetAside.id", equalTo(List.of(wrong)))
+                .body("events.latestSetAside.setAsideBy", equalTo(List.of("operator")))
+                .body("events.latestSetAside.reason", equalTo(List.of(why)));
+        assertEquals(1, count("audit.event where instance_id = ? and event_type = 'operation.result' and attributes ->> 'event.id' = ?"
+                + " and attributes ->> 'oa.outcome' = 'event-set-aside'", instance, wrong));
+
+        send(instance, "delivery", "order.delivered", wrong, Map.of("carrier", "mistake")).statusCode(200);
+        String payment = id();
+        send(instance, "payment", "order.paid", payment, Map.of("order", "7", "amount", 50)).statusCode(202);
+        until("the effect", () -> effects(tenant(), instance).equals(List.of("paid 50")));
+        waiting(instance);
+        setAside(tenant(), "oa.recover", instance, payment, id(), why).statusCode(409);
+        send(instance, "delivery", "order.delivered", Map.of("carrier", "bike")).statusCode(202);
+        assertEquals(InstanceStatus.COMPLETED, end(tenant(), instance));
+        assertEquals(List.of("paid 50", "delivered by bike"), effects(tenant(), instance));
+    }
+
+    /** Whichever comes first: the step takes the event, or the operator sets it aside. */
+    @Test
+    void anEventIsSetAsideOrUsedButNotBoth() throws Exception {
+        List<String> orders = startAll(40, ORDER, Map.of("order", "7"));
+        Map<String, String> deliveries = new HashMap<>();
+        for (String order : orders) {
+            waiting(order);
+            deliveries.put(order, id());
+            send(order, "delivery", "order.delivered", deliveries.get(order), Map.of("carrier", "bike")).statusCode(202);
+        }
+        Map<String, Integer> answers = new ConcurrentHashMap<>();
+        // The step for the delivery begins to wait after the payment.
+        atTheSameTime(orders, 80, order -> send(order, "payment", "order.paid", Map.of("order", "7", "amount", 50)),
+                order -> {
+                    TimeUnit.MILLISECONDS.sleep(ThreadLocalRandom.current().nextInt(60));
+                    answers.put(order, setAside(tenant(), "oa.recover", order, deliveries.get(order), id(), "A test").extract()
+                            .statusCode());
+                });
+        for (String order : orders) {
+            if (answers.get(order) == 409) {
+                assertEquals(InstanceStatus.COMPLETED, end(tenant(), order));
+                assertEquals(List.of("paid 50", "delivered by bike"), effects(tenant(), order));
+            } else {
+                assertEquals(200, answers.get(order));
+                until("the payment", () -> effects(tenant(), order).equals(List.of("paid 50")));
+                waiting(order);
+                cancelInAnyCase(order);
+                assertEquals(InstanceStatus.CANCELLED, end(tenant(), order));
+                assertEquals(List.of("paid 50"), effects(tenant(), order));
             }
         }
     }

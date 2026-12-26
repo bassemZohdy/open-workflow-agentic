@@ -13,6 +13,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditKeys;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditSink;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditTrail;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.VersionStamps;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcEventInbox;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.DefinitionNotFoundException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.HistoryEntry;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.IdempotencyKeyReusedException;
@@ -75,11 +76,11 @@ public class InstanceOperations {
 
     /** The operations, as the API names them and the audit trail records them. */
     public enum Operation {
-        INSPECT, CANCEL, RETRY, PAUSE, RECOVER;
+        INSPECT, CANCEL, RETRY, PAUSE, RECOVER, SET_ASIDE_EVENT;
 
         /** The lower-case name used on the wire, in the audit trail and in the policy resource. */
         public String wire() {
-            return name().toLowerCase(Locale.ROOT);
+            return name().toLowerCase(Locale.ROOT).replace('_', '-');
         }
 
         /** True for the operations that change state or that a client must be able to repeat safely. */
@@ -90,6 +91,27 @@ public class InstanceOperations {
 
     /** The response of an operation: an HTTP status and a JSON object. */
     public record Outcome(int status, Map<String, Object> body) {
+    }
+
+    /** A received event that no step is to use any more, and why ({@link Operation#SET_ASIDE_EVENT}). */
+    public record UnusedEvent(String source, String id, String reason) {
+        public UnusedEvent {
+            requireText("source", source, 1024);
+            requireText("id", id, 256);
+            requireText("reason", reason, 500);
+        }
+
+        private static void requireText(String name, String value, int longest) {
+            if (value == null || value.isBlank() || value.length() > longest || value.chars().anyMatch(Character::isISOControl)) {
+                throw new ProblemException(Response.Status.BAD_REQUEST,
+                        "'" + name + "' must have 1 to " + longest + " characters without control characters");
+            }
+        }
+
+        /** With each part, so that a key cannot be used for another event or another reason. */
+        private String fingerprint(String operation) {
+            return operation + "|" + source.length() + "|" + source + "|" + id.length() + "|" + id + "|" + reason;
+        }
     }
 
     /** Audit action of the attempt, written before anything changes. */
@@ -113,17 +135,19 @@ public class InstanceOperations {
     private final OperationKeys keys;
     private final InstanceInspection inspection;
     private final InstanceService service;
+    private final JdbcEventInbox inbox;
     private final Clock clock;
 
     /** The audit trail is injected by its concrete type, because {@code AuditProducers} also produces the sink interface, so injecting by interface would be ambiguous. */
     @Inject
     public InstanceOperations(InstanceStore store, Reconciler reconciler, Pep pep, AuditTrail audit,
-                              OperationKeys keys, InstanceInspection inspection, InstanceService service) {
-        this(store, reconciler, pep, audit, keys, inspection, service, Clock.systemUTC());
+                              OperationKeys keys, InstanceInspection inspection, InstanceService service,
+                              JdbcEventInbox inbox) {
+        this(store, reconciler, pep, audit, keys, inspection, service, inbox, Clock.systemUTC());
     }
 
     InstanceOperations(InstanceStore store, Reconciler reconciler, Pep pep, AuditSink audit, OperationKeys keys,
-                       InstanceInspection inspection, InstanceService service, Clock clock) {
+                       InstanceInspection inspection, InstanceService service, JdbcEventInbox inbox, Clock clock) {
         this.store = Objects.requireNonNull(store, "store");
         this.reconciler = Objects.requireNonNull(reconciler, "reconciler");
         this.pep = Objects.requireNonNull(pep, "pep");
@@ -131,6 +155,7 @@ public class InstanceOperations {
         this.keys = Objects.requireNonNull(keys, "keys");
         this.inspection = Objects.requireNonNull(inspection, "inspection");
         this.service = Objects.requireNonNull(service, "service");
+        this.inbox = Objects.requireNonNull(inbox, "inbox");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -142,6 +167,15 @@ public class InstanceOperations {
      * @throws ProblemException for every refusal and failure the client must see (400, 403, 404, 409, 501, 503)
      */
     public Outcome perform(Operation operation, CallerContext caller, Ulid instanceId, String idempotencyKey) {
+        return perform(operation, caller, instanceId, idempotencyKey, null);
+    }
+
+    /** Sets aside an event that no step has used. Answers and refuses like {@link #perform}. */
+    public Outcome setAside(UnusedEvent event, CallerContext caller, Ulid instanceId, String idempotencyKey) {
+        return perform(Operation.SET_ASIDE_EVENT, caller, instanceId, idempotencyKey, Objects.requireNonNull(event, "event"));
+    }
+
+    private Outcome perform(Operation operation, CallerContext caller, Ulid instanceId, String idempotencyKey, UnusedEvent event) {
         Objects.requireNonNull(operation, "operation");
         Objects.requireNonNull(caller, "caller");
         Objects.requireNonNull(instanceId, "instanceId");
@@ -152,7 +186,7 @@ public class InstanceOperations {
         String attemptOutcome = decision.allows() ? "allowed"
                 : decision.outcome() == DecisionOutcome.ERROR ? "error" : "denied";
         try {
-            writeAudit(ACTION_ATTEMPT, attemptOutcome, operation, operator, caller.tenant(), instanceId, decision);
+            writeAudit(ACTION_ATTEMPT, attemptOutcome, operation, operator, caller.tenant(), instanceId, decision, event);
         } catch (RuntimeException unrecorded) {
             WorkflowLog.about(instanceId, null,
                     () -> LOG.errorf(unrecorded, "operation %s on %s refused: the attempt could not be audited", operation.wire(),
@@ -166,25 +200,25 @@ public class InstanceOperations {
 
         Done done;
         try {
-            done = execute(operation, caller, instanceId, key);
+            done = execute(operation, caller, instanceId, key, event);
         } catch (Refusal refused) {
-            writeResult(refused.result, operation, operator, caller.tenant(), instanceId, decision);
+            writeResult(refused.result, operation, operator, caller.tenant(), instanceId, decision, event);
             throw new ProblemException(refused.status(), refused.getMessage());
         } catch (StartCapacityException busy) {
-            writeResult("start-capacity", operation, operator, caller.tenant(), instanceId, decision);
+            writeResult("start-capacity", operation, operator, caller.tenant(), instanceId, decision, event);
             throw new ProblemException(Response.Status.SERVICE_UNAVAILABLE,
                     "workflow start capacity is full; retry with the same idempotency key");
         } catch (StoreUnavailableException unavailable) {
             WorkflowLog.about(instanceId, null,
                     () -> LOG.errorf(unavailable, "operation %s on %s failed in the registry", operation.wire(), instanceId));
-            writeResult("store-unavailable", operation, operator, caller.tenant(), instanceId, decision);
+            writeResult("store-unavailable", operation, operator, caller.tenant(), instanceId, decision, event);
             throw new ProblemException(Response.Status.SERVICE_UNAVAILABLE,
                     "the registry is unavailable; the operation may be repeated with the same Idempotency-Key");
         } catch (RuntimeException failed) {
-            writeResult("failed", operation, operator, caller.tenant(), instanceId, decision);
+            writeResult("failed", operation, operator, caller.tenant(), instanceId, decision, event);
             throw failed;
         }
-        writeResult(done.result(), operation, operator, caller.tenant(), instanceId, decision);
+        writeResult(done.result(), operation, operator, caller.tenant(), instanceId, decision, event);
         return done.outcome();
     }
 
@@ -197,6 +231,7 @@ public class InstanceOperations {
             case INSPECT -> pep.instanceOperation(Pep.InstanceOperation.INSPECT, operator, scopes, instanceId);
             case RETRY -> pep.instanceOperation(Pep.InstanceOperation.RETRY, operator, scopes, instanceId);
             case RECOVER -> pep.instanceOperation(Pep.InstanceOperation.RECOVER, operator, scopes, instanceId);
+            case SET_ASIDE_EVENT -> pep.instanceOperation(Pep.InstanceOperation.SET_ASIDE_EVENT, operator, scopes, instanceId);
         };
     }
 
@@ -211,7 +246,7 @@ public class InstanceOperations {
 
     // ---- execution -----------------------------------------------------------------------------------------------------
 
-    private Done execute(Operation operation, CallerContext caller, Ulid instanceId, String key) {
+    private Done execute(Operation operation, CallerContext caller, Ulid instanceId, String key, UnusedEvent event) {
         String tenant = caller.tenant();
         Optional<InstanceRecord> found = store.find(tenant, instanceId);
         if (found.isEmpty()) {
@@ -221,15 +256,16 @@ public class InstanceOperations {
             case INSPECT -> new Done("inspected", new Outcome(Response.Status.OK.getStatusCode(), inspect(found.get())));
             case PAUSE -> throw new Refusal("not-implemented", Response.Status.NOT_IMPLEMENTED.getStatusCode(),
                     PAUSE_DETAIL);
-            case CANCEL, RETRY, RECOVER -> mutate(operation, caller, instanceId, key);
+            case CANCEL, RETRY, RECOVER, SET_ASIDE_EVENT -> mutate(operation, caller, instanceId, key, event);
         };
     }
 
     /** A mutating call: reserve the key, run the operation, store the response. A refusal releases the key. */
-    private Done mutate(Operation operation, CallerContext caller, Ulid instanceId, String key) {
+    private Done mutate(Operation operation, CallerContext caller, Ulid instanceId, String key, UnusedEvent event) {
         String tenant = caller.tenant();
         OperationKeys.Reservation reservation = keys.reserve(tenant, key, operation.name(), instanceId,
-                caller.subject(), OperationKeys.fingerprint(operation.wire(), instanceId));
+                caller.subject(), OperationKeys.fingerprint(
+                        event == null ? operation.wire() : event.fingerprint(operation.wire()), instanceId));
         switch (reservation.state()) {
             case REPLAY -> {
                 return new Done("replayed", new Outcome(reservation.status(), reservation.body()));
@@ -252,6 +288,7 @@ public class InstanceOperations {
                 case CANCEL -> cancel(row, caller.subject());
                 case RETRY -> retry(row, caller.subject(), key);
                 case RECOVER -> recover(row, caller.subject());
+                case SET_ASIDE_EVENT -> setAside(row, caller.subject(), event);
                 default -> throw new IllegalStateException("not a mutating operation: " + operation);
             };
             if (!keys.complete(tenant, key, reservation.since(), done.outcome().status(), done.outcome().body())) {
@@ -385,6 +422,19 @@ public class InstanceOperations {
         return new Done("recover-requested", new Outcome(Response.Status.OK.getStatusCode(), body));
     }
 
+    /** The status of the instance does not matter: a workflow that has ended can have left events, too. */
+    private Done setAside(InstanceRecord row, Subject operator, UnusedEvent event) {
+        String outcome = switch (inbox.setAside(row.tenant(), row.id(), event.source(), event.id(), operator, event.reason())) {
+            case DONE -> "event-set-aside";
+            case ALREADY -> "already-set-aside";
+            case TAKEN -> throw new Refusal("refused-taken", Response.Status.CONFLICT.getStatusCode(),
+                    "a step of the workflow has taken this event");
+            case UNKNOWN -> throw new Refusal("event-not-found", Response.Status.NOT_FOUND.getStatusCode(),
+                    "the instance has no such event");
+        };
+        return new Done(outcome, new Outcome(Response.Status.OK.getStatusCode(), body(Operation.SET_ASIDE_EVENT, outcome, row, null)));
+    }
+
     /** One state change with the operator as actor. A version that moved since the read is a 409. */
     private InstanceRecord write(InstanceRecord next, long expectedVersion, String reason, Subject operator) {
         try {
@@ -469,9 +519,9 @@ public class InstanceOperations {
     // ---- audit -----------------------------------------------------------------------------------------------------
 
     private void writeResult(String result, Operation operation, Subject operator, String tenant, Ulid instanceId,
-                             Decision decision) {
+                             Decision decision, UnusedEvent event) {
         try {
-            writeAudit(ACTION_RESULT, result, operation, operator, tenant, instanceId, decision);
+            writeAudit(ACTION_RESULT, result, operation, operator, tenant, instanceId, decision, event);
         } catch (RuntimeException unrecorded) {
             // The attempt event is the durable record of intent and was written before the change. A failed result
             // event is logged and the response still reports what happened.
@@ -481,13 +531,17 @@ public class InstanceOperations {
     }
 
     private void writeAudit(String action, String outcome, Operation operation, Subject operator, String tenant,
-                            Ulid instanceId, Decision decision) {
+                            Ulid instanceId, Decision decision, UnusedEvent event) {
         Map<String, String> attributes = new LinkedHashMap<>(VersionStamps.ofDecision(decision).toAttributes());
         attributes.put(AuditKeys.TENANT, tenant);
         attributes.put(AuditKeys.INSTANCE, instanceId.value());
         attributes.put("oa.operation", operation.wire());
         attributes.put("oa.outcome", outcome);
         attributes.put("oa.decided-by", decision.decidedBy());
+        if (event != null) {
+            attributes.put("event.source", event.source());
+            attributes.put("event.id", event.id());
+        }
         Object correlation = MDC.get(CorrelationIdFilter.MDC_KEY);
         if (correlation instanceof String text && !text.isBlank()) {
             attributes.put(AuditKeys.CORRELATION, text);

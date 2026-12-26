@@ -48,7 +48,9 @@ more events are arriving. A run of a step that gave up before the crash (`half`)
 (`withdrawn`) are in it too.
 
 The requirements R1 and R3 of the [earlier handoff](WP-107.md) hold: deliveries run as `system:event-recovery` with an audit record for each
-attempt, and the cancellation is checked again under the lock of the instance. R2, the manual resolution, is open.
+attempt, and the cancellation is checked again under the lock of the instance. R2, the manual resolution, is done as setting an unused
+event aside: `POST /operations/instances/{id}/events/set-aside`, the policy resource `operation:set-aside-event` (planned as
+`resolve-signal`) and the scope `oa.recover`. See [lifecycle, 11.3](../../lifecycle.md).
 
 ## Changed tests
 
@@ -79,6 +81,6 @@ attempt, and the cancellation is checked again under the lock of the instance. R
 
 ## Not done
 
-- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)), resolving an event by hand, retention of used events, and the compensation part of T13.
+- Events that start a workflow (now in [their own handoff](WP-107-event-starts.md)), retention of used events, and the compensation part of T13.
 - An approval that is withdrawn takes effect at the next start of the process, not at once.
 - Whether the caller's authority still holds at the very moment of the commit of a receipt (remaining task 4 of WP-107).

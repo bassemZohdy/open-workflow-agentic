@@ -3,9 +3,11 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.api;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.CallerContext;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.CallerContextResolver;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.api.problem.ProblemException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.operations.InstanceOperations;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.operations.InstanceOperations.Operation;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -24,7 +26,8 @@ import jakarta.ws.rs.HeaderParam;
  *
  * <ul>
  *   <li>{@code GET /operations/instances/{id}}: inspect (read-only).</li>
- *   <li>{@code POST .../cancel}, {@code .../retry}, {@code .../pause}, {@code .../recover}: mutating. They need an
+ *   <li>{@code POST .../cancel}, {@code .../retry}, {@code .../pause}, {@code .../recover},
+ *       {@code .../events/set-aside}: mutating. They need an
  *       {@code Idempotency-Key} header (400 without it). A repeat of the same request returns the stored response.
  *       The same key for another request is 409.</li>
  * </ul>
@@ -80,10 +83,30 @@ public class OperationsResource {
         return run(Operation.RECOVER, headers, id, key);
     }
 
+    /** The event to set aside, named as the inspection names it. */
+    public record SetAsideRequest(String source, String id, String reason) {
+    }
+
+    @POST
+    @Path("/events/set-aside")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setAside(@Context HttpHeaders headers, @PathParam("id") String id,
+                             @HeaderParam(HEADER_IDEMPOTENCY_KEY) String key, SetAsideRequest request) {
+        CallerContext caller = callers.resolve(headers);
+        if (request == null) {
+            throw new ProblemException(Response.Status.BAD_REQUEST, "a JSON object with source, id and reason is required");
+        }
+        return answer(operations.setAside(new InstanceOperations.UnusedEvent(request.source(), request.id(), request.reason()),
+                caller, parseId(id), key));
+    }
+
     private Response run(Operation operation, HttpHeaders headers, String id, String key) {
         CallerContext caller = callers.resolve(headers);
         Ulid instanceId = parseId(id);
-        InstanceOperations.Outcome outcome = operations.perform(operation, caller, instanceId, key);
+        return answer(operations.perform(operation, caller, instanceId, key));
+    }
+
+    private static Response answer(InstanceOperations.Outcome outcome) {
         return Response.status(outcome.status()).type(MediaType.APPLICATION_JSON).entity(outcome.body()).build();
     }
 

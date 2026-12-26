@@ -162,33 +162,40 @@ public class InstanceInspection {
 
     /**
      * How many events the instance has received, and the latest of those that no step has used, oldest first. A step can
-     * still take one until {@code usableUntil}. Without their content, which can be anything.
+     * still take one until {@code usableUntil}. Those that an operator has set aside are listed on their own. Without their
+     * content, which can be anything.
      */
     public Map<String, Object> events(String tenant, String instanceId) {
         return Transactions.inTransaction(dataSource, connection -> {
             Map<String, Object> out = new LinkedHashMap<>();
             List<Map<String, Object>> unused = new ArrayList<>();
+            List<Map<String, Object>> setAside = new ArrayList<>();
             // One statement, so that the numbers and the list belong together.
             try (PreparedStatement select = connection.prepareStatement("""
                     with event as (
                         select m.*, exists (select 1 from inbox.signal g where g.tenant = m.tenant and g.source = m.source
                                              and g.event_id = m.event_id)
                                  or exists (select 1 from inbox.listen_item i where i.tenant = m.tenant and i.source = m.source
-                                             and i.event_id = m.event_id) as used
-                          from inbox.message m where m.tenant = ? and m.instance_id = ?),
-                    total as (select count(*) as received, count(*) filter (where not used) as unused from event)
-                    select t.received, t.unused, e.* from total t left join (
-                        select sequence, correlation_key, type, source, event_id, received_at, retain_until
-                          from event where not used order by sequence desc limit ?) e on true
+                                             and i.event_id = m.event_id) as used,
+                               a.set_aside_at, a.operator_kind, a.operator_id, a.reason
+                          from inbox.message m left join inbox.set_aside a using (tenant, source, event_id) where m.tenant = ? and m.instance_id = ?),
+                    total as (select count(*) as received, count(*) filter (where not used and set_aside_at is null) as unused,
+                                     count(set_aside_at) as set_aside from event)
+                    select t.received, t.unused, t.set_aside, e.* from total t left join (
+                        (select * from event where not used and set_aside_at is null order by sequence desc limit ?)
+                        union all
+                        (select * from event where set_aside_at is not null order by sequence desc limit ?)) e on true
                      order by e.sequence
                     """)) {
                 select.setString(1, tenant);
                 select.setString(2, instanceId);
                 select.setInt(3, MAX_EVENTS);
+                select.setInt(4, MAX_EVENTS);
                 try (ResultSet rs = select.executeQuery()) {
                     while (rs.next()) {
                         out.put("received", rs.getLong("received"));
                         out.put("unused", rs.getLong("unused"));
+                        out.put("setAside", rs.getLong("set_aside"));
                         if (rs.getString("event_id") != null) {
                             Map<String, Object> event = new LinkedHashMap<>();
                             event.put("step", rs.getString("correlation_key"));
@@ -196,13 +203,21 @@ public class InstanceInspection {
                             event.put("source", rs.getString("source"));
                             event.put("id", rs.getString("event_id"));
                             event.put("receivedAt", text(instant(rs.getTimestamp("received_at"))));
-                            event.put("usableUntil", text(instant(rs.getTimestamp("retain_until"))));
-                            unused.add(event);
+                            if (rs.getTimestamp("set_aside_at") == null) {
+                                event.put("usableUntil", text(instant(rs.getTimestamp("retain_until"))));
+                                unused.add(event);
+                            } else {
+                                event.put("setAsideAt", text(instant(rs.getTimestamp("set_aside_at"))));
+                                event.put("setAsideBy", rs.getString("operator_id"));
+                                event.put("reason", rs.getString("reason"));
+                                setAside.add(event);
+                            }
                         }
                     }
                 }
             }
             out.put("latestUnused", unused);
+            out.put("latestSetAside", setAside);
             return out;
         });
     }

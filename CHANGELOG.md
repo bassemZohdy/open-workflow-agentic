@@ -1,5 +1,6 @@
 # Changelog
 
+- Operators with `oa.recover` can set aside a received event that no step has used, so that no step takes it later. The inspection shows who did it and why. Migration `V77_23`. (WP-107)
 - Add an alert for workflows that should run and are not in the engine, for example because a release has changed their definition. Until now only the log told. The metric is `agentic_workflows_absent`. It does not work with several replicas. (WP-112, WP-302)
 
 - Fix: after a crash during an operator's request its `Idempotency-Key` can be used again. Until now each repeat was refused with 409 for ever. Now a repeat runs the operation again once five minutes are over, and does nothing twice. (WP-105, M04)
