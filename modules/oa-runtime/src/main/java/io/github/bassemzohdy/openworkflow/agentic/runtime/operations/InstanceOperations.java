@@ -27,6 +27,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StaleVersion
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartResult;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartCapacityException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.Pep;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.policy.SafeRecovery;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -152,8 +153,9 @@ public class InstanceOperations {
         try {
             writeAudit(ACTION_ATTEMPT, attemptOutcome, operation, operator, caller.tenant(), instanceId, decision);
         } catch (RuntimeException unrecorded) {
-            LOG.errorf(unrecorded, "operation %s on %s refused: the attempt could not be audited", operation.wire(),
-                    instanceId);
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.errorf(unrecorded, "operation %s on %s refused: the attempt could not be audited", operation.wire(),
+                            instanceId));
             throw new ProblemException(Response.Status.SERVICE_UNAVAILABLE,
                     "the audit trail is unavailable; nothing was changed");
         }
@@ -172,7 +174,8 @@ public class InstanceOperations {
             throw new ProblemException(Response.Status.SERVICE_UNAVAILABLE,
                     "workflow start capacity is full; retry with the same idempotency key");
         } catch (StoreUnavailableException unavailable) {
-            LOG.errorf(unavailable, "operation %s on %s failed in the registry", operation.wire(), instanceId);
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.errorf(unavailable, "operation %s on %s failed in the registry", operation.wire(), instanceId));
             writeResult("store-unavailable", operation, operator, caller.tenant(), instanceId, decision);
             throw new ProblemException(Response.Status.SERVICE_UNAVAILABLE,
                     "the registry is unavailable; the operation may be repeated with the same Idempotency-Key");
@@ -289,7 +292,8 @@ public class InstanceOperations {
             note = report.count("busy") > 0 ? "a repair holds the instance; the reconciler re-sends the cancel"
                     : null;
         } catch (RuntimeException notReached) {
-            LOG.warnf(notReached, "cancel of %s recorded; the engine was not reached", requested.id());
+            WorkflowLog.about(requested.id(), null,
+                    () -> LOG.warnf(notReached, "cancel of %s recorded; the engine was not reached", requested.id()));
             note = "the engine was not reached; the reconciler re-sends the cancel";
         }
         InstanceRecord after = reload(requested);
@@ -464,7 +468,8 @@ public class InstanceOperations {
         } catch (RuntimeException unrecorded) {
             // The attempt event is the durable record of intent and was written before the change. A failed result
             // event is logged and the response still reports what happened.
-            LOG.errorf(unrecorded, "result %s of %s on %s was not audited", result, operation.wire(), instanceId);
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.errorf(unrecorded, "result %s of %s on %s was not audited", result, operation.wire(), instanceId));
         }
     }
 

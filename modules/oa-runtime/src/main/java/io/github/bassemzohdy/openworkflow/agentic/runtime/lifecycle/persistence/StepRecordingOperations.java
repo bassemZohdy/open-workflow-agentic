@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
@@ -214,7 +215,8 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             try {
                 return read(definition, new WorkflowInstanceKey(workflow, applicationId)).stream();
             } catch (UnrestorableStepsException refused) {
-                LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage());
+                WorkflowLog.aboutEngine(workflow, null,
+                        () -> LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage()));
                 return Stream.empty();
             }
         });

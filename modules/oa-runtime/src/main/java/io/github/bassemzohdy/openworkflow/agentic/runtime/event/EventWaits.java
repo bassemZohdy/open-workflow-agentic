@@ -11,6 +11,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceReco
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.internal.WorkflowApplicationReadyEvent;
 import io.quarkus.runtime.ShutdownEvent;
 import io.serverlessworkflow.impl.WorkflowApplication;
@@ -298,8 +299,9 @@ public class EventWaits {
         } else if (isApproved(filter, event.message())) {
             filter.taken = event.sequence(); // It matched when it was taken.
         } else {
-            LOG.warnf("%s gives event %d back to the inbox: its producer is no longer approved", place(filter.wait),
-                    event.sequence());
+            WorkflowLog.about(filter.wait.instanceId(), filter.wait.taskPosition(),
+                    () -> LOG.warnf("%s gives event %d back to the inbox: its producer is no longer approved", place(filter.wait),
+                            event.sequence()));
             taken.giveBack(filter.wait, event.message());
         }
     }
@@ -400,8 +402,9 @@ public class EventWaits {
             return EventFilters.accepts(filter.registration, StoredCloudEventDecoder.decode(message));
         } catch (RuntimeException unusable) {
             // Not its message, which can quote the event.
-            LOG.warnf("%s cannot read event %d of the inbox, and leaves it there: %s", place(filter.wait), sequence,
-                    unusable.getClass().getSimpleName());
+            WorkflowLog.about(filter.wait.instanceId(), filter.wait.taskPosition(),
+                    () -> LOG.warnf("%s cannot read event %d of the inbox, and leaves it there: %s", place(filter.wait), sequence,
+                            unusable.getClass().getSimpleName()));
             telemetry.unusable();
             return false;
         }
@@ -431,21 +434,24 @@ public class EventWaits {
     private void notYet(Step step, String reason) {
         step.retry.postpone(Retry.FIRST);
         if (step.retry.failures() >= 4 && step.retry.isToBeLogged()) {
-            LOG.warnf("%s still waits for events without effect: %s", step.waiting, reason);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf("%s still waits for events without effect: %s", step.waiting, reason));
         }
     }
 
     private void failed(Step step, String what, RuntimeException failed) {
         step.retry.postpone(EventDelivery.LEASE);
         if (step.retry.isToBeLogged()) {
-            LOG.warnf(failed, "%s: %s; trying again", step.waiting, what);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf(failed, "%s: %s; trying again", step.waiting, what));
         }
     }
 
     /** Something that is wrong with a step of a definition, not only with one workflow. It is logged once. */
     private void warn(Step step, String subject, String what) {
         if (warned.size() < WARNINGS && warned.add(subject + " " + step.waiting.place())) {
-            LOG.warnf("%s %s", step.waiting, what);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf("%s %s", step.waiting, what));
         }
     }
 }

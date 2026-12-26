@@ -17,6 +17,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStor
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleSettings;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.internal.WorkflowApplicationReadyEvent;
 import io.quarkus.runtime.ShutdownEvent;
 import io.serverlessworkflow.impl.WorkflowApplication;
@@ -150,8 +151,9 @@ public class HumanTaskWaits {
         waiting.release(step.waiting);
         steps.remove(step.waiting);
         if (step.task == null && !step.done && step.retry.failures() == 0 && step.waiting.isTooLate()) {
-            LOG.warnf("%s asked nobody: a step that waits for a person needs a time limit well above "
-                    + "agentic.persistence.commit-timeout", step.waiting);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf("%s asked nobody: a step that waits for a person needs a time limit well above "
+                            + "agentic.persistence.commit-timeout", step.waiting));
         }
     }
 
@@ -175,7 +177,8 @@ public class HumanTaskWaits {
             switch (refused.reason()) {
                 case DENIED -> {
                     step.done = true;
-                    LOG.warnf("%s waits for a person, but no human step is approved for it; nobody is asked", step.waiting);
+                    WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                            () -> LOG.warnf("%s waits for a person, but no human step is approved for it; nobody is asked", step.waiting));
                 }
                 case UNAVAILABLE -> {
                     step.retry.postpone(Retry.FIRST);
@@ -232,14 +235,16 @@ public class HumanTaskWaits {
     private void notYet(Step step, String reason) {
         step.retry.postpone(Retry.FIRST);
         if (step.retry.failures() >= 4 && step.retry.isToBeLogged()) {
-            LOG.warnf("%s still waits for a person without effect: %s", step.waiting, reason);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf("%s still waits for a person without effect: %s", step.waiting, reason));
         }
     }
 
     private void failed(Step step, String what, RuntimeException failed) {
         step.retry.postpone(HumanDecisionDelivery.LEASE);
         if (step.retry.isToBeLogged()) {
-            LOG.warnf(failed, "%s: %s; trying again", step.waiting, what);
+            WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
+                    () -> LOG.warnf(failed, "%s: %s; trying again", step.waiting, what));
         }
     }
 

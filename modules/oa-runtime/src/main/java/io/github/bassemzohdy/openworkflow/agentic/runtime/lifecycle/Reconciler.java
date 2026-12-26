@@ -458,12 +458,14 @@ public class Reconciler {
             // The prepared engine instance is never started; ask the engine to remove it as the start path does.
             try {
                 if (!launch.discard()) {
-                    LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
-                            launch.engineInstanceId(), row.id());
+                    WorkflowLog.about(row.id(), null,
+                            () -> LOG.warnf("prepared engine instance %s for %s could not be discarded after a registry race",
+                                    launch.engineInstanceId(), row.id()));
                 }
             } catch (RuntimeException discardFailed) {
-                LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
-                        launch.engineInstanceId());
+                WorkflowLog.about(row.id(), null,
+                        () -> LOG.warnf(discardFailed, "could not discard prepared engine instance %s after a registry race",
+                                launch.engineInstanceId()));
             }
             repairs.record("start", row.id().value(), "superseded", "row changed while prepared; not started");
             return;
@@ -641,7 +643,8 @@ public class Reconciler {
         boolean accepted = cancelInEngine(row, view);
         repairs.record(kind, row.id().value(), accepted ? "cancel-requested" : "cancel-refused", detail);
         if (!accepted) {
-            LOG.warnf("engine refused the cancel of %s (%s); the cancel is re-sent by the next pass", requested.id(), kind);
+            WorkflowLog.about(requested.id(), null,
+                    () -> LOG.warnf("engine refused the cancel of %s (%s); the cancel is re-sent by the next pass", requested.id(), kind));
         }
     }
 
@@ -726,7 +729,8 @@ public class Reconciler {
             repairLifetime(ref, clock.instant());
             return resumable(row,store.find(row.tenant(),row.id()).orElseThrow()); // Cancellation may race the authority read too.
         } catch(RuntimeException failed) {
-            LOG.warnf("receipt restore gate failed for instance %s (%s); the instance is not resumed",row.id(),simpleName(failed));
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.warnf("receipt restore gate failed for instance %s (%s); the instance is not resumed",row.id(),simpleName(failed)));
             holdForAuthority(row,new ResumeGate.Decision(ResumeGate.Outcome.UNAVAILABLE,"checkpoint.receipt.unavailable"),now);
             return false;
         }
@@ -763,8 +767,9 @@ public class Reconciler {
             }
             return true;
         } catch (RuntimeException failed) {
-            LOG.warnf("post-epoch restore gate failed for instance %s (%s); the instance is not resumed",
-                    expected.id(), simpleName(failed));
+            WorkflowLog.about(expected.id(), null,
+                    () -> LOG.warnf("post-epoch restore gate failed for instance %s (%s); the instance is not resumed",
+                            expected.id(), simpleName(failed)));
             return false;
         }
     }
@@ -788,8 +793,9 @@ public class Reconciler {
         try {
             return gate.check(row);
         } catch (RuntimeException failed) {
-            LOG.warnf("resume gate failed for instance %s (%s); the instance is not resumed now", row.id(),
-                    simpleName(failed));
+            WorkflowLog.about(row.id(), null,
+                    () -> LOG.warnf("resume gate failed for instance %s (%s); the instance is not resumed now", row.id(),
+                            simpleName(failed)));
             return new ResumeGate.Decision(ResumeGate.Outcome.UNAVAILABLE, "gate.failed");
         }
     }
@@ -1025,7 +1031,8 @@ public class Reconciler {
             repair.run();
         } catch (RuntimeException failed) {
             report.bump("failed");
-            LOG.errorf(failed, "lifecycle reconciler: the repair of %s failed; the next pass tries it again", instanceId);
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.errorf(failed, "lifecycle reconciler: the repair of %s failed; the next pass tries it again", instanceId));
         }
     }
 

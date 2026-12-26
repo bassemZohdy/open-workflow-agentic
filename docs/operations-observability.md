@@ -256,6 +256,8 @@ fields.
   (`QUARKUS_LOG_CATEGORY__IO_GITHUB_BASSEMZOHDY_OPENWORKFLOW_AGENTIC_RUNTIME_LIFECYCLE_WORKFLOWLOG__LEVEL=DEBUG`).
 - **Do not set `quarkus.flow.tracing.enabled=true` in production.** The engine then logs each step with the whole input and output.
   It does that in development and in tests.
+- **Other lines about one workflow**, for example of the reconciler, of human tasks or of calls, have `oa.instance` or `oa.engine-instance`, and
+  `oa.step` if they are about a step. The line `workflow … starts` has both IDs. Lines about a grant or an audit chain name only that.
 - After a crash the next process does not log that it goes on with a workflow.
 
 Test: `WorkflowLogTest`.

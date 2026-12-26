@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -59,7 +60,8 @@ public final class RegisteredWaits {
         try {
             profile = WaitProfiles.load(connection, tenant, instance, waitKey);
         } catch (IllegalStateException changed) {
-            LOG.errorf(changed, "the retained wait of instance %s is not consistent and cannot be answered", instance.value());
+            WorkflowLog.about(instance, null,
+                    () -> LOG.errorf(changed, "the retained wait of instance %s is not consistent and cannot be answered", instance.value()));
             return Optional.empty();
         }
         if (profile.isEmpty()) {

@@ -1,5 +1,7 @@
 # Changelog
 
+- Give all log lines about one workflow its ID as a field, and the step if there is one. Until now many named it in their text only, so a log system could not find them by it. (WP-112)
+
 - Fix: a step no longer fails now and then although its service answered correctly. The JSON reader of Quarkus uses the context of the request while another thread clears it, and failed if that happened at the wrong moment. The platform now reads JSON answers itself. (WP-110, M07)
 
 - Fix: the metrics about service calls belong to the running application. If a process ran several applications one after the other, as the tests do, they still watched the first one, and disappeared once that was gone. (WP-112)

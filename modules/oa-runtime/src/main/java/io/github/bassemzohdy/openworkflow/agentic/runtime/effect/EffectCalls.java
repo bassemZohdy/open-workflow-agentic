@@ -19,6 +19,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedge
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger.EffectConflictException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepOccurrences;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.opentelemetry.context.Context;
@@ -322,7 +323,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         private void goOn() {
             try {
                 if (limits.isTooLate(step)) {
-                    LOG.infof("%s: its time is over, so nothing more is sent", where());
+                    WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                            () -> LOG.infof("%s: its time is over, so nothing more is sent", where()));
                     return;
                 }
                 Registered registered = registered(workflow.instanceData().id()).orElseThrow(() -> new IllegalArgumentException(
@@ -336,7 +338,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                         }
                     }
                     case "STARTING" -> again(SOON);
-                    default -> LOG.infof("%s: the workflow is %s, so nothing more is sent", where(), registered.status());
+                    default -> WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                            () -> LOG.infof("%s: the workflow is %s, so nothing more is sent", where(), registered.status()));
                 }
             } catch (EffectBusyException busy) {
                 again(SOON); // An earlier attempt of the step still waits for the service.
@@ -348,7 +351,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                 fail(refused);
             } catch (RuntimeException trouble) {
                 Duration pause = pause(troubles++, Duration.ofMinutes(1));
-                LOG.warnf(trouble, "%s: the effect ledger cannot be used now, next try in %s", where(), pause);
+                WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                        () -> LOG.warnf(trouble, "%s: the effect ledger cannot be used now, next try in %s", where(), pause));
                 again(pause);
             }
         }
@@ -520,8 +524,9 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
 
         private Reply unknown(Throwable reason) {
             // The text of an error can hold what the service answered, and that does not belong in a log.
-            LOG.warnf("%s: the outcome of the call is not known: %s", where(),
-                    reason instanceof WorkflowException error ? "status " + error.getWorkflowError().status() : reason.getClass().getName());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.warnf("%s: the outcome of the call is not known: %s", where(),
+                            reason instanceof WorkflowException error ? "status " + error.getWorkflowError().status() : reason.getClass().getName()));
             return new Reply(Outcome.UNKNOWN, null);
         }
 

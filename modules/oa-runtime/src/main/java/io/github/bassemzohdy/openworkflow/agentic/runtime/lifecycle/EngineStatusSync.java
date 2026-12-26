@@ -126,7 +126,8 @@ public class EngineStatusSync {
             } catch (IllegalTransitionException impossible) {
                 // The plan came from the state machine, so this is a row that changed under us into a state
                 // the report does not reach. The next report or poll decides; nothing is forced.
-                LOG.warnf("engine status %s not applied to %s: %s", status, row.id(), impossible.getMessage());
+                WorkflowLog.about(row.id(), null,
+                        () -> LOG.warnf("engine status %s not applied to %s: %s", status, row.id(), impossible.getMessage()));
                 return Result.UNCHANGED;
             }
         }

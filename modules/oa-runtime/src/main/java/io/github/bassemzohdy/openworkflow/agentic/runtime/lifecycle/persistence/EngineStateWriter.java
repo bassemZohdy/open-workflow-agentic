@@ -4,6 +4,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineEnd;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.FlowEngineObserver;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleFaults;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
@@ -64,7 +65,8 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
             // The registry does not hold a workflow that another one runs as a step.
             try (var late = update.executeQuery()) {
                 if (late.next() && late.getBoolean(1)) {
-                    LOG.warnf("the workflow with the engine id %s has begun or ended elsewhere; it does not run here", engineId);
+                    WorkflowLog.aboutEngine(engineId, null,
+                            () -> LOG.warnf("the workflow with the engine id %s has begun or ended elsewhere; it does not run here", engineId));
                     throw new LateBeginningException();
                 }
             }
