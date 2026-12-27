@@ -1,4 +1,5 @@
 -- PROPOSED V80: idempotent manual resolution DATA. Never part of Flyway or production activation by default.
+-- Superseded: migration/V77_27 has the tables that the application uses.
 -- Caller authority, PEP, central appendOnce and effect mutation are coordinated by the opt-in Java service.
 set local search_path = pg_catalog, pg_temp;
 do $$

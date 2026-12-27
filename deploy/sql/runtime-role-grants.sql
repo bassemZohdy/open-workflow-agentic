@@ -14,6 +14,7 @@ grant select on public.flyway_schema_history to __RUNTIME_ROLE__;
 grant insert on
     audit.event, audit.head_log, audit.source_binding,
     effect.audit_delivery, effect.audit_scope, effect.audit_source, effect.compensation, effect.event,
+    effect.manual_decision, effect.manual_decision_applied,
     human.decision, human.transition, human.wake_stage,
     identity.issued_token_binding,
     inbox.checkpoint_audit_source, inbox.checkpoint_receipt, inbox.listen_item, inbox.listen_member, inbox.set_aside,
@@ -46,6 +47,7 @@ grant insert, update (attempts, last_error, next_attempt_at, failed_at, publishe
 grant insert, delete on audit.payload_blob, effect.reply, task.running_definition to __RUNTIME_ROLE__;
 grant insert, delete, update (record_order, around) on task.step_place to __RUNTIME_ROLE__;
 grant insert, delete, update (next_attempt_at) on task.handled_failure to __RUNTIME_ROLE__;
+grant usage on sequence effect.manual_decision_decision_id_seq to __RUNTIME_ROLE__;
 grant usage on sequence task.step_place_record_order_seq to __RUNTIME_ROLE__; -- For the order of both.
 grant insert, delete, update (data_json, retain_until) on inbox.message to __RUNTIME_ROLE__;
 grant insert, delete, update (wait_key, matched_at) on inbox.signal to __RUNTIME_ROLE__;

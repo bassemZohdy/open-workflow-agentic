@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 
-/** Actual opt-in resolver against private PostgreSQL; V80 remains unapplied by Flyway/default runtime wiring. */
+/** The resolver against private databases with the migrations of the application (V77.27) and the proposed V78. */
 @io.quarkus.test.junit.QuarkusTest
 class ManualEffectDecisionStoreTest {
     @Inject TransactionManager manager;
@@ -33,7 +33,7 @@ class ManualEffectDecisionStoreTest {
     EffectAuditProducer producer;
     JdbcEffectLedger ledger;
     @BeforeEach void setup() throws Exception {
-        support=new ResourceTaskAllocationMigrationTest();support.create();support.apply();ManualEffectDecisionMigrationTest.apply(support.db.owner);
+        support=new ResourceTaskAllocationMigrationTest();support.create();support.apply();
         producer=new EffectAuditProducer();ledger=new JdbcEffectLedger(support.db.owner,manager,producer);
     }
     @AfterEach void cleanup() throws Exception {if(support!=null)support.close();}

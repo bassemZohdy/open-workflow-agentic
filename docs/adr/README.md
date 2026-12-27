@@ -54,5 +54,6 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0044](0044-treat-calls-as-uncertain-after-a-restore.md) | Treat calls as uncertain after a restore | Proposed; implemented |
 | [0045](0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md) | Keep the heads of the audit chains outside of the database | Proposed; implemented |
 | [0046](0046-run-the-application-without-the-rights-of-the-owner.md) | Run the application without the rights of the owner | Proposed; implemented |
+| [0047](0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md) | Let operators settle the calls that nobody knows the outcome of | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

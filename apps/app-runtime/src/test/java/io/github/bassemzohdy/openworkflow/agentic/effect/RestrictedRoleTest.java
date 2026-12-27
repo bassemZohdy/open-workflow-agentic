@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.bassemzohdy.openworkflow.agentic.effect.RememberingService.Behavior;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestrictedDatabase;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.StructuredEvent;
@@ -107,6 +108,17 @@ class RestrictedRoleTest extends EffectSupport {
         cancelWorkflow(TENANT, cancelled).statusCode(202);
         assertEquals(InstanceStatus.CANCELLED, end(TENANT, cancelled));
 
+        String lost = id();
+        RememberingService.plan(lost, "charge", Behavior.LOSE_ANSWER);
+        String waiting = order("purchase", lost);
+        until("the unknown outcome", () -> unknownOutcomes(waiting) > 0);
+        cancelWorkflow(TENANT, waiting).statusCode(202);
+        assertEquals(InstanceStatus.CANCELLED, end(TENANT, waiting));
+        String key = requests(lost, "charge").getFirst();
+        until("the decision", () -> SettleCallsTest.settle(TENANT, "oa.recover", waiting, id(), key, "done", "looked up")
+                .extract().statusCode() == 200);
+        assertEquals(List.of("CONFIRMED"), effectStates(waiting, "charge"));
+
         as("auditor", TENANT, "oa.audit.verify").post("/audit/verify").then().statusCode(200).body("intact", equalTo(true));
         assertTrue(checkpoints.status().healthy(), checkpoints.status().toString());
     }
@@ -119,6 +131,7 @@ class RestrictedRoleTest extends EffectSupport {
                 "delete from task.instance_event", "delete from task.instance", "update task.instance set tenant = 'other'",
                 "update task.outbox set payload = null", "update human.decision set outcome = 'APPROVE'",
                 "update effect.ledger set idempotency_key = 'other'", "delete from effect.ledger",
+                "update effect.manual_decision set actor_id = 'nobody'", "delete from effect.manual_decision_applied",
                 "update identity.delegation_grant set scopes = null", "delete from inbox.checkpoint_receipt",
                 "insert into task.restore_point (lost_from, lost_until, note) values (now(), now(), 'nothing is lost')",
                 "update public.flyway_schema_history set success = false",

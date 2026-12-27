@@ -300,6 +300,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         private Throwable failure; // of the latest request
         private boolean asked; // Whether an earlier request can have reached the service.
         private int unknown; // How often the outcome was not known.
+        private long notBefore = System.nanoTime(); // When the service may be asked again.
         private int troubles; // How often in a row the ledger could not be used.
 
         Call(Service service, CallableTask request, WorkflowContext workflow, TaskContext step, WorkflowModel input) {
@@ -369,6 +370,12 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                     return;
                 }
             }
+            Duration rest = Duration.ofNanos(notBefore - System.nanoTime());
+            if (rest.isPositive() && ledger.find(command.key()).orElseThrow().state() == EffectState.INTENDED
+                    && !(undoes && isUndone())) {
+                again(rest.compareTo(POLL) < 0 ? rest : POLL);
+                return;
+            }
             boolean left = !(undoes && isUndone()) && isLeftToSomebody();
             Effect effect;
             if (left) {
@@ -391,7 +398,9 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                         : error(NOT_DONE, "The service has not done what the call asked for", effect.detail()));
                 case INTENDED -> {
                     unknown++;
-                    again(left ? POLL : pause(unknown - 1, longestPause()));
+                    Duration pause = left ? POLL : pause(unknown - 1, longestPause());
+                    notBefore = System.nanoTime() + pause.toNanos();
+                    again(pause.compareTo(POLL) < 0 ? pause : POLL); // Somebody can record the outcome during a long pause.
                 }
             }
         }

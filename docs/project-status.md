@@ -8,7 +8,7 @@ The project remains in active implementation. This check started from
 | Work packages | 53 total: 11 completed, 19 partial, 23 not started |
 | Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
-| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
+| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (another operator API for unknown effects, from November), which is not part of it. #151 has a wider one |
 
 ## Human tasks (WP-106)
 
@@ -96,13 +96,16 @@ With this, workflows start by API, event and schedule. WP-105 stays partial: T16
 A restart repeats the step that was running, and a retry repeats all steps of an attempt. If such a step had called a service, the
 service was asked twice. The deployment can now approve single `call: http` steps whose service recognizes a repeated request by a key.
 The platform records the call first, sends the same key again after a crash or a lost answer, and goes on with the stored answer if it
-has one. If nobody can know the outcome, the step waits until somebody records it. The interface for that is in pull request 149. See
+has one. If nobody can know the outcome, the step waits until an operator records it. See
 [lifecycle, 9.18](lifecycle.md), [ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md) and the
 [handoff](handoffs/claude/WP-105-effect-calls.md). OpenAPI and other kinds of calls are repeated as before.
 
 A step can also undo an earlier call, for example pay money back. It is sent only if that call was done. If the service refuses, the
-earlier call still counts as done, and operators see that somebody has to settle it. An entry cannot be closed by hand yet when the
-workflow has ended. See [ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md).
+earlier call still counts as done, and operators see that somebody has to settle it. See
+[ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md).
+
+Operators settle such calls with `POST /operations/instances/{id}/calls/settle`, also after the workflow has ended. Every decision is
+kept with its author and reason. See [ADR 0047](adr/0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md).
 
 **Not active in the shipped configuration:** no step is approved. The log names the steps that can change something.
 

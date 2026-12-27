@@ -62,7 +62,7 @@ A restored workflow goes on where it was at `lost_from`. It may have gone furthe
 |---|---|
 | Finished before the backup | Stays finished |
 | Approved call (`agentic.effects.calls`), the service recognizes keys (`replay-window`) | It is made again with the same key, so the service does nothing twice. The window counts from `lost_from` |
-| Approved call, the service does not, or the window is over | **It is not made.** It is listed with `effect.outcome.unknown`, also if it was never made before, because nobody can know that. The workflow waits until somebody has asked the service and recorded the outcome ([alert](operations-observability.md#effect-unknown)) |
+| Approved call, the service does not, or the window is over | **It is not made.** It is listed with `effect.outcome.unknown`, also if it was never made before, because nobody can know that. The workflow waits until somebody has asked the service and [recorded the outcome](lifecycle.md#settle-a-call) ([alert](operations-observability.md#effect-unknown)) |
 | Call that is not approved | It is made again. The application warns about such steps at each start |
 | Human task that was decided in the lost time | It is open again, and has to be decided again |
 | Event that was received in the lost time | The sender has to send it again. With the same ID it does no harm if it is known |

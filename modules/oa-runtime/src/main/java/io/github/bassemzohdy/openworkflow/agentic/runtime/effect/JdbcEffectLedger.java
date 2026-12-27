@@ -51,6 +51,7 @@ public class JdbcEffectLedger implements EffectLedger {
     private final EffectAuditProducer projection;
     private final TransactionManager transactions;
 
+    static final String NOT_UNDONE = "effect.compensation.unresolved";
     static final String UNKNOWN = "effect.outcome.unknown";
 
     public record Prepared(Effect effect, boolean attempted, Instant replayUntil, Instant createdAt) { }
@@ -268,24 +269,30 @@ public class JdbcEffectLedger implements EffectLedger {
         if (detail != null && detail.length() > Effect.MAX_DETAIL_LENGTH) {
             throw new IllegalArgumentException("effect detail is too long");
         }
-        return transaction(c -> {
-            Effect current = locked(c, key).effect();
-            if (current.state() == outcome) return current;
-            if (!current.state().canMoveTo(outcome)) throw new IllegalStateException("illegal effect transition");
-            try (PreparedStatement s = c.prepareStatement("update effect.ledger set state = ?, detail = ?, "
-                    + "recorded_at = clock_timestamp()" + WHERE + " returning *")) {
-                s.setString(1, outcome.name()); s.setString(2, detail); bind(s, key, 3);
-                try (ResultSet r = s.executeQuery()) {
-                    r.next(); Effect result = read(r);
-                    journal(c, key, current.state(), outcome, "effect.outcome");
-                    try (PreparedStatement close = c.prepareStatement("update effect.manual_resolution "
-                            + "set closed_at = clock_timestamp()" + WHERE + " and closed_at is null")) {
-                        bind(close, key); close.executeUpdate();
-                    }
-                    return result;
-                }
+        return transaction(c -> outcome(c, key, outcome, detail));
+    }
+
+    private Effect outcome(Connection c, EffectKey key, EffectState outcome, String detail) throws SQLException {
+        Effect current = locked(c, key).effect();
+        if (current.state() == outcome) return current;
+        if (!current.state().canMoveTo(outcome)) throw new IllegalStateException("illegal effect transition");
+        try (PreparedStatement s = c.prepareStatement("update effect.ledger set state = ?, detail = ?, "
+                + "recorded_at = clock_timestamp()" + WHERE + " returning *")) {
+            s.setString(1, outcome.name()); s.setString(2, detail); bind(s, key, 3);
+            try (ResultSet r = s.executeQuery()) {
+                r.next(); Effect result = read(r);
+                journal(c, key, current.state(), outcome, "effect.outcome");
+                closeQueue(c, key);
+                return result;
             }
-        });
+        }
+    }
+
+    private static void closeQueue(Connection c, EffectKey key) throws SQLException {
+        try (PreparedStatement close = c.prepareStatement("update effect.manual_resolution "
+                + "set closed_at = clock_timestamp()" + WHERE + " and closed_at is null")) {
+            bind(close, key); close.executeUpdate();
+        }
     }
 
     public Optional<Effect> find(EffectKey key) {
@@ -353,36 +360,73 @@ public class JdbcEffectLedger implements EffectLedger {
                     }
                 }
             }
-            try (PreparedStatement s = c.prepareStatement("""
-                    insert into effect.manual_resolution (thread_name, node_id, idempotency_key, reason)
-                    values (?, ?, ?, ?) on conflict (thread_name, node_id, idempotency_key) do update
-                    set reason = excluded.reason, last_seen = clock_timestamp(), closed_at = null
-                    """)) {
-                bind(s, key); s.setString(4, reason); s.executeUpdate();
-            }
-            journal(c, key, current.state(), current.state(), reason);
+            queue(c, key, current.state(), reason);
             return true;
         });
     }
 
-    /** Applies a retained V80 decision after all row locks are held; audit and current authority/policy precede mutation. */
+    private void queue(Connection c, EffectKey key, EffectState state, String reason) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("""
+                insert into effect.manual_resolution (thread_name, node_id, idempotency_key, reason)
+                values (?, ?, ?, ?) on conflict (thread_name, node_id, idempotency_key) do update
+                set reason = excluded.reason, last_seen = clock_timestamp(), closed_at = null
+                """)) {
+            bind(s, key); s.setString(4, reason); s.executeUpdate();
+        }
+        journal(c, key, state, state, reason);
+    }
+
+    /** Whether the service has refused to undo this effect, and nobody has done it in another way yet. */
+    static boolean awaitsUndo(Connection c, EffectKey key) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("select 1 from effect.manual_resolution" + WHERE
+                + " and closed_at is null and reason = ?")) {
+            bind(s, key); s.setString(4, NOT_UNDONE);
+            try (ResultSet r = s.executeQuery()) { return r.next(); }
+        }
+    }
+
+    /** The effect that this one undoes, or is there to undo. */
+    Optional<EffectKey> undoneBy(EffectKey compensation) {
+        return transaction(c -> original(c, compensation));
+    }
+
+    private static Optional<EffectKey> original(Connection c, EffectKey compensation) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("select thread_name, node_id, idempotency_key from effect.compensation "
+                + "where thread_name = ? and compensation_node = ? and compensation_key = ?")) {
+            bind(s, compensation);
+            try (ResultSet r = s.executeQuery()) { return r.next() ? Optional.of(key(r)) : Optional.empty(); }
+        }
+    }
+
+    private static void lock(Connection c, EffectKey key) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("select pg_advisory_xact_lock(?, ?)")) {
+            s.setInt(1, LOCK_CLASS); s.setInt(2, lockKey(key)); s.execute();
+        }
+    }
+
+    /**
+     * Applies a retained decision after all row locks are held; audit and current authority/policy precede mutation. If the
+     * effect is there to undo another one, that one is changed as well, because the workflow may have no step left that does it.
+     */
     Effect applyManualDecision(long decisionId, EffectKey key, EffectState desired,
                                Runnable currentAuthority, java.util.function.Supplier<Decision> recheckPolicy) {
         if (projection == null) throw new IllegalStateException("scoped effect audit producer is not configured");
-        if (decisionId < 1 || (desired != EffectState.CONFIRMED && desired != EffectState.FAILED))
+        if (decisionId < 1 || desired == null || desired == EffectState.INTENDED)
             throw new IllegalArgumentException("invalid manual effect decision");
         Objects.requireNonNull(currentAuthority);Objects.requireNonNull(recheckPolicy);
         return boundedTransaction(c -> {
             // Serialize the terminal mutation with automatic dispatch/reconciliation, which holds the same
             // session advisory lock across target I/O. The transaction lock is bounded by lock_timeout.
-            try(var q=c.prepareStatement("select pg_advisory_xact_lock(?, ?)")) {
-                q.setInt(1,LOCK_CLASS);q.setInt(2,lockKey(key));q.execute();
-            }
+            // First the effect that this one undoes, in the order of the automatic work.
+            Optional<EffectKey> original=original(c,key);
+            if(original.isPresent())lock(c,original.get());
+            lock(c,key);
             lockManualInstance(c,key);
+            if(original.isPresent())locked(c,original.get());
             Effect current=locked(c,key).effect();
             // Retained attribution must remain intact even when replaying an already-applied decision.
             projection.bound(c,key).orElseThrow(()->new IllegalStateException("effect audit scope is unavailable"));
-            try(var q=c.prepareStatement("select desired_state,actor_kind,actor_id,source_key from effect.manual_decision where decision_id=? and thread_name=? and node_id=? and idempotency_key=? for update")) {
+            try(var q=c.prepareStatement("select desired_state,actor_kind,actor_id,source_key from effect.manual_decision where decision_id=? and thread_name=? and node_id=? and idempotency_key=?")) {
                 q.setLong(1,decisionId);bind(q,key,2);
                 try(var r=q.executeQuery()) {
                     if(!r.next() || !desired.name().equals(r.getString(1)) || !"USER".equals(r.getString(2)))
@@ -402,24 +446,28 @@ public class JdbcEffectLedger implements EffectLedger {
                     }
                 }
             }
-            if(current.state()!=EffectState.INTENDED) throw new IllegalStateException("effect is no longer unresolved");
-            if(!lockedAttempted(c,key)) throw new IllegalStateException("effect has not been attempted");
-            if(!hasUnknown(c,key)) throw new IllegalStateException("effect has no retained unknown outcome");
+            if(desired==EffectState.COMPENSATED) {
+                if(current.state()!=EffectState.CONFIRMED||!awaitsUndo(c,key))throw new IllegalStateException("effect no longer waits for somebody to undo it");
+            } else {
+                if(current.state()!=EffectState.INTENDED) throw new IllegalStateException("effect is no longer unresolved");
+                if(!lockedAttempted(c,key)) throw new IllegalStateException("effect has not been attempted");
+                if(!hasUnknown(c,key)) throw new IllegalStateException("effect has no retained unknown outcome");
+            }
             // Row-lock waits above may have consumed token or made authorization stale.
             currentAuthority.run();
             Decision fresh=Objects.requireNonNull(recheckPolicy.get());
             if(!fresh.allows()) throw new io.github.bassemzohdy.openworkflow.agentic.runtime.policy.PolicyDenied(fresh);
             currentAuthority.run();
-            requireManualInstanceCurrent(c,key);
-            try(var q=c.prepareStatement("update effect.ledger set state=?,detail=?,recorded_at=clock_timestamp()"+WHERE+" and state='INTENDED' returning *")) {
-                q.setString(1,desired.name());q.setString(2,"manual resolution");bind(q,key,3);
+            try(var q=c.prepareStatement("update effect.ledger set state=?,detail=?,recorded_at=clock_timestamp()"+WHERE+" and state=? returning *")) {
+                q.setString(1,desired.name());q.setString(2,"manual resolution");bind(q,key,3);q.setString(6,current.state().name());
                 try(var r=q.executeQuery()) {
                     if(!r.next()) throw new IllegalStateException("effect resolution lost its unresolved state");
-                    Effect resolved=read(r);EffectAuditProducer.Fact fact=journal(c,key,EffectState.INTENDED,desired,"effect.outcome");
+                    Effect resolved=read(r);EffectAuditProducer.Fact fact=journal(c,key,current.state(),desired,"effect.outcome");
                     try(var applied=c.prepareStatement("insert into effect.manual_decision_applied(decision_id,thread_name,node_id,idempotency_key,effect_event_id,resulting_state) values(?,?,?,?,?,?)")) {
                         applied.setLong(1,decisionId);bind(applied,key,2);applied.setLong(5,fact.id());applied.setString(6,desired.name());applied.executeUpdate();
                     }
-                    try(var close=c.prepareStatement("update effect.manual_resolution set closed_at=clock_timestamp()"+WHERE+" and closed_at is null")) {bind(close,key);close.executeUpdate();}
+                    closeQueue(c,key);
+                    if(original.isPresent())settleOriginal(c,original.get(),desired);
                     return resolved;
                 }
             }
@@ -438,17 +486,12 @@ public class JdbcEffectLedger implements EffectLedger {
             where s.thread_name=? and s.node_id=? and s.idempotency_key=? for update of r
             """)) {bind(q,key);try(var r=q.executeQuery()){if(!r.next())throw new IllegalStateException("effect scope has no current registry instance");}}
     }
-    private static void requireManualInstanceCurrent(Connection c,EffectKey key) throws SQLException {
-        try(var q=c.prepareStatement("""
-            select r.status,r.wait_deadline,clock_timestamp() from effect.audit_scope s
-            join task.instance r on r.id=s.registry_instance_id
-            where s.thread_name=? and s.node_id=? and s.idempotency_key=? for update of r
-            """)) {bind(q,key);try(var r=q.executeQuery()) {
-            if(!r.next()||!("RUNNING".equals(r.getString(1))||"WAITING".equals(r.getString(1))))
-                throw new IllegalStateException("effect instance is no longer active");
-            Timestamp deadline=r.getTimestamp(2);if(deadline!=null&&!deadline.toInstant().isAfter(r.getTimestamp(3).toInstant()))
-                throw new IllegalStateException("effect instance wait deadline expired");
-        }}
+    /** The same as when the service itself had answered to the undo. */
+    private void settleOriginal(Connection c, EffectKey original, EffectState undo) throws SQLException {
+        EffectState state = locked(c, original).effect().state();
+        if (state != EffectState.CONFIRMED) return; // Somebody has undone it already.
+        if (undo == EffectState.CONFIRMED) outcome(c, original, EffectState.COMPENSATED, "compensation.confirmed");
+        else if (undo == EffectState.FAILED && !awaitsUndo(c, original)) queue(c, original, state, NOT_UNDONE);
     }
 
     /** Bounded, thread-scoped internal queue; public operator access requires the verified caller/PEP integration. */

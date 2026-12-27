@@ -20,7 +20,10 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.sql.DataSource;
 
-/** Explicitly constructed, opt-in V80 proposal consumer. It is not CDI registered and opens no public route. */
+/**
+ * Records what somebody has decided about an effect, with the decision in the audit trail first. {@link EffectSettlement} is the
+ * way in for operators. The workflow may have ended: what a service has done does not depend on that.
+ */
 public final class ManualEffectResolver {
     private static final Set<String> REQUIRED=Set.of("oa.recover");
     private static final Set<String> REASONS=Set.of("TARGET_CONFIRMED","TARGET_REJECTED","OPERATOR_VERIFIED");
@@ -40,8 +43,13 @@ public final class ManualEffectResolver {
 
     /** Repeated calls must reuse requestId and exactly match desired state and finite reason code. */
     public Effect resolve(CallerAuthority authority,EffectKey key,Ulid requestId,EffectState desired,String reasonCode) {
+        return resolve(authority,key,requestId,desired,reasonCode,null);
+    }
+
+    /** @param note why, in the words of the caller, or null. It is kept with the decision, and not in the audit trail. */
+    public Effect resolve(CallerAuthority authority,EffectKey key,Ulid requestId,EffectState desired,String reasonCode,String note) {
         Objects.requireNonNull(authority);Objects.requireNonNull(key);Objects.requireNonNull(requestId);
-        if(desired!=EffectState.CONFIRMED&&desired!=EffectState.FAILED)throw new IllegalArgumentException("manual outcome must be CONFIRMED or FAILED");
+        if(desired==null||desired==EffectState.INTENDED)throw new IllegalArgumentException("a manual outcome must be CONFIRMED, FAILED or COMPENSATED");
         if(!REASONS.contains(reasonCode))throw new IllegalArgumentException("unsupported manual resolution reason");
         var caller=authority.caller();
         if(caller.subject()==null||caller.subject().kind()!=SubjectKind.USER)throw new IllegalArgumentException("manual resolution requires a verified user");
@@ -50,7 +58,7 @@ public final class ManualEffectResolver {
         var initial=decide(authority,instanceId);
         if(!initial.allows())throw new PolicyDenied(initial);
         DecisionRow row=Transactions.inSuspendedTransaction(transactions,()->Transactions.inBoundedPostgresTransaction(dataSource,
-                c->retain(c,authority,key,instanceId,requestId,desired,reasonCode,initial),2_000,5_000,5_000));
+                c->retain(c,authority,key,instanceId,requestId,desired,reasonCode,note,initial),2_000,5_000,5_000));
         authority.requireCurrent(REQUIRED);
         var beforeAppend=decide(authority,row.instanceId());
         if(!beforeAppend.allows())throw new PolicyDenied(beforeAppend);
@@ -79,7 +87,7 @@ public final class ManualEffectResolver {
         }));
     }
 
-    private DecisionRow retain(Connection c,CallerAuthority authority,EffectKey key,Ulid expectedInstanceId,Ulid requestId,EffectState desired,String reason,Decision decision) throws SQLException {
+    private DecisionRow retain(Connection c,CallerAuthority authority,EffectKey key,Ulid expectedInstanceId,Ulid requestId,EffectState desired,String reason,String note,Decision decision) throws SQLException {
         var caller=authority.caller();
         boolean prior;
         try(var q=c.prepareStatement("""
@@ -98,12 +106,9 @@ public final class ManualEffectResolver {
             bind(q,key);try(var r=q.executeQuery()){if(!r.next())throw new IllegalStateException("effect scope disappeared");tenant=r.getString(1);instance=r.getString(2);ownerKind=r.getString(3);ownerId=r.getString(4);}
         }
         // Preserve the normal effect path lock order: registry instance, then ledger row.
-        String instanceStatus;Timestamp waitDeadline;
-        try(var q=c.prepareStatement("select id,status,wait_deadline from task.instance where id=? and tenant=? for update")) {
+        try(var q=c.prepareStatement("select id from task.instance where id=? and tenant=? for update")) {
             q.setString(1,instance);q.setString(2,tenant);try(var r=q.executeQuery()) {
-                if(!r.next())
-                    throw new IllegalStateException("effect instance no longer exists");
-                instanceStatus=r.getString(2);waitDeadline=r.getTimestamp(3);
+                if(!r.next())throw new IllegalStateException("effect instance no longer exists");
             }
         }
         String ledgerState;boolean attempted;
@@ -113,15 +118,11 @@ public final class ManualEffectResolver {
                 ledgerState=r.getString(1);attempted=r.getBoolean(2);
             }
         }
-        prior=hasRequest(c,requestId,key,caller.subject(),desired,reason);
-        if(!prior&&(!"INTENDED".equals(ledgerState)||!attempted||!hasUnknown(c,key)))
+        prior=hasRequest(c,requestId,key,caller.subject(),desired,reason,note);
+        if(!prior&&desired!=EffectState.COMPENSATED&&(!"INTENDED".equals(ledgerState)||!attempted||!hasUnknown(c,key)))
             throw new IllegalStateException("effect is not an attempted unresolved effect with an unknown outcome");
-        if(!prior&&!("RUNNING".equals(instanceStatus)||"WAITING".equals(instanceStatus)))
-            throw new IllegalStateException("effect instance is no longer active");
-        if(!prior&&waitDeadline!=null)try(var q=c.createStatement();var r=q.executeQuery("select clock_timestamp()")) {
-            r.next();if(!waitDeadline.toInstant().isAfter(r.getTimestamp(1).toInstant()))
-                throw new IllegalStateException("effect instance wait deadline expired");
-        }
+        if(!prior&&desired==EffectState.COMPENSATED&&(!"CONFIRMED".equals(ledgerState)||!JdbcEffectLedger.awaitsUndo(c,key)))
+            throw new IllegalStateException("effect does not wait for somebody to undo it");
         long id;try(var q=c.prepareStatement("select nextval(pg_get_serial_sequence('effect.manual_decision','decision_id'))")) {try(var r=q.executeQuery()){r.next();id=r.getLong(1);}}
         Instant now=Instant.now().truncatedTo(ChronoUnit.MICROS);Ulid draftId=UlidGenerator.shared().next();
         var actor=caller.subject();String sf=scopeFingerprint(tenant,instance,ownerKind,ownerId),kf=keyFingerprint(key);
@@ -135,12 +136,12 @@ public final class ManualEffectResolver {
         var source=new AuditSource(1,sf,kf,AuditSource.Transition.MANUAL,id,AuditDraftFingerprint.of(draft));
         if(!prior)try(var q=c.prepareStatement("""
             insert into effect.manual_decision(decision_id,request_id,thread_name,node_id,idempotency_key,tenant,registry_instance_id,
-                owner_kind,owner_id,actor_kind,actor_id,desired_state,reason_code,policy_decided_by,policy_outcome,policy_id,
+                owner_kind,owner_id,actor_kind,actor_id,desired_state,reason_code,note,policy_decided_by,policy_outcome,policy_id,
                 policy_version,policy_decided_at,source_key,source_scope_fingerprint,source_key_fingerprint,source_content_fingerprint,draft_id,occurred_at)
-            overriding system value values(?,?,?,?,?,?,?,?,?,'USER',?,?,?,?,'ALLOW',?,?,?,?,?,?,?,?,?) on conflict(request_id) do nothing
+            overriding system value values(?,?,?,?,?,?,?,?,?,'USER',?,?,?,?,?,'ALLOW',?,?,?,?,?,?,?,?,?) on conflict(request_id) do nothing
             """)) {
             int i=1;q.setLong(i++,id);q.setString(i++,requestId.value());bind(q,key,i);i+=3;q.setString(i++,tenant);q.setString(i++,instance);
-            q.setString(i++,ownerKind);q.setString(i++,ownerId);q.setString(i++,actor.id());q.setString(i++,desired.name());q.setString(i++,reason);
+            q.setString(i++,ownerKind);q.setString(i++,ownerId);q.setString(i++,actor.id());q.setString(i++,desired.name());q.setString(i++,reason);q.setString(i++,note);
             q.setString(i++,decision.decidedBy());q.setString(i++,decision.policy().policyId());q.setString(i++,decision.policy().policySetVersion());
             q.setTimestamp(i++,Timestamp.from(decision.decidedAt()));q.setString(i++,source.key());q.setString(i++,sf);q.setString(i++,kf);
             q.setString(i++,source.contentFingerprint());q.setString(i++,draftId.value());q.setTimestamp(i,Timestamp.from(now));q.executeUpdate();
@@ -211,12 +212,12 @@ public final class ManualEffectResolver {
     private static void bind(PreparedStatement q,EffectKey k)throws SQLException{bind(q,k,1);}
     private static void bind(PreparedStatement q,EffectKey k,int offset)throws SQLException{q.setString(offset,k.threadId().value());q.setString(offset+1,k.nodeId());q.setString(offset+2,k.idempotencyKey());}
     private static boolean hasUnknown(Connection c,EffectKey k)throws SQLException{try(var q=c.prepareStatement("select 1 from effect.event where thread_name=? and node_id=? and idempotency_key=? and reason='effect.outcome.unknown' and from_state='INTENDED' and to_state='INTENDED' limit 1")){bind(q,k);try(var r=q.executeQuery()){return r.next();}}}
-    private static boolean hasRequest(Connection c,Ulid request,EffectKey key,Subject actor,EffectState desired,String reason)throws SQLException {
-        try(var q=c.prepareStatement("select thread_name,node_id,idempotency_key,actor_kind,actor_id,desired_state,reason_code from effect.manual_decision where request_id=?")) {
+    private static boolean hasRequest(Connection c,Ulid request,EffectKey key,Subject actor,EffectState desired,String reason,String note)throws SQLException {
+        try(var q=c.prepareStatement("select thread_name,node_id,idempotency_key,actor_kind,actor_id,desired_state,reason_code,note from effect.manual_decision where request_id=?")) {
             q.setString(1,request.value());try(var r=q.executeQuery()) {
                 if(!r.next())return false;
                 if(!key.threadId().value().equals(r.getString(1))||!key.nodeId().equals(r.getString(2))||!key.idempotencyKey().equals(r.getString(3))
-                        ||!actor.kind().name().equals(r.getString(4))||!actor.id().equals(r.getString(5))||!desired.name().equals(r.getString(6))||!reason.equals(r.getString(7)))
+                        ||!actor.kind().name().equals(r.getString(4))||!actor.id().equals(r.getString(5))||!desired.name().equals(r.getString(6))||!reason.equals(r.getString(7))||!Objects.equals(note,r.getString(8)))
                     throw new IllegalStateException("manual decision request id was already used with different content");
                 return true;
             }

@@ -672,7 +672,7 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | The step runs again after that, because of a restart or a retry | It goes on with the stored answer. Nothing is sent |
 | The service answers with a status in `rejected-statuses`, or cannot be reached at all | It fails with this error. The next attempt has a new key |
 | Anything else: another error, a broken connection, no answer within `time-limit`, a crash | It repeats the call with the same key within `replay-window`, after 1, 2, 4 seconds and so on. The outcome is in `effect.manual_resolution` until it is known |
-| `replay-window` is over, or zero | It waits until somebody has recorded the outcome |
+| `replay-window` is over, or zero | It waits until an [operator has recorded the outcome](#settle-a-call) |
 | Somebody has recorded that the call was done, and the answer is not known | It fails with `urn:open-workflow-agentic:effect-without-answer`, status 409 |
 | Somebody has recorded that it was not done | It fails with `urn:open-workflow-agentic:effect-not-done`, status 409. The next attempt has a new key |
 | The request differs from the one that was made with this key | It fails with `urn:open-workflow-agentic:effect-conflict`, status 409 |
@@ -722,14 +722,16 @@ agentic.effects.calls.refund.undoes=charge
 | Has an unknown outcome | It waits until the outcome is known |
 | Is undone already | It goes on with the stored answer. Nothing is sent |
 
-- **The service refuses the undo** (`rejected-statuses`): the step fails, and nothing is tried again. The earlier call still counts as done. It is in the queue for somebody, the metric `agentic_effects_outcomes_total` counts `not_undone`, an [alert](operations-observability.md#effect-not-undone) follows, and the operator view shows it under `unresolvedCalls` (11.1).
+- **The service refuses the undo** (`rejected-statuses`): the step fails, and nothing is tried again. The earlier call still counts as done. It is in the queue for somebody, the metric `agentic_effects_outcomes_total` counts `not_undone`, an [alert](operations-observability.md#effect-not-undone) follows, and the operator view shows it under `unresolvedCalls` (11.1). Once somebody has undone it in another way, they [record that](#settle-a-call).
 - **The outcome of the undo is unknown**: as for each other call. Here a service that cannot be reached counts as unknown too, because a refusal is final.
 - **A later attempt of a `retry`** makes an undone call again, with a new key.
 - **Places:** the undo comes after the earlier step in the same list, also if that one is inside a group or a `try` there, or in the `catch` of the `try` around it. The application does not start if the earlier step is in a loop or a parallel branch without the undo, or if a step in between leads back.
 - **Nothing is undone by itself**, also not when a workflow is cancelled.
 - An undo needs two database connections while it runs.
 
-Tests: `UndoCallsTest`, `PurchaseTest` (T13) and `StepPlacesTest` for undoing. `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
+**Calls that wait for somebody** are listed in the operator view and closed by an operator, also after the workflow has ended: see "Settle a call" in 11.3. A waiting step looks at the ledger every five seconds, also while it pauses before it repeats the call.
+
+Tests: `SettleCallsTest` for the decisions of operators. `UndoCallsTest`, `PurchaseTest` (T13) and `StepPlacesTest` for undoing. `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
 
 ### 9.19 Slow services and overload
 
@@ -915,8 +917,9 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/pause` | pause | `oa.operate` or `oa.recover` | allowed with `oa.recover` | 501, see 11.3 | required |
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
 | `POST /operations/instances/{id}/events/set-aside` | set-aside-event | `oa.recover` | refused, 503 | 200 | required |
+| `POST /operations/instances/{id}/calls/settle` | resolve-effect | `oa.recover`, and a verified token | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `unresolvedCalls` lists calls through the effect ledger that somebody has to look at, also after the end of the workflow: the latest 100 whose outcome nobody knows, or that the service refused to undo (9.18). `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `unresolvedCalls` lists calls through the effect ledger that somebody has to look at, also after the end of the workflow: the latest 100 whose outcome nobody knows, or that the service refused to undo (9.18), each with `step`, `key` (what the service got with the call), `target`, `problem`, `undoneBy` and `since`. After the end of the workflow a call that a process did not finish is listed too. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
 
 `progress` is null before the engine has begun and after the workflow has ended, because the engine deletes its records then. Otherwise it has:
 
@@ -937,7 +940,7 @@ Resume from pause is not offered. The state machine has no paused state, so ther
 
 Each call builds one `AuthorizationRequest`: the subject is the operator (kind `USER`), the action is `OPERATION`, the resource is `operation:<name>`, and the task id is the instance id. The scopes come from the caller.
 
-- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry, recover and set-aside-event go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
+- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry, recover, set-aside-event and resolve-effect go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
 - The request has no instance field, so the instance id travels in the task id. This is a deviation from the shape in `docs/policy.md`, recorded for the owner (11.9).
 - A DENY from the policy gives 403. An ERROR gives 503. Both leave the instance and its history unchanged.
 - The bundled snapshot is `policy/operations/operations.cedar` (version `2026-12-26.1`). Its rules are listed in that file. Cancel and pause also accept `oa.recover`, so the operator who can recover the runtime can stop work in a normal run.
@@ -973,6 +976,22 @@ Each call builds one `AuthorizationRequest`: the subject is the operator (kind `
 - It cannot be undone. The producer can send a correct event with a new ID. A repeat of the same event stays a duplicate.
 - If `agentic.inbox.retention-sweep-cron` is set, the content is redacted soon after, and the record goes with the event after `agentic.inbox.tombstone-retention`. The audit trail keeps the operator, the source and the ID. It does not contain the reason, which can name persons.
 
+<a id="settle-a-call"></a>
+**Settle a call** ([ADR 0047](adr/0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md)). Somebody has asked the service, or has undone by hand what it refused to undo. The body is `{"key": …, "outcome": …, "reason": …}`, with the `key` from `unresolvedCalls`, and a reason with at most 500 characters that says how they know. The workflow can have ended.
+
+| `outcome` | For | What follows |
+|---|---|---|
+| `done` | A call whose outcome is unknown | The ledger shows it as `CONFIRMED`. A step that waits for it fails with `effect-without-answer`, because its answer is not known. If the call was there to undo an earlier one, that one now counts as undone |
+| `not-done` | The same | `FAILED`. A waiting step fails with `effect-not-done`, and the next attempt makes the call again. If it was there to undo an earlier call, that one is listed as "not undone" |
+| `undone` | A call that is "not undone" | `COMPENSATED`. The entry is closed |
+
+- 200 with `outcome` `call-settled`, or `already-settled` if this outcome was known before.
+- 404 `call-not-found` if the instance has made no call with this key. 409 `refused-outcome` if another outcome is known, if the call was never made, or if `undone` does not apply. 409 `busy` while the call is being made.
+- **It is final.** A wrong `not-done` makes the next attempt repeat a call that was done.
+- The token is checked again when the outcome is written, so 401 is possible after a long wait. Development headers are not enough: 403.
+- 503 after the outcome was recorded means that not all of it is in the audit trail yet. Send the same request again.
+- `effect.manual_decision` keeps who decided, and the reason. The audit trail has the decision (`effect.manual-resolution-requested`), but not the reason.
+
 **Concurrency.** Every state change goes through `InstanceStore.replace`, which takes the row lock and checks the version. A call decided on a version that has moved gets 409 `stale`, and nothing is overwritten. The reconciler's advisory lock on the instance makes its own repairs exclusive, so a repair that holds the lock makes retry and recover answer 409, and a cancel is re-sent by the reconciler. The idempotency reservation (11.5) makes two identical requests one operation. `InstanceService.start` does not run an instance whose row changed while the engine was being prepared: the start returns the row as the operator left it.
 
 **Isolation.** An operation changes only the instance named in its path. Another tenant's id is 404, and the audit trail records that refusal without revealing the instance.
@@ -983,19 +1002,19 @@ Errors are RFC 9457 problem documents with `correlationId`. The detail is writte
 
 | Status | When | Changes made |
 |---|---|---|
-| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}`; an event to set aside without source, ID or reason | none; not audited, because it names no operation |
-| 401 | No trusted caller (the default) | none; not audited |
+| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}`; an event to set aside without source, ID or reason; a call to settle without key, outcome or reason | none; not audited, because it names no operation |
+| 401 | No trusted caller (the default); `authority-lost` | none; without a caller not audited |
 | 403 | The policy denied the operation | none |
-| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed); `event-not-found` | none |
-| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-taken`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
+| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed); `event-not-found`, `call-not-found` | none |
+| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-taken`, `refused-outcome`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
 | 422 | A retry of a FAILED instance whose pinned definition the engine does not hold (`refused-definition`) | none; no row is created |
 | 501 | Pause | none |
 | 503 | The policy decision is ERROR; the audit trail cannot record the attempt; or the registry is unavailable (the same key may be repeated) | none for the first two |
 
 ### 11.5 Idempotency
 
-- A mutating call (cancel, retry, recover, set-aside-event and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
-- The key identifies one request: its operation and its instance, and for an event also its source, ID and reason. The same key with another request is 409 `key-reused`.
+- A mutating call (cancel, retry, recover, set-aside-event, resolve-effect and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
+- The key identifies one request: its operation and its instance, for an event also its source, ID and reason, and for a call its key, outcome and reason. The same key with another request is 409 `key-reused`.
 - The key is reserved in `task.operation_request` before the operation runs. A repeat of a completed request returns the stored status and body, and writes an audit event with outcome `replayed`. A repeat while the first call is still running is 409 `in-progress`.
 - A call that is refused or fails releases its reservation, so the key can be used again. A call that completes stores its response and is never changed again.
 - Pause does not store its response, because 501 is not a success.
@@ -1008,9 +1027,9 @@ Every attempt writes events through the trail (WP-111), with the operator as act
 
 1. `policy.decision`: written by the policy enforcement point (through the shared audit sink) for every decision, including the recovery rule's decision when it applies. Its version stamps carry the policy id and the policy-set version.
 2. `operation.attempt`: written before any change, with `oa.outcome` `allowed`, `denied` or `error`, and the same stamps. If it cannot be written, the call is 503 and nothing changes.
-3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `event-set-aside`, `already-set-aside`, `event-not-found`, `refused-taken`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
+3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `event-set-aside`, `already-set-aside`, `event-not-found`, `refused-taken`, `call-settled`, `already-settled`, `call-not-found`, `refused-outcome`, `authority-lost`, `authority-unavailable`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
 
-Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. An event to set aside is named by `event.source` and `event.id`. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
+Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. An event to set aside is named by `event.source` and `event.id`, a call to settle by `call.key` and `call.outcome`. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
 
 ### 11.7 Operations writes that the history and outbox record
 

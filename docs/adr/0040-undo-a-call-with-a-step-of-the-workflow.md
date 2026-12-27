@@ -29,7 +29,7 @@ A workflow charges a customer, and then it cannot ship. A step in a `catch` pays
 - An undo that could not be sent counts as unknown and not as refused, because a refusal is final. It is repeated within `replay-window`. Without one, somebody has to look.
 - An undo holds two database connections while its service works, one for each of the two effects. The check at the start counts both.
 - Nothing is undone by itself. If a workflow is cancelled or fails without such a step, what it did stays done. While an undo is open, a cancellation stops it, and `unresolvedCalls` shows it.
-- Closing an entry by hand needs the operator interface of WP-108, as for unknown outcomes. That one accepts only running instances so far, so for an ended workflow the entry stays.
+- An operator closes an entry by hand, also after the end of the workflow ([ADR 0047](0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md)).
 
 ## Alternatives not taken
 

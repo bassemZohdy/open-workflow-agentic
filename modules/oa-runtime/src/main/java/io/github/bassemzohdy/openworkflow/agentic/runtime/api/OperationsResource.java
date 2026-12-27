@@ -1,9 +1,11 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.api;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.CallerAuthority;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.CallerContext;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.CallerContextResolver;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.api.problem.ProblemException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectSettlement;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.operations.InstanceOperations;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.operations.InstanceOperations.Operation;
 import jakarta.inject.Inject;
@@ -27,7 +29,7 @@ import jakarta.ws.rs.HeaderParam;
  * <ul>
  *   <li>{@code GET /operations/instances/{id}}: inspect (read-only).</li>
  *   <li>{@code POST .../cancel}, {@code .../retry}, {@code .../pause}, {@code .../recover},
- *       {@code .../events/set-aside}: mutating. They need an
+ *       {@code .../events/set-aside}, {@code .../calls/settle}: mutating. They need an
  *       {@code Idempotency-Key} header (400 without it). A repeat of the same request returns the stored response.
  *       The same key for another request is 409.</li>
  * </ul>
@@ -98,6 +100,23 @@ public class OperationsResource {
         }
         return answer(operations.setAside(new InstanceOperations.UnusedEvent(request.source(), request.id(), request.reason()),
                 caller, parseId(id), key));
+    }
+
+    /** The call to settle, by the key that the inspection shows, and {@code done}, {@code not-done} or {@code undone}. */
+    public record SettleRequest(String key, String outcome, String reason) {
+    }
+
+    @POST
+    @Path("/calls/settle")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response settle(@Context HttpHeaders headers, @PathParam("id") String id,
+                           @HeaderParam(HEADER_IDEMPOTENCY_KEY) String key, SettleRequest request) {
+        CallerAuthority who = callers.resolveAuthority(headers);
+        if (request == null) {
+            throw new ProblemException(Response.Status.BAD_REQUEST, "a JSON object with key, outcome and reason is required");
+        }
+        return answer(operations.settle(new InstanceOperations.OpenCall(request.key(),
+                EffectSettlement.Finding.of(request.outcome()).orElse(null), request.reason(), who), parseId(id), key));
     }
 
     private Response run(Operation operation, HttpHeaders headers, String id, String key) {

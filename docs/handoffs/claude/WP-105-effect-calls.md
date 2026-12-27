@@ -23,11 +23,13 @@ but no workflow step used it, so a service could be asked twice for the same thi
 
 - With an approved step the application does not start if the HTTP client repeats requests by itself. A named client does by default.
 
-## For the operator interface (WP-108, pull request 149)
+## The operator interface (WP-108)
+
+`EffectSettlement` is the way in for operators since ADR 0047. Before, only this was there:
 
 The effects are bound to their instance (`effect.audit_scope`), and an unknown outcome is in `effect.manual_resolution`, as
-`ManualEffectOperations` expects it. The step looks at the ledger every 5 seconds and goes on with a recorded outcome. Neither side has
-to change for that. It has not been tried together.
+`ManualEffectOperations` expects it. The step looks at the ledger every 5 seconds and goes on with a recorded outcome. Pull request 149
+is not used.
 
 ## Checked
 

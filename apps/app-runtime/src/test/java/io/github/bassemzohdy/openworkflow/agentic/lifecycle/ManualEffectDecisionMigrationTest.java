@@ -7,10 +7,11 @@ import java.sql.*;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 
-/** Private V80 proposal rehearsal only; neither Flyway activation nor a production operator route. */
+/** The draft V80 on a database from before V77.27, and that migration, which has replaced it. */
 class ManualEffectDecisionMigrationTest {
+    static final String BEFORE="77.26";
     ResourceTaskAllocationMigrationTest support;
-    @BeforeEach void create() throws Exception {support=new ResourceTaskAllocationMigrationTest();support.create();support.apply();}
+    @BeforeEach void create() throws Exception {support=new ResourceTaskAllocationMigrationTest();support.db=new Database();support.db.migrate(BEFORE);}
     @AfterEach void drop() throws Exception {if(support!=null)support.close();}
 
     static String proposal() throws Exception {
@@ -32,7 +33,7 @@ class ManualEffectDecisionMigrationTest {
             where c.oid in ('effect.manual_decision'::regclass,'effect.manual_decision_applied'::regclass)
               and a.grantee=0 and a.privilege_type in ('INSERT','UPDATE','DELETE','TRUNCATE')
             """));
-        support.db.flyway(null).validate();assertEquals(0,support.db.flyway(null).info().pending().length);
+        support.db.flyway(BEFORE).validate();assertEquals(0,support.db.flyway(BEFORE).info().pending().length);
     }
 
     @Test void conflictingObjectRollsBackTheWholeProposalWithoutChangingAppliedHistory() throws Exception {
@@ -42,5 +43,17 @@ class ManualEffectDecisionMigrationTest {
         assertEquals(before,support.checksums());
         assertEquals("0",support.value("select count(*)::text from pg_proc where oid=to_regprocedure('effect.manual_decision_insert_guard()')"));
         assertEquals("0",support.value("select count(*)::text from pg_class where oid=to_regclass('effect.manual_decision_applied')"));
+    }
+
+    @Test void theMigrationAddsTheTablesToADatabaseInUse() throws Exception {
+        execute(support.db.owner,"""
+            insert into task.operation_request(tenant,idempotency_key,operation,instance_id,operator_kind,operator_id,fingerprint,state)
+            values('t','k','SET_ASIDE_EVENT','01J0000000000000000000000A','USER','u',repeat('a',64),'PENDING')""");
+        support.db.migrate("77.27");
+        support.db.flyway("77.27").validate();
+        assertEquals("1",support.value("select count(*)::text from task.operation_request"));
+        assertEquals("0",support.value("select count(*)::text from effect.manual_decision"));
+        execute(support.db.owner,"update task.operation_request set operation='RESOLVE_EFFECT'");
+        assertEquals("23514",assertThrows(SQLException.class,()->execute(support.db.owner,"update task.operation_request set operation='OTHER'")).getSQLState());
     }
 }

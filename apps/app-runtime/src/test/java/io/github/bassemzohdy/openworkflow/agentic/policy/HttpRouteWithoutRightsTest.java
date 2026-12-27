@@ -51,7 +51,9 @@ class HttpRouteWithoutRightsTest {
             Map.entry("POST /operations/instances/" + ID + "/recover", ""),
             Map.entry("POST /operations/instances/" + ID + "/retry", ""),
             Map.entry("POST /operations/instances/" + ID + "/events/set-aside",
-                    "{\"source\":\"urn:test\",\"id\":\"e1\",\"reason\":\"not needed\"}")));
+                    "{\"source\":\"urn:test\",\"id\":\"e1\",\"reason\":\"not needed\"}"),
+            Map.entry("POST /operations/instances/" + ID + "/calls/settle",
+                    "{\"key\":\"k1\",\"outcome\":\"done\",\"reason\":\"looked up\"}")));
 
     @Test
     void aCallerWithoutRightsMayDoNothing() throws Exception {

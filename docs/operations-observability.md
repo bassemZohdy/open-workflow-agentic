@@ -147,7 +147,9 @@ service. The runtime needs no restart.
 
 The connection broke or the process stopped during a call through the effect ledger. If the service recognizes a repeated key, the
 step repeats the call by itself, and the outcome `confirmed` follows. Otherwise the step waits until somebody has found out at the
-service what happened. Do not start the workflow again: that would make the call with another key.
+service what happened. Look up the key of the call under `unresolvedCalls` in the operator view, ask the service about it, and
+[record the outcome](lifecycle.md#settle-a-call). This also works after the workflow has ended. Do not start the workflow again: that
+would make the call with another key.
 
 <a id="effect-not-undone"></a>
 ### A service refused to undo a call
@@ -155,7 +157,7 @@ service what happened. Do not start the workflow again: that would make the call
 A workflow had to take back what an earlier call did, for example to pay money back, and the service answered with one of its
 `rejected-statuses`. The platform does not try again. The earlier call still counts as done. The log names the workflow, and the operator
 view of the workflow lists the call under `unresolvedCalls`, also after the workflow has ended. Somebody has to settle it with
-the service.
+the service, and then [record](lifecycle.md#settle-a-call) that it is `undone`.
 
 <a id="scheduled-start-failed"></a>
 ### A schedule did not start its workflow

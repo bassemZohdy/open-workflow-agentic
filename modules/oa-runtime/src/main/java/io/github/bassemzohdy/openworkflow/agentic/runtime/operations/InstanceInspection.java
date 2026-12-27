@@ -224,20 +224,27 @@ public class InstanceInspection {
 
     /**
      * Calls through the effect ledger that somebody has to look at, also after the end of the workflow: nobody knows whether
-     * they were done, or they were done and the service refused to undo them. The latest ones, oldest first.
+     * they were done, or they were done and the service refused to undo them. After the end of the workflow, a call that a
+     * process did not finish belongs to them as well. The latest ones, oldest first. {@code key} is what the service got with
+     * the call.
      */
     public List<Map<String, Object>> unresolvedCalls(String tenant, String instanceId) {
         return Transactions.inTransaction(dataSource, connection -> {
             List<Map<String, Object>> calls = new ArrayList<>();
             try (PreparedStatement select = connection.prepareStatement("""
                     select * from (
-                        select l.node_id, l.target, l.state, m.first_seen, u.compensation_node
+                        select l.node_id, l.target, l.state, l.idempotency_key, u.compensation_node,
+                               coalesce(m.first_seen, l.recorded_at) as since
                           from effect.audit_scope a join effect.ledger l using (thread_name, node_id, idempotency_key)
-                          join effect.manual_resolution m using (thread_name, node_id, idempotency_key)
-                          left join effect.compensation u using (thread_name, node_id, idempotency_key)
-                         where a.tenant = ? and a.registry_instance_id = ? and m.closed_at is null
-                         order by m.first_seen desc, l.node_id limit ?) latest
-                     order by first_seen, node_id
+                          join task.instance i on i.id = a.registry_instance_id
+                          left join effect.manual_resolution m on m.thread_name = l.thread_name and m.node_id = l.node_id
+                               and m.idempotency_key = l.idempotency_key and m.closed_at is null
+                          left join effect.compensation u on u.thread_name = l.thread_name and u.node_id = l.node_id
+                               and u.idempotency_key = l.idempotency_key
+                         where a.tenant = ? and a.registry_instance_id = ? and (m.first_seen is not null
+                               or l.state = 'INTENDED' and l.attempted and i.status in ('COMPLETED', 'FAILED', 'CANCELLED'))
+                         order by since desc, l.node_id limit ?) latest
+                     order by since, node_id
                     """)) {
                 select.setString(1, tenant);
                 select.setString(2, instanceId);
@@ -246,10 +253,11 @@ public class InstanceInspection {
                     while (rs.next()) {
                         Map<String, Object> call = new LinkedHashMap<>();
                         call.put("step", rs.getString("node_id"));
+                        call.put("key", rs.getString("idempotency_key"));
                         call.put("target", rs.getString("target"));
                         call.put("problem", rs.getString("state").equals("INTENDED") ? "outcome unknown" : "not undone");
                         call.put("undoneBy", rs.getString("compensation_node"));
-                        call.put("since", text(instant(rs.getTimestamp("first_seen"))));
+                        call.put("since", text(instant(rs.getTimestamp("since"))));
                         calls.add(call);
                     }
                 }

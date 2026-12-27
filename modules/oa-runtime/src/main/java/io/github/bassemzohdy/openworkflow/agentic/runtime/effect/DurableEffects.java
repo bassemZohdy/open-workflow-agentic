@@ -38,9 +38,9 @@ public class DurableEffects {
     private static final Logger LOG = Logger.getLogger(DurableEffects.class);
     /** The most facts that one effect can have in the audit trail. */
     static final int MAX_FACTS = 128;
-    private static final String METRIC = "agentic.effects.outcomes";
+    static final String METRIC = "agentic.effects.outcomes";
     /** Somebody has to take back what a call did, because the service refused to. */
-    private static final String NOT_UNDONE = "not_undone";
+    static final String NOT_UNDONE = "not_undone";
     private static final List<String> OUTCOMES = List.of("confirmed", "failed", "unknown", "compensated", NOT_UNDONE);
     private final JdbcEffectLedger ledger;
     private final Clock clock;
