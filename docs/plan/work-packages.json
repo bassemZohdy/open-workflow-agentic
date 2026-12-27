@@ -1277,14 +1277,14 @@
           "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest).",
           "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on.",
           "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step.",
-          "The time limits of steps, groups and retries keep their end across restarts if they are longer than a minute (V77.29, TimeLimits); an interrupted step still gets a minute."
+          "The time limits of steps, groups and retries keep their end across restarts if they are longer than a minute (V77.29, TimeLimits); an interrupted step still gets a minute.",
+          "Replicas of two builds on one database (tools/try_rolling_release.py). A version from before V77.24 does not record the holder of a workflow and must not run beside a later one: the check fails with c4e1bdb."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
           "Duplicate timer delivery harmless"
         ],
         "remaining_tasks": [
-          "Verify a mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow. The rights of the role of a deployment are in deploy/runtime-role.md.",
           "Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.",
           "Verify the capacity of a cluster under load, on several machines.",
           "Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md."
@@ -1361,7 +1361,8 @@
           "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java",
           "modules/oa-runtime/src/main/resources/db/migration/V77_28__pause.sql",
           "modules/oa-runtime/src/main/resources/db/migration/V77_29__time_limit.sql",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/LongPauseTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/LongPauseTest.java",
+          "tools/try_rolling_release.py"
         ]
       }
     },
@@ -2041,7 +2042,8 @@
           "Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.",
           "Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.",
           "Upgrade with running workflows, tried once by hand from c4e1bdb to the present version with the packaged application (docs/lifecycle.md, 9.23): all seven go on after a kill of the old version. No automated test covers it.",
-          "A running workflow goes on only with the approvals that its calls had when it began (V77.30, ADR 0048)."
+          "A running workflow goes on only with the approvals that its calls had when it began (V77.30, ADR 0048).",
+          "Rolling release of two builds: tools/try_rolling_release.py replaces two replicas of an earlier version by the present one while 21 workflows run, and checks their calls. It passes from d477e80, with a stop and with a kill (docs/lifecycle.md, 9.22)."
         ],
         "completed_deliverables": [
           "Every lookup, resume, cancel and recovery validates the instance's pinned definition id/version",
@@ -2050,7 +2052,7 @@
         "remaining_tasks": [
           "Pin prompt, model, tool and policy versions, and the remaining configuration, to each instance. The approvals of calls are held (ADR 0048).",
           "Automate T14, which also needs pinned models and configuration.",
-          "Prove a rolling release in which replicas of different builds run at the same time. RollingReleaseTest covers replicas of one build with different definitions."
+          "Decide whether the CI runs tools/try_rolling_release.py, and against which released version. Until then it is run by hand before a release."
         ],
         "evidence": [
           "docs/lifecycle.md",
@@ -2059,7 +2061,8 @@
           "docs/handoffs/claude/WP-302-definition-content.md",
           "docs/adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/ApprovalRolloutTest.java",
-          "modules/oa-runtime/src/main/resources/db/migration/V77_30__running_approvals.sql"
+          "modules/oa-runtime/src/main/resources/db/migration/V77_30__running_approvals.sql",
+          "tools/try_rolling_release.py"
         ]
       }
     },

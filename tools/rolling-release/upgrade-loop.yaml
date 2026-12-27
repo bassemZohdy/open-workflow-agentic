@@ -1,0 +1,21 @@
+document: { dsl: '1.0.0', namespace: upgrade, name: loop, version: '1.0.0' }
+do:
+  - each:
+      for: { each: item, in: '${ ["a","b","c"] }' }
+      do:
+        - visit:
+            call: http
+            with: { method: post, endpoint: { uri: '${ $workflow.input.service + "visit-" + $item }' }, body: {} }
+  - together:
+      fork:
+        branches:
+          - left:
+              do:
+                - l:
+                    call: http
+                    with: { method: post, endpoint: { uri: '${ $workflow.input.service + "left" }' }, body: {} }
+          - right:
+              do:
+                - r:
+                    call: http
+                    with: { method: post, endpoint: { uri: '${ $workflow.input.service + "right" }' }, body: {} }
