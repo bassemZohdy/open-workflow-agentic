@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.WorkflowContext;
 import io.serverlessworkflow.impl.events.EventRegistration;
@@ -81,6 +82,11 @@ public final class WaitingStep {
     /** Whether its time limit leaves no time to wake it. The workflow goes on without an answer, or soon will. */
     public boolean isTooLate() {
         return limit != null && limit.wake() - System.nanoTime() < 0;
+    }
+
+    /** Whether its time limit is too short to wake it at all. After a restart the time can have passed before. */
+    public boolean neverHadTime() {
+        return isTooLate() && !(workflow.instance() instanceof RestoredWorkflowInstance);
     }
 
     /** By when the checkpoint has to be over, for a step with a time limit. */

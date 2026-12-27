@@ -152,7 +152,7 @@ public class HumanTaskWaits {
     private void forget(Step step) {
         waiting.release(step.waiting);
         steps.remove(step.waiting);
-        if (step.task == null && !step.done && step.retry.failures() == 0 && step.waiting.isTooLate()) {
+        if (step.task == null && !step.done && step.retry.failures() == 0 && step.waiting.neverHadTime()) {
             WorkflowLog.aboutEngine(step.waiting.workflow().instanceData().id(), step.waiting.task().position().jsonPointer(),
                     () -> LOG.warnf("%s asked nobody: a step that waits for a person needs a time limit well above "
                             + "agentic.persistence.commit-timeout", step.waiting));

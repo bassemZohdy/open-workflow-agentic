@@ -503,7 +503,7 @@ A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own
 1. **Two nodes may restore one live instance.** A node that restarts restores every instance in the Flow tables, including one another node is still running. The reconciler's locks do not prevent this. The fix is a lease held by the running node, which is WP-109 (failover). Single-node resume is the only case verified.
 2. **Unregistered engine instances are reported, not cancelled.** An engine instance carries no tenant or idempotency key, so cancelling it by its input could cancel another tenant's identical request.
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
-4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition, only at the end of a `wait` step. If a parallel branch waited for somebody before the `wait` began, the deadline of that branch counts. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
+4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition, only at the end of a `wait` step. If a parallel branch waited for somebody before the `wait` began, the deadline of that branch counts. Flow enforces those of the steps, also after a restart (9.16). For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
 6. **An interrupted start is not always repeated.** For a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
@@ -559,6 +559,7 @@ After a restart:
 - No completed step runs again. The step that was running runs again and keeps its number, which is part of the identity of its waits and calls.
 - A loop goes on in its pass, and a retried `try` in its attempt.
 - A `wait` ends when it would have ended without the restart (V77.28, `task.pause`). Its end is recorded before it begins. If it passed meanwhile, the workflow goes on at once. `RecordedWaitExecutor` runs each `wait` for this. A `wait` that began before the upgrade has no record and begins again once.
+- A time limit of more than a minute ends when it would have ended without the restart (V77.29, 9.16).
 - A failure that the workflow handled stays a failure (V77.19, `task.handled_failure`; [ADR 0035](adr/0035-record-a-failure-before-the-workflow-handles-it.md)). It is recorded before the first step of the `catch` starts, and the time of the next attempt before the delay. So the failed step does not run again, the handling goes on where it was, `retry` counts all attempts, and only the rest of the delay is left. `RecordedTryExecutor` runs each `try` for this. It also gives the error the name `error` if `catch.as` is missing, as the DSL says.
 - Parallel branches first return to their places one after another. Only then does the next step run. So a condition around a running step sees the context of its own time.
 - A suspended workflow stays suspended. The metadata of the workflow is kept.
@@ -633,7 +634,15 @@ Every step can have a time limit, also a group, that is a step with steps inside
 
 Flow waits for its listeners before it runs a step, and again when the step has ended. `TimeLimitGuard` is among the first of them, and it never answers if the time of the step or of a group around it is over. So a step does not begin, or its end is not recorded, and the other listeners do not hear of it. The answer to a late call is dropped even before `export`. The log names the step and the one whose time is over: with INFO if the step did not begin, and with WARN if its result does not count, because then its effect has probably happened. This also holds for groups inside groups, for the next pass of a loop, for each branch of a `fork`, and for the steps of a `catch` when all attempts together are out of time.
 
-The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
+The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step at the same time. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time.
+
+**After a restart** Flow alone begins each time limit again. With a release every day, "ask again after two days" would never happen. `TimeLimits` therefore gives each running step one end, which the timer of Flow, the guard and the waits for events (12.3) all use:
+
+- A limit of more than a minute keeps its end, for a step or a group (`timeout`) and for all attempts of a `try` together (`retry.limit.duration`). The end is recorded before the step begins (V77.29, `task.time_limit`). The time goes on while the application is down.
+- If it is over by then, or nearly, the step still gets a minute. A call that the restart interrupted is made again, and without time for it each release could make workflows fail.
+- A step that waits for an event or a person does not get this minute, because there is nothing to repeat: the workflow goes on at once as after every time limit, and nobody is asked again for a moment. There is one exception. If a person had rejected in time and the workflow does not know it yet, the step waits for that, so that the rejection stops the workflow.
+- A limit of up to a minute, and that of a single attempt (`retry.limit.attempt.duration`), begin again.
+- A step that began before the upgrade has no record. Its limit begins again once.
 
 After a time limit, and after the delay of a retry, Flow goes on in the only timer thread of the JVM. While a listener worked there, for example on a checkpoint, no other time limit in the process could end. `TimerThreadGuard`, also among the first listeners, lets the workflow go on in a thread of the application. It also gives the timer thread the class loader of the application, because the work that comes from there keeps it. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart.
 
@@ -644,7 +653,7 @@ Limits:
 - **`export` of a late step that is not a call**, such as `listen` or `run`, still changes the context.
 - **Sub-workflows** are not reached (9.9, item 9).
 
-Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
+Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, `RepeatedStepsRestoreTest.aTimeLimitGoesOnAfterARestart` and `HumanTaskRestartTest` restart workflows during a long limit, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
 
 ### 9.17 The time limit of a whole workflow
 
@@ -1438,7 +1447,8 @@ therefore keeps the end of each limit free:
   telling anyone.
 
 So give a waiting step a limit of several seconds at least, better a minute. With one
-second or less it never gets an event. After a restart the time limit starts again.
+second or less it never gets an event. A limit of more than a minute goes on during a
+restart; a shorter one starts again (9.16).
 
 Steps that wait for people keep the whole `agentic.persistence.commit-timeout` free.
 

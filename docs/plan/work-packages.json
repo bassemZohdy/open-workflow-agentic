@@ -1276,7 +1276,8 @@
           "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).",
           "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest).",
           "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on.",
-          "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step."
+          "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step.",
+          "The time limits of steps, groups and retries keep their end across restarts if they are longer than a minute (V77.29, TimeLimits); an interrupted step still gets a minute."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
@@ -1359,6 +1360,7 @@
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java",
           "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java",
           "modules/oa-runtime/src/main/resources/db/migration/V77_28__pause.sql",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_29__time_limit.sql",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/LongPauseTest.java"
         ]
       }

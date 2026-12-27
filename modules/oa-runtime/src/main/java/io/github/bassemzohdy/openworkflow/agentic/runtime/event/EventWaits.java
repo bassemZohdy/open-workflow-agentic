@@ -332,7 +332,7 @@ public class EventWaits {
     private void leave(Step step) {
         waiting.release(step.waiting);
         steps.remove(step.waiting);
-        if (!step.known && step.retry.failures() == 0 && step.waiting.isTooLate()) {
+        if (!step.known && step.retry.failures() == 0 && step.waiting.neverHadTime()) {
             warn(step, "short", "gave up before it could get an event: a step that waits for received events needs a time "
                     + "limit well above one second");
         }

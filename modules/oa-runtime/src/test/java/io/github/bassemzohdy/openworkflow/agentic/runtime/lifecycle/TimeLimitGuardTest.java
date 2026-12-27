@@ -4,16 +4,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.EngineRecords;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RecordedTries;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.TimeLimits;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
+import io.serverlessworkflow.impl.WorkflowContextData;
+import io.serverlessworkflow.impl.WorkflowError;
 import io.serverlessworkflow.impl.WorkflowModel;
 import io.serverlessworkflow.impl.lifecycle.TaskCompletedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskRetriedEvent;
 import io.serverlessworkflow.impl.lifecycle.TaskStartedEvent;
 import io.serverlessworkflow.impl.lifecycle.WorkflowExecutionCompletableListener;
 import java.lang.ref.WeakReference;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -111,9 +117,28 @@ class TimeLimitGuardTest {
         }
     }
 
+    private static final class NoRecords implements EngineRecords {
+        @Override
+        public CompletableFuture<Void> failureHandled(WorkflowContextData workflow, TaskContextData attempted, int attempt,
+                WorkflowError error, Instant nextAttempt) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+            return CompletableFuture.completedFuture(end);
+        }
+
+        @Override
+        public CompletableFuture<Void> timeLimitBegins(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind,
+                Instant end) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
     private void start(String steps) {
-        application = WorkflowApplication.builder().disableLifeCycleCEPublishing().disableStatusChangePublishing()
-                .withListener(new Other()).withListener(new Recorded()).build();
+        application = RecordedTries.applyTo(WorkflowApplication.builder(), new NoRecords()).disableLifeCycleCEPublishing()
+                .disableStatusChangePublishing().withListener(new Other()).withListener(new Recorded()).build();
         try {
             result = application.workflowDefinition(WorkflowReader.readWorkflowFromString("""
                     document: { dsl: '1.0.0', namespace: test, name: limits, version: '1.0.0' }

@@ -112,6 +112,12 @@ public class EngineStateWriter extends JpaInstanceWriter implements EngineRecord
     }
 
     @Override
+    public CompletableFuture<Void> timeLimitBegins(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind,
+            Instant end) {
+        return doTransaction(__ -> records.writeTimeLimit(workflow, step, kind, end), workflow);
+    }
+
+    @Override
     public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
         var recorded = new AtomicReference<Instant>();
         return doTransaction(__ -> recorded.set(records.writePause(workflow, pause, end)), workflow)

@@ -1,15 +1,14 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.event;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.TimeLimits;
 import io.serverlessworkflow.api.types.RetryLimit;
 import io.serverlessworkflow.api.types.RetryPolicy;
 import io.serverlessworkflow.api.types.TryTask;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.WorkflowContext;
-import io.serverlessworkflow.impl.WorkflowUtils;
 import io.serverlessworkflow.impl.events.TypeEventRegistration;
 import io.serverlessworkflow.impl.executors.TaskExecutorHelper;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -26,8 +25,6 @@ public final class WaitingSteps {
 
     /** The most steps that one process holds. */
     public static final int MOST = 100_000;
-
-    private static final Duration FOREVER = Duration.ofDays(36_500);
 
     record Key(String application, String engine, String namespace, String definition, String version, String position,
                int iteration) {
@@ -132,24 +129,22 @@ public final class WaitingSteps {
     }
 
     /**
-     * Null without a time limit. The engine gives a step up by its own timeout and by those of the steps around it. It starts
-     * each timer later than the time used here.
+     * Null without a time limit. The engine gives a step up by its own timeout and by those of the steps around it, at the
+     * same times.
      */
     private WaitingStep.Limit limit(WorkflowContext workflow, TaskContext listen) {
+        long now = System.nanoTime();
         Duration wake = null;
         Duration end = null;
         for (TaskContext step = listen; step != null; step = step.parent().orElse(null)) {
-            var timeout = WorkflowUtils.getTaskTimeout(workflow.definition().application(),
-                    workflow.definition().workflow(), step.task());
+            var timeout = TimeLimits.ofStep(workflow, step);
             if (timeout.isPresent()) {
-                Duration most = shorter(timeout.get().apply(workflow, step, step.rawInput()), FOREVER);
-                Duration left = most.minus(Duration.between(step.startedAt(), Instant.now()));
-                Duration leftToWake = left.minus(reserve.apply(most));
+                Duration left = Duration.ofNanos(timeout.get().nanoTime() - now);
+                Duration leftToWake = left.minus(reserve.apply(timeout.get().limit()));
                 end = end == null ? left : shorter(end, left);
                 wake = wake == null ? leftToWake : shorter(wake, leftToWake);
             }
         }
-        long now = System.nanoTime();
         return end == null ? null : new WaitingStep.Limit(now + wake.toNanos(), now + end.toNanos());
     }
 

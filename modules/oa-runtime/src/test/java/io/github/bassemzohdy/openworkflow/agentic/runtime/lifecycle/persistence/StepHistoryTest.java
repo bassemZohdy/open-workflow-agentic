@@ -46,6 +46,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -739,7 +740,13 @@ class StepHistoryTest {
             return done();
         }
 
-        /** RepeatedStepsRestoreTest checks the records of pauses. */
+        /** RepeatedStepsRestoreTest checks these records, and those of pauses. */
+        @Override
+        public CompletableFuture<Void> timeLimitBegins(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind,
+                Instant end) {
+            return done();
+        }
+
         @Override
         public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
             return CompletableFuture.completedFuture(end);
@@ -873,7 +880,8 @@ class StepHistoryTest {
             var input = application.modelFactory().fromAny(Map.of("path", "", "broken", broken));
             workflow = status == null ? pinned.instance(input) : RestoredWorkflowInstance.of(pinned,
                     new PersistenceWorkflowInfo("crashed", Instant.now(), input, status,
-                            new StepHistory(recorded.steps(), recorded.failures(), () -> waits), Map.of()));
+                            new StepHistory(recorded.steps(), recorded.failures(), List.of(),
+                                    () -> new StepHistory.Waits(waits, Set.of())), Map.of()));
             if (workflow instanceof RestoredWorkflowInstance restored) {
                 restored.prepare();
             }
@@ -1295,7 +1303,8 @@ class StepHistoryTest {
     @Test
     void anInstanceThatAsksByPositionAloneFailsInsteadOfRunningStepsAgain() {
         var history = new StepHistory(List.of(new Step("do/0/ask", 1, List.of(), false, true, 1,
-                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), List.of(), Map::of);
+                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), List.of(), List.of(),
+                () -> new StepHistory.Waits(Map.of(), Set.of()));
         assertFalse(history.isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> history.remove("do/0/ask"));
     }

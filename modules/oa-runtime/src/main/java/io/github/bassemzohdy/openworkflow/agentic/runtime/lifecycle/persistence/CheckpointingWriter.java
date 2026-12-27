@@ -62,6 +62,10 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter, Eng
     @Override public CompletableFuture<Void> failureHandled(WorkflowContextData w, TaskContextData t, int attempt, WorkflowError error, Instant next) {
         return write(FAILURE_HANDLED, w, t, () -> ((FailureRecords) delegate).failureHandled(w, t, attempt, error, next));
     }
+    @Override public CompletableFuture<Void> timeLimitBegins(WorkflowContextData w, TaskContextData t, TimeLimits.Kind kind,
+            Instant end) {
+        return write(TIME_LIMITED, w, t, () -> ((TimeLimitRecords) delegate).timeLimitBegins(w, t, kind, end));
+    }
     @Override public CompletableFuture<Instant> pauseBegins(WorkflowContextData w, TaskContextData t, Instant end) {
         var recorded = new java.util.concurrent.atomic.AtomicReference<Instant>();
         return write(PAUSE_BEGUN, w, t, () -> ((PauseRecords) delegate).pauseBegins(w, t, end).thenAccept(recorded::set))

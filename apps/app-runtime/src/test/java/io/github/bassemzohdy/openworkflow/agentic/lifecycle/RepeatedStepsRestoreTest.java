@@ -10,16 +10,21 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.EngineRecords;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RecordedTries;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.TimeLimits;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceReader;
 import io.quarkus.test.junit.QuarkusTest;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
 import io.serverlessworkflow.api.types.Workflow;
+import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowApplication;
+import io.serverlessworkflow.impl.WorkflowContext;
 import io.serverlessworkflow.impl.WorkflowDefinition;
 import io.serverlessworkflow.impl.WorkflowInstance;
+import io.serverlessworkflow.impl.lifecycle.TaskStartedEvent;
+import io.serverlessworkflow.impl.lifecycle.WorkflowExecutionCompletableListener;
 import io.serverlessworkflow.impl.persistence.PersistenceInstanceWriter;
 import io.serverlessworkflow.impl.persistence.WorkflowPersistenceListener;
 import jakarta.inject.Inject;
@@ -31,10 +36,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -91,9 +99,9 @@ class RepeatedStepsRestoreTest {
                         }
                     });
             var records = new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { });
-            var builder = WorkflowApplication.builder().withId(id).disableLifeCycleCEPublishing()
+            var builder = RecordedTries.applyTo(WorkflowApplication.builder(), records).withId(id).disableLifeCycleCEPublishing()
                     .disableStatusChangePublishing().withListener(new WorkflowPersistenceListener(records))
-                    .withTaskExecutorFactory(RecordedTries.factory(records));
+                    .withListener(new LimitsAtTheStart());
             application = (guarded ? builder.withListener(new TimeLimitGuard()) : builder).build();
             definition = application.workflowDefinition(workflow);
         }
@@ -111,6 +119,37 @@ class RepeatedStepsRestoreTest {
             application.close();
             gate.close();
         }
+    }
+
+    /** How much time the step "hold", or the step around it, has left when "hold" begins. */
+    private final Map<String, Duration> left = new ConcurrentHashMap<>();
+
+    private final class LimitsAtTheStart implements WorkflowExecutionCompletableListener {
+        @Override
+        public CompletableFuture<?> onTaskStarted(TaskStartedEvent event) {
+            if (event.taskContext().taskName().equals("hold")) {
+                for (var step = (TaskContext) event.taskContext(); step != null; step = step.parent().orElse(null)) {
+                    TimeLimits.ofStep((WorkflowContext) event.workflowContext(), step).or(orOfAllAttempts(step))
+                            .ifPresent(end -> left.put(event.workflowContext().instanceData().id(), end.left()));
+                }
+            }
+            return CompletableFuture.completedFuture(null);
+        }
+
+        private Supplier<Optional<TimeLimits.End>> orOfAllAttempts(TaskContext step) {
+            return () -> TimeLimits.ofRetry(step);
+        }
+    }
+
+    private Duration left(String workflow) throws InterruptedException {
+        for (long end = System.nanoTime() + 10_000_000_000L; !left.containsKey(workflow); Thread.sleep(10)) {
+            assertTrue(System.nanoTime() < end, "the step did not begin");
+        }
+        return left.remove(workflow);
+    }
+
+    private static void assertBetween(Duration least, Duration most, Duration actual) {
+        assertTrue(actual.compareTo(least) >= 0 && actual.compareTo(most) <= 0, () -> least + " <= " + actual + " <= " + most);
     }
 
     private static String newApplication() {
@@ -337,6 +376,96 @@ class RepeatedStepsRestoreTest {
             untilPaused(instance.id(), Instant.now());
             untilPaused(instance.id(), Instant.now().plus(Duration.ofHours(1))); // Later than the first one can end.
             instance.cancel();
+        }
+    }
+
+    /** A restart gives a step no more time, but one that has to go on gets at least a minute for that. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "hold: { wait: PT3H, timeout: { after: PT1H } }",
+            "group: { do: [ set: { set: { a: 1 } }, hold: { wait: PT3H } ], timeout: { after: PT1H } }",
+            "loop: { for: { in: '${ [1, 2] }' }, do: [ hold: { wait: PT3H } ], timeout: { after: PT1H } }",
+            "branches: { fork: { branches: [ hold: { wait: PT3H } ] }, timeout: { after: PT1H } }",
+            "attempts: { try: [ hold: { wait: PT3H } ], catch: { retry: { limit: { duration: PT1H } } } }",
+            "attempts: { try: [ hold: { wait: PT3H } ], catch: { do: [ set: { set: { a: 1 } } ] }, timeout: { after: PT1H } }"})
+    void aTimeLimitGoesOnAfterARestart(String step) throws Exception {
+        Workflow workflow = workflowWith(step);
+        String application = newApplication();
+        String id;
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            var instance = process.definition.instance(Map.of());
+            id = instance.id();
+            instance.start();
+            assertBetween(Duration.ofMinutes(59), Duration.ofHours(1), left(id));
+        }
+        assertEquals(1, earlier(id, "30 minutes"));
+        for (int restart = 0; restart < 2; restart++) { // The second one does not begin with the time that was left at the first.
+            try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+                reader.find(process.definition, id).orElseThrow().start();
+                assertBetween(Duration.ofMinutes(29), Duration.ofMinutes(30), left(id));
+            }
+        }
+        assertEquals(1, earlier(id, "40 minutes"));
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            var instance = reader.find(process.definition, id).orElseThrow();
+            instance.start();
+            assertBetween(Duration.ofSeconds(50), Duration.ofMinutes(1), left(id));
+        }
+        assertEquals(1, earlier(id, "0 minutes"), "the record stays as it was");
+    }
+
+    private static Workflow workflowWith(String step) throws Exception {
+        return WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: limited, version: '1.0.0' }
+                do:
+                  - %s
+                """.formatted(step), WorkflowFormat.YAML);
+    }
+
+    private int earlier(String workflow, String interval) throws SQLException {
+        return update("update task.time_limit set ends_at = ends_at - ?::interval where workflow_id = ?", interval, workflow);
+    }
+
+    /** Nothing is made again, so its time is over at once if it ended while no process ran. */
+    @Test
+    void aStepThatOnlyWaitsEndsAtItsTime() throws Exception {
+        Workflow workflow = workflowWith("""
+                ask:
+                      try: [ hold: { listen: { to: { one: { with: { type: never } } } }, timeout: { after: PT1H } } ]
+                      catch: { errors: { with: { status: 408 } }, do: [ give-up: { set: { path: late } } ] }""");
+        String application = newApplication();
+        String id;
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            var instance = process.definition.instance(Map.of());
+            id = instance.id();
+            instance.start();
+            left(id);
+        }
+        assertEquals(1, earlier(id, "61 minutes"));
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            assertEquals("late", process.run(reader.find(process.definition, id).orElseThrow()));
+        }
+    }
+
+    /** A step that ended leaves no time limit for its next run, and a short limit is not worth a record. */
+    @Test
+    void onlyALongTimeLimitOfARunningStepIsRecorded() throws Exception {
+        Workflow workflow = workflowWith("""
+                group: { do: [ set: { set: { path: '${ (.path // "") + "g" }' } } ], timeout: { after: PT1H } }
+                  - again: { switch: [ once: { when: '${ .path == "g" }', then: group }, done: { then: short } ] }
+                  - short: { do: [ hold: { wait: PT3H } ], timeout: { after: PT1M } }""");
+        String application = newApplication();
+        String id;
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            var instance = process.definition.instance(Map.of());
+            id = instance.id();
+            instance.start();
+            assertBetween(Duration.ofSeconds(50), Duration.ofMinutes(1), left(id));
+            assertEquals(0, earlier(id, "0 minutes"));
+        }
+        try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+            reader.find(process.definition, id).orElseThrow().start();
+            assertBetween(Duration.ofSeconds(50), Duration.ofMinutes(1), left(id));
         }
     }
 

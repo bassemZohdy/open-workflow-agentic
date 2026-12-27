@@ -64,6 +64,8 @@ class CheckpointingWriterTest {
                 if (method.getName().equals("close")) continue;
                 Object[] args = method.getDeclaringClass() == FailureRecords.class
                         ? new Object[]{workflow, task, 0, WorkflowError.error("https://example.com/test", 503).build(), null}
+                        : method.getDeclaringClass() == TimeLimitRecords.class
+                                ? new Object[]{workflow, task, TimeLimits.Kind.STEP, java.time.Instant.now()}
                         : method.getDeclaringClass() == PauseRecords.class ? new Object[]{workflow, task, java.time.Instant.now()}
                         : method.getParameterCount() == 1 ? new Object[]{workflow}
                         : new Object[]{workflow, method.getParameterTypes()[1] == Throwable.class ? failure : task};
@@ -86,7 +88,7 @@ class CheckpointingWriterTest {
                 assertEquals(taskOperation ? 7 : 0, checkpoint.iteration());
             }
             assertEquals(EnumSet.allOf(PersistenceCommitGate.Operation.class), EnumSet.copyOf(operations));
-            assertEquals(11, operations.size());
+            assertEquals(12, operations.size());
             writer.close(); assertEquals("close", called.getLast());
         }
     }

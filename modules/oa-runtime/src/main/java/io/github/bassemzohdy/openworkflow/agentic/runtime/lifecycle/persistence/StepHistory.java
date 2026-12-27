@@ -142,6 +142,23 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
         }
     }
 
+    /**
+     * When the time of a run is over.
+     *
+     * @param around the lists around the step. With others the record is of an earlier run.
+     */
+    record TimeLimit(String position, TimeLimits.Kind kind, List<Scope> around, Instant end) {
+    }
+
+    /**
+     * The registered waits for an event, by the position of their step.
+     *
+     * @param over how many runs of the step are over, as its waits show it
+     * @param open the steps whose last wait can still be answered
+     */
+    record Waits(Map<String, Integer> over, Set<String> open) {
+    }
+
     /** @param output of the last step that completed in a {@code catch} before, if there is one: the next steps begin with it */
     record Resumption(int attempt, WorkflowError error, Instant nextAttempt, Optional<WorkflowModel> output) {
     }
@@ -174,12 +191,13 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private final Map<Scope, Run> running = new HashMap<>(); // The step of each list that was running, if it has a record.
     private final Map<Run, Integer> passes = new HashMap<>(); // The latest one, for each run with steps inside.
     private final Map<String, Integer> numbers = new HashMap<>(); // The highest one, for each position.
-    private final Supplier<Map<String, Integer>> waits;
-    private Map<String, Integer> waited = Map.of(); // How many runs are over because of their waits, for each position.
+    private final Supplier<Waits> waits;
+    private Waits waited = new Waits(Map.of(), Set.of());
     private final Map<Scope, Context> attempts = new HashMap<>(); // The context before each attempt after the first.
     private final Map<Scope, Context> handled = new HashMap<>(); // The context before the steps in each catch. Needed if its failure has no record.
     private final Map<Run, Failure> failures = new HashMap<>(); // The latest one of each run.
     private final Map<Run, Context> failed = new HashMap<>(); // The context at that failure.
+    private final List<TimeLimit> limits; // Of steps that were running.
     private final Context newest;
     private final Map<String, Object> metadata;
 
@@ -187,8 +205,10 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
     private int openTurns;
     private CompletableFuture<Void> arrived; // Completes when all turns are over.
 
-    /** @param waits reads how many runs of each step are over, as far as registered waits for an event show it */
-    StepHistory(Collection<Step> steps, Collection<Failure> handledFailures, Supplier<Map<String, Integer>> waits) {
+    /** @param waits reads the registered waits for an event */
+    StepHistory(Collection<Step> steps, Collection<Failure> handledFailures, Collection<TimeLimit> limits,
+                Supplier<Waits> waits) {
+        this.limits = new ArrayList<>(limits);
         this.waits = waits;
         Set<Run> completed = steps.stream().filter(Step::completed).map(Step::run).collect(Collectors.toSet());
         Map<Scope, Long> beginnings = new HashMap<>(); // The earliest record of each attempt after the first.
@@ -286,6 +306,24 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
         return List.copyOf(lists);
     }
 
+    /** Whether the step goes on with a wait from before the restart, which can still have its answer. */
+    synchronized boolean goesOnWithItsWait(TaskContext step) {
+        return waited.open().contains(step.position().jsonPointer());
+    }
+
+    /** Each record is used once, because later the same step can run again in the same list. */
+    synchronized Optional<Instant> timeLimit(TaskContext step, TimeLimits.Kind kind) {
+        String position = step.position().jsonPointer();
+        List<Scope> around = around(step);
+        for (TimeLimit limit : limits) {
+            if (limit.position().equals(position) && limit.kind() == kind && limit.around().equals(around)) {
+                limits.remove(limit);
+                return Optional.of(limit.end());
+            }
+        }
+        return Optional.empty();
+    }
+
     /** Whether the step changes the context of the workflow. The step is recorded with this. */
     static boolean exports(TaskContextData step) {
         Export export = step.task().getExport();
@@ -350,7 +388,7 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
      * wait. So a step goes on with a wait that can still be answered, and begins a new one if the wait is over.
      */
     void prepare() {
-        Map<String, Integer> read = waits.get();
+        Waits read = waits.get();
         synchronized (this) {
             waited = read;
         }
@@ -407,7 +445,7 @@ final class StepHistory extends AbstractMap<String, PersistenceTaskInfo> {
             counted.merge(position, numbers.getOrDefault(position, 0), Math::max);
         }
         if (step.task() instanceof ListenTask) { // Not the call of a function that listens: it has the same position.
-            counted.merge(position, waited.getOrDefault(position, 0), Math::max);
+            counted.merge(position, waited.over().getOrDefault(position, 0), Math::max);
         }
     }
 
