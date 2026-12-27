@@ -1069,14 +1069,15 @@ Implementation status: **partial**.
 - Implemented: Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.
 - Implemented: Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.
 - Implemented: Upgrade with running workflows, tried once by hand from c4e1bdb to the present version with the packaged application (docs/lifecycle.md, 9.23): all seven go on after a kill of the old version. No automated test covers it.
+- Implemented: A running workflow goes on only with the approvals that its calls had when it began (V77.30, ADR 0048).
 
 Remaining gates:
 
-- Pin prompt, model, tool, policy and configuration versions to each instance.
+- Pin prompt, model, tool and policy versions, and the remaining configuration, to each instance. The approvals of calls are held (ADR 0048).
 - Automate T14, which also needs pinned models and configuration.
 - Prove a rolling release in which replicas of different builds run at the same time. RollingReleaseTest covers replicas of one build with different definitions.
 
-Evidence: [docs/lifecycle.md](../../docs/lifecycle.md), [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md](../../docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md), [docs/handoffs/claude/WP-302-definition-content.md](../../docs/handoffs/claude/WP-302-definition-content.md)
+Evidence: [docs/lifecycle.md](../../docs/lifecycle.md), [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md](../../docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md), [docs/handoffs/claude/WP-302-definition-content.md](../../docs/handoffs/claude/WP-302-definition-content.md), [docs/adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md](../../docs/adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/ApprovalRolloutTest.java](../../apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/ApprovalRolloutTest.java), [modules/oa-runtime/src/main/resources/db/migration/V77_30__running_approvals.sql](../../modules/oa-runtime/src/main/resources/db/migration/V77_30__running_approvals.sql)
 
 Reuse: Flow definition versions
 

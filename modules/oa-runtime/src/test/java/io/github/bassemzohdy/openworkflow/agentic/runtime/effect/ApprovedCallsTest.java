@@ -190,6 +190,19 @@ class ApprovedCallsTest {
                 .check(List.of(order(CHARGE + "," + REFUND + "," + CHARGE)))).contains("does not run after"));
     }
 
+    /** A running workflow is held if this changes, so it contains nothing else. */
+    @Test
+    void aWorkflowReliesOnTheKeyAndOnWhatIsUndone() {
+        Entry refund = Entry.at("do/1/refund").undoing("call-0");
+        assertEquals(Map.of(STEP, "with the key in idempotency-key", "do/1/refund", "with the key in idempotency-key, undoes " + STEP),
+                approved(Entry.at(STEP), refund).of("test/order", "1.0.0"));
+        var slower = new Entry("test/order", "1.0.0", STEP, "IDEMPOTENCY-KEY", Duration.ofDays(1), Optional.of(List.of(422)),
+                Duration.ofMinutes(5), 4, Optional.empty());
+        assertEquals(approved(Entry.at(STEP)).of("test/order", "1.0.0"), approved(slower).of("test/order", "1.0.0"));
+        assertEquals(Map.of(), approved(Entry.at(STEP)).of("test/order", "2.0.0"));
+        assertEquals(Map.of(), approved(Entry.at(STEP)).of("test/other", "1.0.0"));
+    }
+
     private static String refusal(Executable approval) {
         return assertThrows(IllegalArgumentException.class, approval).getMessage();
     }

@@ -194,6 +194,8 @@ as well.
 
 - "its definition has other content now": deploy the former content under this version again, and the new one under a new version
   ([lifecycle, 9.21](lifecycle.md)). The workflows go on after that.
+- "its steps do not have the approval that they had when it began": approve these calls again in `agentic.effects.calls`, with the same
+  header. With `replay-window=PT0S` no call is repeated ([lifecycle, 9.21](lifecycle.md)).
 - The release does not have this version of the definition any more: deploy one that has it.
 - The records are damaged, or gone without a recorded end: nobody can tell automatically how far the workflow was. Look at it with
   `GET /operations/instances/{id}`, and cancel it if it is not to go on.

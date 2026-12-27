@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -137,6 +138,21 @@ final class ApprovedCalls {
                         + (client.isEmpty() ? "" : "named." + client + ".") + "resilience.retry.max-retries=0, it is " + times);
             }
         });
+    }
+
+    /**
+     * What a workflow relies on until it ends: that a call goes through the ledger, how the service learns the key, and which
+     * call it takes back. The other settings may change at any time.
+     */
+    Map<String, String> of(String definition, String version) {
+        Map<String, String> steps = new TreeMap<>();
+        calls.forEach((step, call) -> {
+            if (step.definition().equals(definition) && step.version().equals(version)) {
+                steps.put(step.position(), "with the key in " + call.keyHeader().toLowerCase(Locale.ROOT)
+                        + call.undoes().map(name -> ", undoes " + undone.get(call.name()).position()).orElse(""));
+            }
+        });
+        return steps;
     }
 
     Optional<Call> find(String definition, String version, String position) {

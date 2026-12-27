@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.json.JsonWriteFeature;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
@@ -87,61 +88,92 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     @Inject WorkflowBufferFactory buffers;
     @Inject HashFactory hashes;
     @Inject HashMappingInfoRepository hashedValues;
+    @Inject StepApprovals approvals;
 
     private final Map<WorkflowDefinition, DefinitionContent> contents = new ConcurrentHashMap<>();
 
     @Override
     public void writeInstanceData(WorkflowContextData workflow) {
         super.writeInstanceData(workflow);
-        recordDefinition(workflow.definition().application().id(), workflow.instanceData().id(),
-                content((WorkflowDefinition) workflow.definition()));
+        WorkflowDefinition definition = (WorkflowDefinition) workflow.definition();
+        recordDefinition(definition.application().id(), workflow.instanceData().id(), content(definition),
+                approvals(definition));
+    }
+
+    private Map<String, String> approvals(WorkflowDefinition definition) {
+        var id = definition.id();
+        return approvals.of(id.namespace() + "/" + id.name(), id.version());
     }
 
     private DefinitionContent content(WorkflowDefinition definition) {
         return contents.computeIfAbsent(definition, one -> DefinitionContent.of(one.workflow()));
     }
 
-    private void recordDefinition(String application, String workflow, DefinitionContent definition) {
+    private void recordDefinition(String application, String workflow, DefinitionContent definition,
+                                  Map<String, String> approved) {
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 with content as (insert into task.definition_content (digest, content) values (?, ?) on conflict do nothing)
-                insert into task.running_definition (application_id, workflow_id, digest) values (?, ?, ?) on conflict do nothing""")) {
+                insert into task.running_definition as known (application_id, workflow_id, digest, approvals)
+                values (?, ?, ?, ?::jsonb) on conflict (application_id, workflow_id)
+                do update set approvals = excluded.approvals where known.approvals is distinct from excluded.approvals""")) {
             s.setString(1, definition.digest());
             s.setString(2, definition.json());
             s.setString(3, application);
             s.setString(4, workflow);
             s.setString(5, definition.digest());
+            s.setString(6, JSON.writeValueAsString(approved));
             s.executeUpdate();
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 
     /**
      * A workflow does not go on with a definition that says something else than the one it began with. For one that began before
      * V77.22 nothing is recorded. It counts as unchanged now, and from now on it is not to change either.
+     *
+     * <p>The same holds for the approvals of its steps (V77.30): without one, an interrupted call would be made again without
+     * its key. More of them do no harm.
      */
     private void requireSameDefinition(WorkflowDefinition definition, WorkflowInstanceKey workflow) {
         DefinitionContent now = content(definition);
+        Map<String, String> approved = approvals(definition);
         String began = null;
+        Map<String, String> relied = null;
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
-                select content from task.running_definition join task.definition_content using (digest)
+                select content, approvals from task.running_definition join task.definition_content using (digest)
                  where application_id = ? and workflow_id = ?""")) {
             s.setString(1, workflow.getApplicationId());
             s.setString(2, workflow.getInstanceId());
             try (var r = s.executeQuery()) {
                 if (r.next()) {
                     began = r.getString(1);
+                    relied = r.getString(2) == null ? null : JSON.readValue(r.getString(2), new TypeReference<>() { });
                 }
             }
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        } catch (JsonProcessingException unreadable) {
+            throw new UnrestorableStepsException("the approvals of its steps cannot be read: " + unreadable.getOriginalMessage());
         }
-        if (began == null) {
-            recordDefinition(workflow.getApplicationId(), workflow.getInstanceId(), now);
-        } else if (!now.saysTheSameAs(began)) {
+        if (began != null && !now.saysTheSameAs(began)) {
             throw new UnrestorableStepsException("its definition has other content now than when it began, under the same version. "
                     + "Deploy the former content under this version again, and the new one under a new version");
         }
+        if (approved.equals(relied)) {
+            return;
+        }
+        List<String> missing = relied == null ? List.of() : relied.entrySet().stream()
+                .filter(step -> !step.getValue().equals(approved.get(step.getKey())))
+                .map(step -> step.getKey() + " (" + step.getValue() + ")").sorted().toList();
+        if (!missing.isEmpty()) {
+            throw new UnrestorableStepsException("its steps do not have the approval that they had when it began: "
+                    + String.join(", ", missing) + ". Approve them again in agentic.effects.calls. With a replay-window of zero "
+                    + "no call is repeated");
+        }
+        recordDefinition(workflow.getApplicationId(), workflow.getInstanceId(), now, approved);
     }
 
     @Override

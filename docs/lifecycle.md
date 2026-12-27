@@ -806,10 +806,11 @@ A workflow goes on with the definition it began with ([ADR 0039](adr/0039-contin
 - **Never change the content of a version that has been released.** Comments and the format may change.
 - A workflow that is held does not run, but its time limits go on. By default one that waits fails at its deadline (9.2). It can be cancelled at any time.
 - `task.definition_content` shows what a version said when a workflow began with it.
-- Prompts, models, tools, policies and settings are not held. A new release changes them for running workflows, too.
+- **Keep the approvals of calls (`agentic.effects.calls`, 9.18) as long as the version.** A workflow whose calls lack an approval that they had when it began, have another `key-header` or undo something else is held as well ([ADR 0048](adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md)). Otherwise an interrupted call would be made again without its key. To withdraw an approval, set `replay-window=PT0S`. New approvals do no harm.
+- Prompts, models, tools, policies and all other settings are not held. A new release changes them for running workflows, too.
 - With several replicas the new release can replace the old one replica by replica. Each workflow is left to a replica that has its version, also if the only one that has it is lost: it then waits for the next one, and a start that was interrupted waits, too. **Start workflows of a new version only when all replicas have it**: one without it answers 422. This holds for replicas of the same build with different definitions. Different builds at the same time are not tested.
 
-Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `RollingReleaseTest` replaces two replicas one after the other. `DefinitionContentTest` covers what counts as a change.
+Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `RollingReleaseTest` replaces two replicas one after the other. `DefinitionContentTest` covers what counts as a change. `ApprovalRolloutTest` takes an approval away while a call is open, and changes its header.
 
 ### 9.22 Several replicas
 

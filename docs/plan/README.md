@@ -238,6 +238,14 @@ Each has a recommended default so work is not blocked. Rows marked decided were 
 | D-8 Quarkus 4 and LangChain4j 2 | decided | Stay on the current stable lines; revisit only when final releases are evaluated (issue #26). | WP-402 |
 | D-9 Secret store | decided | Mounted Kubernetes Secrets for static values. Vault where already operated; validate the BOM-pinned 4.9.0 binding before selecting that path. | WP-102 |
 | D-10 Human task rules | open | Current implementation: separate scopes to decide, route and cancel; taking a task needs the routing scope; an initiator may withdraw their own task but not decide it; a rejection stops the workflow unless its approved step says otherwise; the risk policy that a step names is recorded, not checked. Confirm or change these (docs/human-tasks.md, section 12). | WP-106 |
+| D-11 Loss and duration of a restore (RPO, RTO) | open | Nothing is agreed, so T18 stays open. The procedure and the drills exist (docs/backup-and-restore.md). | WP-401 |
+| D-12 Starts by events and schedules | open | Current implementation: producers address steps by name; a repeat is judged by its content; such workflows run in the name of a service; only the latest missed time is made up for. Confirm ADRs 0031, 0033 and 0034. | WP-105, WP-107 |
+| D-13 Limits under load | open | Defaults: 20 calls to one service, 100 calls in all, 1,000 waiting; 100 requests per second for each caller and 300 for each tenant (ADRs 0037 and 0038). | WP-110 |
+| D-14 Unusable definitions | open | One definition or approval that cannot be used keeps the application from starting. The alternative is to leave out only that one. | WP-105 |
+| D-15 Retention | open | The content of used events is kept for ever (agentic.inbox.used-retention is not set), and audit chains are never archived. | WP-107, WP-401 |
+| D-16 Targets for operation | open | To agree: how fast another replica takes over (now about a minute), numbers of workflows and events, thresholds and receivers of the alerts, and whether 128 collected events for each step are enough. | WP-109, WP-112, WP-405 |
+| D-17 Unused drafts | open | The drafts V80 and V82 in db/proposed and the V83 prototype are not used. Remove them, or keep them. | WP-107, WP-108, WP-109 |
+| D-18 Running workflows after a restart | open | Current implementation: time limits of up to a minute begin again, longer ones keep their end, and an interrupted step gets at least a minute (docs/lifecycle.md, 9.16). | WP-109 |
 
 ## 10. Tracking and closure
 

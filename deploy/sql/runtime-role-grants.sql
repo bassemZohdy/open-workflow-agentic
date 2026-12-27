@@ -44,7 +44,8 @@ grant insert, update (status, engine_instance_id, start_attempts, last_error, wa
 grant insert, update (attempts, last_error, next_attempt_at, failed_at, published_at) on task.outbox to __RUNTIME_ROLE__;
 
 -- Working data, which the application also removes.
-grant insert, delete on audit.payload_blob, effect.reply, task.running_definition to __RUNTIME_ROLE__;
+grant insert, delete on audit.payload_blob, effect.reply to __RUNTIME_ROLE__;
+grant insert, delete, update (approvals) on task.running_definition to __RUNTIME_ROLE__;
 grant insert, delete, update (record_order, around) on task.step_place to __RUNTIME_ROLE__;
 grant insert, delete, update (next_attempt_at) on task.handled_failure to __RUNTIME_ROLE__;
 grant insert, delete, update (around, ends_at) on task.pause to __RUNTIME_ROLE__;

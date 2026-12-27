@@ -1,4 +1,4 @@
-# Project status — 2026-12-26
+# Project status — 2026-12-27
 
 The project remains in active implementation. This check started from
 `c4e1bdb775980e3b99b1e48c8d0e44b58919823c`, which matched remote main after the merge of pull request 150.
@@ -6,9 +6,9 @@ The project remains in active implementation. This check started from
 | Tracking source | Current result |
 | --- | --- |
 | Work packages | 53 total: 11 completed, 19 partial, 23 not started |
-| Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
+| Acceptance scenarios | 8 of 39 automated: T01, T02, T03, T07, T12, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
-| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (another operator API for unknown effects, from November), which is not part of it. #151 has a wider one |
+| Open pull requests | Two drafts: #151 with the changes of this check, and #149 (another operator API for unknown effects, from November), which is not part of it. #151 has a wider one. The [handoff of #151](handoffs/claude/PR-151.md) has what a deployment has to do, the open decisions and what is left |
 
 ## Human tasks (WP-106)
 

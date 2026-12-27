@@ -26,7 +26,7 @@ M09 asks that new releases never change the meaning of running work.
 - New workflows start with the new content, even if the version is the same. The start of the application is not refused.
 - A held workflow does not run, but its time limits do. By default one that waits fails at its deadline ([lifecycle, 9.2](../lifecycle.md)).
 - The rows of `task.definition_content` are never deleted. There is one for each content that ever ran.
-- Prompts, models, tools, policies and the configuration are not part of this. A change of those still applies to running workflows.
+- Prompts, models, tools, policies and the configuration are not part of this. A change of those still applies to running workflows. Only the approvals of calls are held since [ADR 0048](0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md).
 
 ## Alternatives not taken
 

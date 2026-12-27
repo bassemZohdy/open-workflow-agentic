@@ -22,6 +22,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RunningCalls
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepApprovals;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepOccurrences;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.opentelemetry.context.Context;
@@ -96,7 +97,7 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Unremovable
-public class EffectCalls implements WorkflowApplicationBuilderCustomizer, RunningCalls {
+public class EffectCalls implements WorkflowApplicationBuilderCustomizer, RunningCalls, StepApprovals {
     private static final Logger LOG = Logger.getLogger(EffectCalls.class);
     private static final ObjectMapper JSON = new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
@@ -237,6 +238,11 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer, Runnin
     /** Whether this step goes through the effect ledger. */
     public boolean isApproved(WorkflowContext workflow, TaskContext step) {
         return approved(workflow, step).isPresent();
+    }
+
+    @Override
+    public Map<String, String> of(String definition, String version) {
+        return approved.of(definition, version);
     }
 
     /** How many calls the approved steps make at the same time, all together. */
