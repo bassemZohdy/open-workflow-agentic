@@ -3,7 +3,9 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.resilience;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Backpressure;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OrderlyStop;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OwnContext;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RunningCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
 import io.micrometer.core.instrument.Counter;
@@ -68,7 +70,7 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Unremovable
-public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backpressure {
+public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backpressure, RunningCalls {
 
     private static final Logger LOG = Logger.getLogger(ServiceCalls.class);
     private static final Duration SWEEP = Duration.ofSeconds(5);
@@ -79,6 +81,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     private final int maxWaiting;
     private final EffectCalls ledger;
     private final TimeLimitGuard limits;
+    private final OrderlyStop end;
     private final HttpClientProvider clients;
     private final FaultToleranceProvider guards;
     private final ObjectMapper json;
@@ -92,9 +95,10 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
 
     @Inject
     public ServiceCalls(ServiceCallSettings settings, EffectCalls ledger, TimeLimitGuard limits, HttpClientProvider clients,
-                        FaultToleranceProvider guards, ObjectMapper json, MeterRegistry metrics, WorkflowHolders holders) {
+                        FaultToleranceProvider guards, ObjectMapper json, MeterRegistry metrics, WorkflowHolders holders,
+                        OrderlyStop end) {
         this.queue = new CallQueue<>(settings.maxConcurrentPerService(), settings.maxConcurrent(), System::nanoTime,
-                () -> holders.mayCall());
+                () -> !end.isStopping() && holders.mayCall());
         this.maxConcurrent = settings.maxConcurrent();
         this.maxWaiting = settings.maxWaiting();
         this.traced = settings.sendTraceparentTo().orElse(List.of()).stream().map(ServiceCalls::service)
@@ -104,6 +108,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         }
         this.ledger = ledger;
         this.limits = limits;
+        this.end = end;
         this.clients = clients;
         this.guards = guards;
         this.json = json;
@@ -132,6 +137,7 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
         maxWaiting = 0;
         ledger = null;
         limits = null;
+        end = null;
         clients = null;
         guards = null;
         json = null;
@@ -284,6 +290,11 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
     }
 
     @Override
+    public int running() {
+        return queue.running();
+    }
+
+    @Override
     public boolean refusesNewWork() {
         int waiting = queue.waiting();
         if (waiting < maxWaiting) {
@@ -354,6 +365,9 @@ public class ServiceCalls implements WorkflowApplicationBuilderCustomizer, Backp
                 result = CompletableFuture.failedFuture(failure);
             }
             result.whenComplete((model, failure) -> {
+                if (failure != null && end.isOver()) {
+                    return; // This process has cut it. The next one makes the call again.
+                }
                 try {
                     if (isWithoutAnswer(failure) && queue.unanswered(service, begin)) {
                         slowed(service, "the latest calls got no answer");

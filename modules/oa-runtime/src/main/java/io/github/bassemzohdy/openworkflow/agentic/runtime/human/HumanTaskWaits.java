@@ -15,11 +15,12 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskStore.T
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleSettings;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OrderlyStop;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.internal.WorkflowApplicationReadyEvent;
-import io.quarkus.runtime.ShutdownEvent;
+import io.quarkus.runtime.ShutdownDelayInitiatedEvent;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
@@ -116,7 +117,8 @@ public class HumanTaskWaits {
         loop.start(waiting);
     }
 
-    void stop(@Observes ShutdownEvent ending) {
+    /** While a checkpoint can still be recorded, see {@link OrderlyStop}. */
+    void stop(@Observes ShutdownDelayInitiatedEvent ending) {
         if (!loop.stop()) {
             LOG.warn("a human decision was still being delivered at the end; the next start completes it");
         }

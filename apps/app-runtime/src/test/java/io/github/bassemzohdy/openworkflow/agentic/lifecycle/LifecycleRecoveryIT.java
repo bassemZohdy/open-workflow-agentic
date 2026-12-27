@@ -183,8 +183,13 @@ class LifecycleRecoveryIT {
 
     private static String startInstance(ManagedProcess process, String tenant, String key, String mode)
             throws Exception {
+        return startInstance(process, tenant, key, mode, process.baseUrl() + "/dev/lifecycle/effects");
+    }
+
+    private static String startInstance(ManagedProcess process, String tenant, String key, String mode, String effectUrl)
+            throws Exception {
         Map<String, Object> input = new LinkedHashMap<>();
-        input.put("effectUrl", process.baseUrl() + "/dev/lifecycle/effects");
+        input.put("effectUrl", effectUrl);
         input.put("mode", mode);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("definitionId", DEFINITION);
@@ -276,6 +281,59 @@ class LifecycleRecoveryIT {
         assertEquals(1L, count("select count(*) from task.repair_event where kind = 'resume' and subject = ?",
                 registryId(tenant, key)), "one resume repair");
         assertNotNull(engineId);
+    }
+
+    /**
+     * As in each release. One service answers while the process stops, and that counts. The other one does not, and its call is
+     * cut. That is no failure of the workflow: the next process makes the call again.
+     */
+    @Test
+    void aNormalStopFailsNoWorkflow() throws Exception {
+        String tenant = newTenant();
+        int port = ManagedProcess.freePort();
+        Map<String, Integer> requests = new java.util.concurrent.ConcurrentHashMap<>();
+        var stops = new java.util.concurrent.CountDownLatch(1);
+        var service = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0);
+        try (var threads = java.util.concurrent.Executors.newCachedThreadPool()) {
+            service.setExecutor(threads);
+            service.createContext("/", exchange -> {
+                try (exchange) {
+                    exchange.getRequestBody().readAllBytes();
+                    String path = exchange.getRequestURI().getPath();
+                    if (requests.merge(path, 1, Integer::sum) == 1) {
+                        stops.await();
+                        Thread.sleep(path.equals("/late") ? 1_500 : 15_000);
+                    }
+                    byte[] answer = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, answer.length);
+                    exchange.getResponseBody().write(answer);
+                } catch (InterruptedException ending) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            service.start();
+            String address = "http://localhost:" + service.getAddress().getPort();
+            ManagedProcess first = app("stop-run1", port, true, Map.of("agentic.lifecycle.stop-patience", "PT5S"));
+            String late = startInstance(first, tenant, "late-" + UUID.randomUUID(), "ok", address + "/late");
+            String never = startInstance(first, tenant, "never-" + UUID.randomUUID(), "ok", address + "/never");
+            await("both calls", Duration.ofSeconds(30), () -> requests.size() == 2);
+            stops.countDown();
+            assertTrue(first.terminate(Duration.ofSeconds(14)), "the process ends by itself, before the second answer");
+            assertEquals(2L, count("select count(*) from task.instance where tenant = ? and status in ('RUNNING', 'WAITING')",
+                    tenant), read(first.logFile()));
+            assertTrue(read(first.logFile()).contains("without the answers to 1 calls"), read(first.logFile()));
+            assertFalse(read(first.logFile()).contains("has failed"), read(first.logFile()));
+
+            ManagedProcess second = app("stop-run2", port, true, Map.of());
+            await(second, never, tenant, "WAITING");
+            await(second, late, tenant, "WAITING");
+            decideUntilCompleted(second, late, tenant);
+            decideUntilCompleted(second, never, tenant);
+            assertEquals(Map.of("/late", 1, "/never", 2), requests);
+        } finally {
+            service.stop(0);
+        }
     }
 
     /**

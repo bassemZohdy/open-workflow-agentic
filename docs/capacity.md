@@ -27,6 +27,7 @@ Not measured: several machines, large payloads, days of operation, many due time
 | `agentic.lifecycle.max-concurrent-starts` | 4 | More starts at the same time. Others get 503 and repeat the request with the same key. Each start holds one connection and needs another one now and then |
 | `agentic.reconciler.parallel-repairs` | 3 | How many workflows go on at the same time after a restart. It uses the places of the starts and leaves one of them, so raise both |
 | `agentic.reconciler.restore-before-start` | 10 seconds | How long the start waits for the engine to restore workflows, before the application answers. The rest goes on later |
+| `agentic.lifecycle.stop-patience` | 10 seconds | How long a normal stop waits for the answers of services. If they usually take longer, raise it, and let the platform wait longer before it kills the process |
 | `agentic.reconciler.interval` | 30 seconds | A shorter one finds the workflows of a lost process sooner |
 | `agentic.replicas.lease` | 30 seconds | The same. Too short, and a pause of the process or of the database looks like its loss |
 | `agentic.calls.*` | see [9.19](lifecycle.md) | Calls of services at the same time. This is often the real limit of a workflow |

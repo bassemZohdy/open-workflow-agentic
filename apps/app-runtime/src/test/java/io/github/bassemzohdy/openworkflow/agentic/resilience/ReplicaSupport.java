@@ -78,6 +78,7 @@ abstract class ReplicaSupport {
                 return HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/q/health/" + what))
                         .timeout(Duration.ofSeconds(1)).build(), HttpResponse.BodyHandlers.discarding()).statusCode();
             } catch (IOException silent) {
+                System.out.println("no health answer of " + name + ", alive " + process.isAlive() + ": " + silent);
                 return 0;
             }
         }

@@ -10,11 +10,12 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.event.TakenEvents.Outc
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.TakenEvents.Taken;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OrderlyStop;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RegistryScan;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.internal.WorkflowApplicationReadyEvent;
-import io.quarkus.runtime.ShutdownEvent;
+import io.quarkus.runtime.ShutdownDelayInitiatedEvent;
 import io.serverlessworkflow.api.types.ListenTask;
 import io.serverlessworkflow.impl.WorkflowApplication;
 import io.serverlessworkflow.impl.WorkflowModelCollection;
@@ -234,7 +235,8 @@ public class EventWaits {
         loop.start(waiting);
     }
 
-    void stop(@Observes ShutdownEvent ending) {
+    /** While a checkpoint can still be recorded, see {@link OrderlyStop}. */
+    void stop(@Observes ShutdownDelayInitiatedEvent ending) {
         if (!loop.stop()) {
             LOG.warn("an event was still being delivered at the end; the next start completes it");
         }

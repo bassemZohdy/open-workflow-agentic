@@ -17,6 +17,8 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.port.EffectTarget;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditAppendOnce;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger.EffectBusyException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger.EffectConflictException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OrderlyStop;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RunningCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
@@ -73,7 +75,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -95,7 +96,7 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Unremovable
-public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
+public class EffectCalls implements WorkflowApplicationBuilderCustomizer, RunningCalls {
     private static final Logger LOG = Logger.getLogger(EffectCalls.class);
     private static final ObjectMapper JSON = new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
@@ -121,6 +122,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
     private final EffectReplies replies;
     private final StepOccurrences occurrences;
     private final TimeLimitGuard limits;
+    private final OrderlyStop end;
     private final Map<String, Service> services = new ConcurrentHashMap<>();
     /** The header that belongs to the call of a step. */
     private final Map<TaskContext, Header> headers = Collections.synchronizedMap(new WeakHashMap<>());
@@ -129,13 +131,13 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
     }
 
     /** Each approved step has threads of its own, so that a slow service does not hold up the calls to others. */
-    private record Service(ApprovedCalls.Call call, DurableEffects effects, ExecutorService threads) {
+    private record Service(ApprovedCalls.Call call, DurableEffects effects, ThreadPoolExecutor threads) {
     }
 
     @Inject
     public EffectCalls(EffectCallSettings settings, DataSource dataSource, TransactionManager transactions,
                        EffectTelemetry telemetry, MeterRegistry metrics, EffectReplies replies, StepOccurrences occurrences,
-                       TimeLimitGuard limits) {
+                       TimeLimitGuard limits, OrderlyStop end) {
         this.approved = new ApprovedCalls(settings);
         this.dataSource = dataSource;
         this.telemetry = telemetry;
@@ -143,6 +145,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         this.replies = replies;
         this.occurrences = occurrences;
         this.limits = limits;
+        this.end = end;
         var producer = new EffectAuditProducer();
         this.ledger = new JdbcEffectLedger(dataSource, transactions, producer);
         this.history = new EffectAuditHistory(dataSource, transactions, producer,
@@ -160,6 +163,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         replies = null;
         occurrences = null;
         limits = null;
+        end = null;
     }
 
     void check(@Observes StartupEvent starting, @Any Instance<WorkflowDefinition> definitions, FlowHttpConfig clients) {
@@ -262,6 +266,11 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         return new Service(call, effects, threads);
     }
 
+    @Override
+    public int running() {
+        return services.values().stream().mapToInt(service -> service.threads().getActiveCount()).sum();
+    }
+
     @PreDestroy
     void close() {
         services.values().forEach(service -> service.threads().shutdownNow());
@@ -326,6 +335,9 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         }
 
         private void goOn() {
+            if (end.isStopping()) {
+                return; // The next process goes on with the step.
+            }
             try {
                 if (limits.isTooLate(step)) {
                     WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),

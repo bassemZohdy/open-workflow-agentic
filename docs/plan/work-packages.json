@@ -1274,7 +1274,8 @@
           "A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed.",
           "Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.",
           "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).",
-          "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest)."
+          "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest).",
+          "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
@@ -1354,7 +1355,8 @@
           "docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md",
           "docs/handoffs/claude/WP-109-handled-failures.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java",
+          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java"
         ]
       }
     },

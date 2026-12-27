@@ -130,6 +130,11 @@ public final class ManagedProcess implements AutoCloseable {
     }
 
     /** Kills the process if it runs, then starts it again on the same port with the same configuration. */
+    public synchronized boolean terminate(Duration patience) throws InterruptedException {
+        process.destroy();
+        return process.waitFor(patience.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
     public synchronized void restart() throws IOException, InterruptedException {
         kill();
         start();

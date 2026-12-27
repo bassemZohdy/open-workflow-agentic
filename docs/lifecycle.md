@@ -829,6 +829,26 @@ Point 7 also holds with one replica, for the process that a new one has replaced
 
 Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
 
+### 9.23 A normal stop
+
+A release stops the old process with SIGTERM. The engine then closes its connections to services before the application learns of the stop. A call that this cut counted as a failed step, and the workflow ended as `FAILED`. A crash did not have this effect.
+
+`OrderlyStop` now comes first, while everything still works:
+
+1. No step asks a service any more, and no event or human decision is handed to a waiting step.
+2. The calls that run get up to `agentic.lifecycle.stop-patience` (10 seconds) for their answers. An answer in this time is recorded. Without running calls the process does not wait.
+3. Then the commit gate (12.1) records nothing more. A call that is cut now changes nothing.
+4. The next process, or another replica, goes on as after a crash. It makes the calls again that had no answer.
+
+Limits:
+
+- **A call without an answer is made twice**, once by each process, as after a crash. For services that recognize repeated requests, use the effect ledger (9.18).
+- **The platform has to wait long enough before it kills.** Kubernetes waits 30 seconds by default. A longer patience needs a longer `terminationGracePeriodSeconds`.
+- New requests are still accepted while the process waits. What they start is recorded or goes on in the next process. Take the process out of the load balancer first.
+- `quarkus.shutdown.delay-enabled=true` is needed when the application is built. Without it nothing of this happens.
+
+Tests: `LifecycleRecoveryIT.aNormalStopFailsNoWorkflow` stops the packaged application while two services have not answered, and fails without the build setting. `OrderlyStopTest` checks the order.
+
 ## 10. Outbox and projection (WP-105b)
 
 Every change of an instance or an agent task writes an outbox row in the same transaction as its history row. A relay delivers the rows to consumers in order. The consumer `TaskViewProjector` keeps `task.task_view`, a read model with one row per instance. The projection is never a source of truth.
