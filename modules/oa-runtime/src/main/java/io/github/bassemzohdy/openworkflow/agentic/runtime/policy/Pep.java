@@ -240,7 +240,9 @@ public final class Pep {
         RETRY("operation:retry"),
         RECOVER("operation:recover"),
         /** A manual decision on an unknown governed effect (WP-108); needs the verified oa.recover scope. */
-        RESOLVE_EFFECT("operation:resolve-effect");
+        RESOLVE_EFFECT("operation:resolve-effect"),
+        /** No step is to use a received event any more (WP-107); needs the verified oa.recover scope. */
+        SET_ASIDE_EVENT("operation:set-aside-event");
 
         private final String resource;
 

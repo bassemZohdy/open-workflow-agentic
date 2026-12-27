@@ -1,0 +1,65 @@
+# Collects the readings and corrections of one meter until the day is closed, or until a reading says that it is the last one.
+# If the input says so, it begins only when the day is opened. It tries again when neither comes in time. The input says how long it waits the first time, and how long each later time.
+document:
+  dsl: '1.0.0'
+  namespace: event-test
+  name: readings
+  version: '1.0.0'
+do:
+  - opening:
+      if: ${ .opening == true }
+      listen:
+        to:
+          one:
+            with:
+              type: day.opened
+  - day:
+      try:
+        - readings:
+            listen:
+              to:
+                any:
+                  - with:
+                      type: meter.read
+                    correlate:
+                      meter:
+                        from: ${ .data.meter }
+                        expect: ${ $workflow.input.meter }
+                  - with:
+                      type: meter.corrected
+                  - with:
+                      type: meter.corrected
+                      data: ${ .value > 100 }
+                until:
+                  any:
+                    - with:
+                        type: day.closed
+                    - with:
+                        type: meter.read
+                        data: ${ .last == true }
+            timeout:
+              after: ${ if $context.missed then $workflow.input.later else $workflow.input.first end }
+      catch:
+        errors:
+          with:
+            type: https://serverlessworkflow.io/spec/1.0.0/errors/timeout
+        do:
+          - note:
+              set:
+                missed: true
+              export:
+                as: ${ $output }
+        retry:
+          delay:
+            milliseconds: 10
+          limit:
+            attempt:
+              count: 20
+  - carryOut:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.effectUrl }
+        body:
+          mode: ${ map(.value) | tostring }

@@ -15,6 +15,7 @@
  */
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence;
 
+import io.serverlessworkflow.api.types.ListenTask;
 import io.serverlessworkflow.api.types.TryTask;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.WorkflowContext;
@@ -136,6 +137,17 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
   final Optional<StepHistory.Resumption> handledFailure(WorkflowContext workflow, TaskContext attempted) {
     return info.tasks() instanceof StepHistory history
         ? history.handledFailure(workflow, attempted) : Optional.empty();
+  }
+
+  /** When the time of this run of the step is over, if it began before the restart. */
+  final Optional<Instant> timeLimit(TaskContext step, TimeLimits.Kind kind) {
+    return info.tasks() instanceof StepHistory history ? history.timeLimit(step, kind) : Optional.empty();
+  }
+
+  /** Whether a step has nothing left to do when its time is over. The answer to an earlier wait still has to reach it. */
+  final boolean onlyWaits(TaskContext step) {
+    return step.task() instanceof ListenTask
+        && !(info.tasks() instanceof StepHistory history && history.goesOnWithItsWait(step));
   }
 
   /** Completes when all parallel branches have come to the place where they were. */

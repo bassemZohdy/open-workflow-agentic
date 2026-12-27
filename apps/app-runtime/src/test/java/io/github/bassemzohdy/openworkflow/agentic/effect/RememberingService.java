@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.effect;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.NoCallerGate;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
@@ -22,6 +23,7 @@ import javax.sql.DataSource;
  * A service as {@code agentic.effects.calls} expects it: it does nothing twice for the same key. What it did is in the
  * database, so it survives the crash of a test. A test can plan how it behaves.
  */
+@NoCallerGate("for tests")
 @Path("/test/service/{order}/{what}")
 public class RememberingService {
 
@@ -58,6 +60,13 @@ public class RememberingService {
     static synchronized void prepare(DataSource dataSource) throws SQLException {
         if (!prepared) {
             try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+                try (var there = s.executeQuery("select to_regclass('service_test.done')")) {
+                    there.next();
+                    prepared = there.getString(1) != null;
+                }
+                if (prepared) {
+                    return;
+                }
                 s.execute("""
                         create schema if not exists service_test;
                         create table if not exists service_test.request (number bigint generated always as identity,

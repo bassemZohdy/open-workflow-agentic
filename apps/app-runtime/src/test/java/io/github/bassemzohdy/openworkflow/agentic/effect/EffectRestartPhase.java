@@ -65,6 +65,10 @@ class EffectRestartPhase extends EffectSupport {
         RememberingService.plan("crash", "charge", Behavior.CRASH);
         known.setProperty("unknown", order("pay", "unknown"));
         until("the unknown outcome", () -> list("select reason from effect.manual_resolution").size() == 1);
+        RememberingService.plan("undo", "ship", Behavior.REJECT);
+        RememberingService.plan("undo", "refund", Behavior.LOSE_ANSWER);
+        known.setProperty("undo", order("refund", "undo"));
+        until("the lost answer of the refund", () -> !requests("undo", "refund").isEmpty());
         int port = freePort();
         List<String> keys = new CopyOnWriteArrayList<>();
         service(port, 503, keys);
@@ -97,6 +101,10 @@ class EffectRestartPhase extends EffectSupport {
             service.stop(0);
         }
         assertEquals(List.of("CONFIRMED"), effectStates(gone, "charge"), "the same key again");
+        String undo = known.getProperty("undo");
+        assertEquals(InstanceStatus.COMPLETED, end(TENANT, undo));
+        assertEquals(List.of("COMPENSATED"), effectStates(undo, "charge"));
+        assertEquals(List.of("CONFIRMED"), effectStates(undo, "refund"));
         String unknown = known.getProperty("unknown");
         assertEquals(InstanceStatus.RUNNING, row(TENANT, unknown).status());
         new JdbcEffectLedger(dataSource, transactions, new EffectAuditProducer()).recordOutcome(

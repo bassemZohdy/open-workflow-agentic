@@ -1,0 +1,38 @@
+# Charges, waits for the confirmation of the shop, and ships. If it cannot ship, it pays the money back.
+document:
+  dsl: '1.0.0'
+  namespace: effect-test
+  name: purchase
+  version: '1.0.0'
+do:
+  - order:
+      try:
+        - charge:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "charge" }
+              body: { order: 7 }
+        - confirmation:
+            listen:
+              to:
+                one:
+                  with:
+                    type: order.confirmed
+        - ship:
+            call: http
+            with:
+              method: post
+              endpoint:
+                uri: ${ $workflow.input.service + "ship" }
+              body: { order: 7 }
+      catch:
+        do:
+          - refund:
+              call: http
+              with:
+                method: post
+                endpoint:
+                  uri: ${ $workflow.input.service + "refund" }
+                body: { order: 7 }

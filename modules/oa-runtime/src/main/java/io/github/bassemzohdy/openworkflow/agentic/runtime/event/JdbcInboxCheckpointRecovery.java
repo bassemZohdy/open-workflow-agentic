@@ -38,7 +38,7 @@ public class JdbcInboxCheckpointRecovery {
     private record Receipt(String key,String digest,String fingerprint,int attempt,InboxTask task,String owner,Long epoch) { }
     private record Observed(Receipt receipt,boolean acknowledged) { }
 
-    @Inject public JdbcInboxCheckpointRecovery(DataSource dataSource) { this(dataSource,CheckpointRecoveryAudit::append,Clock.systemUTC()); }
+    @Inject public JdbcInboxCheckpointRecovery(PatientDataSource dataSource) { this(dataSource,CheckpointRecoveryAudit::append,Clock.systemUTC()); }
     public JdbcInboxCheckpointRecovery(DataSource dataSource,TransactionalAudit audit,Clock clock) {
         this.dataSource=Objects.requireNonNull(dataSource);this.audit=Objects.requireNonNull(audit);this.clock=Objects.requireNonNull(clock);
     }

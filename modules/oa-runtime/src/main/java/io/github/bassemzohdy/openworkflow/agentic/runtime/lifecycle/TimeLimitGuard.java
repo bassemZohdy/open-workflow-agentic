@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.TimeLimits;
 import io.quarkiverse.flow.recorders.WorkflowApplicationBuilderCustomizer;
 import io.quarkus.arc.Unremovable;
 import io.serverlessworkflow.api.types.RetryLimit;
@@ -37,8 +38,8 @@ import org.jboss.logging.Logger;
  *
  * <p>The engine waits for the answer of its listeners before it runs a step and after a step has ended, and this one never
  * answers for a step that is too late. For a call that would be after the {@code export}, so its result is held back before.
- * Nothing waits for such a step for long: the engine starts its own timer later than the time that counts here, and that
- * timer always ends the step or its group.
+ * Nothing waits for such a step for long: the timer of the engine ends at the time that counts here ({@link TimeLimits}), and
+ * it always ends the step or its group.
  */
 @ApplicationScoped
 @Unremovable
@@ -81,8 +82,9 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
         long now = System.nanoTime();
         TaskContext over = outOfTime((TaskContext) step, now);
         if (over != null) {
-            LOG.infof("workflow %s: step %s does not start, because the time of %s is over", workflow.instanceData().id(),
-                    step.position().jsonPointer(), over.position().jsonPointer());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.infof("workflow %s: step %s does not start, because the time of %s is over", workflow.instanceData().id(),
+                            step.position().jsonPointer(), over.position().jsonPointer()));
             return new CompletableFuture<>();
         }
         Limits limits = Limits.of((WorkflowContext) workflow, (TaskContext) step, now);
@@ -97,8 +99,9 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
     private <T> CompletableFuture<T> end(WorkflowContextData workflow, TaskContextData step, T result) {
         TaskContext over = outOfTime((TaskContext) step, System.nanoTime());
         if (over != null) {
-            LOG.warnf("workflow %s: step %s has ended, but its result does not count, because the time of %s is over",
-                    workflow.instanceData().id(), step.position().jsonPointer(), over.position().jsonPointer());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.warnf("workflow %s: step %s has ended, but its result does not count, because the time of %s is over",
+                            workflow.instanceData().id(), step.position().jsonPointer(), over.position().jsonPointer()));
             return new CompletableFuture<>();
         }
         return CompletableFuture.completedFuture(result);
@@ -128,33 +131,24 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
      * The limits of one run of a step. Those of a {@code retry} count for the steps inside the {@code try} only: the timers of
      * the engine for them stop when these steps have ended, so nothing would end a {@code try} that is held after that.
      *
-     * @param end         when the time of the step is over, null without such a limit
-     * @param endOfRetry  when the time of all attempts and of the {@code catch} is over, null without such a limit
-     * @param attempt     how long one attempt of a {@code try} may take, null without such a limit
+     * @param end      when the time of the step is over, null without such a limit
+     * @param attempt  how long one attempt of a {@code try} may take, null without such a limit
      */
-    private record Limits(Long end, Long endOfRetry, Duration attempt, List<Attempt> attempts) {
+    private record Limits(TimeLimits.End end, Duration attempt, List<Attempt> attempts) {
 
         private record Attempt(WeakReference<Optional<TaskContext>> steps, long end) {
         }
 
         static Limits of(WorkflowContext workflow, TaskContext step, long now) {
-            var application = workflow.definition().application();
-            Long end = after(now, WorkflowUtils.getTaskTimeout(application, workflow.definition().workflow(), step.task())
-                    .map(limit -> limit.apply(workflow, step, step.rawInput())).orElse(null));
+            TimeLimits.End end = TimeLimits.ofStep(workflow, step).orElse(null);
             RetryLimit retry = step.task() instanceof TryTask task ? limit(workflow, task) : null;
-            Long endOfRetry = retry == null ? null : after(now, value(workflow, step, retry.getDuration()));
             Duration attempt = retry == null || retry.getAttempt() == null ? null
                     : value(workflow, step, retry.getAttempt().getDuration());
-            return end == null && endOfRetry == null && attempt == null ? null
-                    : new Limits(end, endOfRetry, attempt, new ArrayList<>());
+            return end == null && retry == null ? null : new Limits(end, attempt, new ArrayList<>());
         }
 
-        private static Long after(long now, Duration limit) {
-            return limit == null ? null : now + (limit.compareTo(FOREVER) < 0 ? limit : FOREVER).toNanos();
-        }
-
-        private static boolean isOver(Long end, long now) {
-            return end != null && now - end >= 0;
+        private static long after(long now, Duration limit) {
+            return now + (limit.compareTo(FOREVER) < 0 ? limit : FOREVER).toNanos();
         }
 
         /** For the limits of a {@code try}, the engine takes less than a millisecond as "no limit". */
@@ -180,8 +174,8 @@ public class TimeLimitGuard implements WorkflowExecutionCompletableListener, Wor
 
         /** @param inner the step directly inside {@code step} that is too late if this is true; null for {@code step} itself */
         boolean isOver(TaskContext step, TaskContext inner, long now) {
-            return isOver(end, now) || inner != null && (isOver(endOfRetry, now)
-                    || attempt != null && isTried(step, inner) && isOver(endOfAttempt(inner, now), now));
+            return end != null && end.isOver(now)
+                    || inner != null && (TimeLimits.ofRetry(step).filter(all -> all.isOver(now)).isPresent() || attempt != null && isTried(step, inner) && now - endOfAttempt(inner, now) >= 0);
         }
 
         /** The steps of the catch do not count towards the time of an attempt. */

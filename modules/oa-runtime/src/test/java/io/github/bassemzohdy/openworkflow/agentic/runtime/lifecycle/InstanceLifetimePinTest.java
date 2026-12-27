@@ -199,7 +199,7 @@ class InstanceLifetimePinTest {
                 .jdbcUrl(db.getURL()).principal(new io.agroal.api.security.NamePrincipal(db.getUser()))
                 .credential(new io.agroal.api.security.SimplePassword(db.getPassword()));
         try (var pool = io.agroal.api.AgroalDataSource.from(configuration)) {
-            var admission = new StartAdmission(4, pool);
+            var admission = new StartAdmission(4, pool, 0);
             assertEquals(1, admission.capacity());
             var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
             WorkflowEngine engine = new Unlimited() {
@@ -242,7 +242,7 @@ class InstanceLifetimePinTest {
                 .principal(new io.agroal.api.security.NamePrincipal(db.getUser()))
                 .credential(new io.agroal.api.security.SimplePassword(db.getPassword()));
         try (var pool = io.agroal.api.AgroalDataSource.from(one)) {
-            assertThrows(IllegalArgumentException.class, () -> new StartAdmission(4, pool));
+            assertThrows(IllegalArgumentException.class, () -> new StartAdmission(4, pool, 0));
         }
     }
 
@@ -340,7 +340,8 @@ class InstanceLifetimePinTest {
             second = store.replace(second.successor(start.minusSeconds(119), InstanceStatus.CANCEL_REQUESTED,
                     second.engineInstanceId(), 0, null, null), second.version(), "test.cancel", owner);
             if (!lockFirst) engine.invisible.add(first.engineInstanceId());
-            var config = new LifecycleSettings(false, Duration.ofSeconds(30), Duration.ofSeconds(120), Duration.ofSeconds(60),
+            // Without time for more than one batch in each pass.
+            var config = new LifecycleSettings(false, Duration.ofNanos(1), Duration.ofSeconds(120), Duration.ofSeconds(60),
                     3, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), 1, Optional.empty());
             var repair = new Reconciler(store, engine, new EngineStatusSync(store, scan, config, Clock.fixed(start, ZoneOffset.UTC)),
                     scan, new RepairStore(db), config, db, Clock.fixed(start, ZoneOffset.UTC), firstRequest.tenant()::equals);

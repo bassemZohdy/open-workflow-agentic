@@ -1,0 +1,28 @@
+# The first version, as the first release has it.
+document:
+  dsl: '1.0.0'
+  namespace: release-test
+  name: claim
+  version: '1.0.0'
+do:
+  - one:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "one" }
+        body: {}
+  - two:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "two" }
+        body: {}
+  - three:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "three" }
+        body: {}

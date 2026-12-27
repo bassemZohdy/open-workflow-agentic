@@ -73,20 +73,30 @@ public final class AuditHash {
         return verify(events, expectedHead);
     }
 
+    /**
+     * Why this event cannot follow the one before it in a chain, or null if it can. For chains that are too long to read at
+     * once.
+     *
+     * @param previousHash the hash of the event before it, or {@link #GENESIS}
+     */
+    public static String problem(AuditEvent event, long sequence, String previousHash) {
+        if (!event.previousHash().equals(previousHash)) {
+            return "previous hash does not link to the preceding event";
+        }
+        if (event.sequence() != sequence) {
+            return "sequence is not consecutive: expected " + sequence + ", was " + event.sequence();
+        }
+        return compute(event).equals(event.hash()) ? null : "hash does not match the event content";
+    }
+
     private static ChainVerification verify(List<AuditEvent> events, String expectedHead) {
         Objects.requireNonNull(events, "events");
         String expectedPrevious = GENESIS;
         for (int i = 0; i < events.size(); i++) {
             AuditEvent event = Objects.requireNonNull(events.get(i), "events must not contain null");
-            if (!event.previousHash().equals(expectedPrevious)) {
-                return ChainVerification.broken(i, "previous hash does not link to the preceding event");
-            }
-            if (event.sequence() != i + 1L) {
-                return ChainVerification.broken(i, "sequence is not consecutive: expected " + (i + 1)
-                        + ", was " + event.sequence());
-            }
-            if (!compute(event).equals(event.hash())) {
-                return ChainVerification.broken(i, "hash does not match the event content");
+            String problem = problem(event, i + 1L, expectedPrevious);
+            if (problem != null) {
+                return ChainVerification.broken(i, problem);
             }
             expectedPrevious = event.hash();
         }

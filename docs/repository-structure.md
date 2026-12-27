@@ -65,7 +65,7 @@ reading stale reports from the previous layout.
 
 ## What remains planned
 
-`app-control`, `oa-control` and `oa-eval` are explicitly marked skeletons. Separate deployment, database roles,
+`app-control`, `oa-control` and `oa-eval` are explicitly marked skeletons. Separate deployment, database roles of authors and approvers,
 approved-state snapshots, governance publication and evaluation gates remain work-package deliverables.
 Folder separation alone does not implement those controls. Development/authoring is a logical responsibility;
 it does not currently require an additional service.

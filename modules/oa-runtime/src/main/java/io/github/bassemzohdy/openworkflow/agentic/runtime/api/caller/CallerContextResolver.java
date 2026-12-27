@@ -66,6 +66,7 @@ public class CallerContextResolver {
     private final boolean seamEnabled;
     private final java.time.Clock clock;
     private BiFunction<String, String, Duration> limits = (tenant, subject) -> Duration.ZERO;
+    private EstablishedCaller established; // Null without CDI.
 
     @Inject
     public CallerContextResolver(
@@ -75,10 +76,11 @@ public class CallerContextResolver {
             boolean trustCallerHeaders,
             @ConfigProperty(name = "agentic.dev.header-seam-profiles", defaultValue = "dev,test")
             String seamProfiles,
-            RequestLimits limits) {
+            RequestLimits limits, EstablishedCaller established) {
         this(verifier, identity.audience().orElse(null), trustCallerHeaders, csv(seamProfiles),
                 Set.copyOf(ConfigUtils.getProfiles()));
         this.limits = limits::take;
+        this.established = established;
     }
 
     /**
@@ -137,8 +139,20 @@ public class CallerContextResolver {
     /**
      * The caller of this request with the handle that proves its authority is still current (WP-108). A verified token
      * keeps its signed claims privately; the development seam yields a handle that is never current.
+     *
+     * <p>In a request that {@link CallerGate} let pass, this is the caller that it established.
      */
     public CallerAuthority resolveAuthority(HttpHeaders headers) {
+        if (established == null) {
+            return establish(headers);
+        }
+        if (established.get() == null) {
+            established.set(establish(headers));
+        }
+        return established.get();
+    }
+
+    private CallerAuthority establish(HttpHeaders headers) {
         CallerAuthority authority = verify(headers);
         CallerContext caller = authority.caller();
         // Counted only now, so that nobody can use up the share of somebody else.

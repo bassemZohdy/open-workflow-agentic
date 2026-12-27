@@ -47,11 +47,14 @@ final class EventFilters {
      * @throws RuntimeException the step cannot read the data of the event
      */
     static void requireReadable(TypeEventRegistration filter, CloudEvent event) {
-        if (((ListenTask) filter.task().task()).getListen().getRead() == ListenAndReadAs.ENVELOPE) {
-            models(filter).from(event);
-        } else {
-            models(filter).from(event.getData());
-        }
+        read(filter.workflow(), filter.task(), event);
+    }
+
+    /** What the step reads of the event, as the engine does it. */
+    static WorkflowModel read(WorkflowContext workflow, TaskContext step, CloudEvent event) {
+        WorkflowModelFactory models = workflow.definition().application().modelFactory();
+        return ((ListenTask) step.task()).getListen().getRead() == ListenAndReadAs.ENVELOPE ? models.from(event)
+                : models.from(event.getData());
     }
 
     private static WorkflowModelFactory models(TypeEventRegistration filter) {

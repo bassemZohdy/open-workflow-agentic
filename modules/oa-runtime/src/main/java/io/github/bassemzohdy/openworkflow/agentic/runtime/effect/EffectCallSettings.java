@@ -27,6 +27,12 @@ public interface EffectCallSettings {
         /** Where the step is, for example {@code do/1/charge}. */
         String position();
 
+        /**
+         * The name of another approved step of this definition. This step takes back what that one did, and is left out if it
+         * did nothing (ADR 0040).
+         */
+        Optional<String> undoes();
+
         /** The header in which the service expects the key that is the same for each repetition of the call. */
         @WithDefault("Idempotency-Key")
         String keyHeader();

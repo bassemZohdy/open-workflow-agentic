@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -56,13 +57,17 @@ final class CallQueue<C extends CallQueue.Call> {
     private final int perService;
     private final int total;
     private final LongSupplier clock;
+    private final BooleanSupplier open;
     /** Those with calls. The first one has waited longest for its turn. */
     private final Map<String, Service<C>> services = new LinkedHashMap<>();
     private int running;
     private int waiting;
 
-    /** @param clock in nanoseconds */
-    CallQueue(int perService, int total, LongSupplier clock) {
+    /**
+     * @param clock in nanoseconds
+     * @param open whether calls may be made at all now. The others wait
+     */
+    CallQueue(int perService, int total, LongSupplier clock, BooleanSupplier open) {
         if (perService < 1 || total < perService) {
             throw new IllegalArgumentException("agentic.calls.max-concurrent-per-service (" + perService
                     + ") must be at least 1, and agentic.calls.max-concurrent (" + total + ") not less");
@@ -70,6 +75,7 @@ final class CallQueue<C extends CallQueue.Call> {
         this.perService = perService;
         this.total = total;
         this.clock = clock;
+        this.open = open;
     }
 
     private Service<C> service(String name) {
@@ -79,7 +85,7 @@ final class CallQueue<C extends CallQueue.Call> {
     /** Whether the call may be made now. Otherwise it waits, and {@link #done} or {@link #next} returns it later. */
     synchronized boolean add(C call) {
         Service<C> service = service(call.service());
-        if (running < total && service.waiting.isEmpty() && isOpen(service)) {
+        if (running < total && open.getAsBoolean() && service.waiting.isEmpty() && isOpen(service)) {
             service.running++;
             running++;
             return true;
@@ -162,7 +168,7 @@ final class CallQueue<C extends CallQueue.Call> {
     }
 
     private C poll() {
-        if (running >= total) {
+        if (running >= total || !open.getAsBoolean()) {
             return null;
         }
         for (Map.Entry<String, Service<C>> entry : services.entrySet()) {

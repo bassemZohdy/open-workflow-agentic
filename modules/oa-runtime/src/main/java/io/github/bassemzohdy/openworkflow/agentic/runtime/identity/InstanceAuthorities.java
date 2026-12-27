@@ -6,6 +6,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceRecord;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStore;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.ResumeGate;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -139,7 +140,8 @@ public class InstanceAuthorities implements ResumeGate {
             }
             return recheck(authority.get());
         } catch (RuntimeException e) {
-            LOG.warnf("the authority of instance %s could not be checked (%s)", instanceId, e.getClass().getSimpleName());
+            WorkflowLog.about(instanceId, null,
+                    () -> LOG.warnf("the authority of instance %s could not be checked (%s)", instanceId, e.getClass().getSimpleName()));
             return new Decision(Outcome.UNAVAILABLE, "authority.unavailable");
         }
     }
@@ -247,8 +249,9 @@ public class InstanceAuthorities implements ResumeGate {
         try {
             return store.findByEngineInstanceId(engineInstanceId).map(AuthorityScope::enter);
         } catch (RuntimeException e) {
-            LOG.warnf("the identity of engine instance %s could not be restored (%s)", engineInstanceId,
-                    e.getClass().getSimpleName());
+            WorkflowLog.aboutEngine(engineInstanceId, null,
+                    () -> LOG.warnf("the identity of engine instance %s could not be restored (%s)", engineInstanceId,
+                            e.getClass().getSimpleName()));
             return Optional.empty();
         }
     }

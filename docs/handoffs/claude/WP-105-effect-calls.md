@@ -23,11 +23,13 @@ but no workflow step used it, so a service could be asked twice for the same thi
 
 - With an approved step the application does not start if the HTTP client repeats requests by itself. A named client does by default.
 
-## For the operator interface (WP-108, pull request 149)
+## The operator interface (WP-108)
+
+`EffectSettlement` is the way in for operators since ADR 0047. Before, only this was there:
 
 The effects are bound to their instance (`effect.audit_scope`), and an unknown outcome is in `effect.manual_resolution`, as
-`ManualEffectOperations` expects it. The step looks at the ledger every 5 seconds and goes on with a recorded outcome. Neither side has
-to change for that. It has not been tried together.
+`ManualEffectOperations` expects it. The step looks at the ledger every 5 seconds and goes on with a recorded outcome. Pull request 149
+is not used.
 
 ## Checked
 
@@ -47,8 +49,8 @@ crash that counts as "never sent", a test had to be added. The two others change
 
 - `call: openapi`, `grpc`, `a2a` and `mcp`, scripts and containers. They are repeated as before.
 - A question to the service about an earlier call (`EffectTarget.lookup`). Only the stored answer is looked up.
-- Recording an outcome by hand, see above. Compensation as a step of its own: a call that takes back another one is approved like any
-  other call.
+- Recording an outcome by hand, see above. A step that undoes another call was added later, see
+  [ADR 0040](../../adr/0040-undo-a-call-with-a-step-of-the-workflow.md) and `UndoCallsTest`.
 - A current-authority check of its own directly before the request. `agentic.identity.task-guard` checks before the step starts.
 - An outcome that is still open when its workflow ends stays in `effect.manual_resolution`. No rule removes it, and the resolver of WP-108
-  accepts only instances that run.
+  accepts only instances that run. The same is true for a call that the service refused to undo.

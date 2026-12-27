@@ -1,0 +1,9 @@
+# Waits longer than a workflow may wait for somebody (agentic.reconciler.wait-deadline).
+document:
+  dsl: '1.0.0'
+  namespace: lifecycle-test
+  name: long-pause
+  version: '1.0.0'
+do:
+  - pause:
+      wait: { days: 3 }

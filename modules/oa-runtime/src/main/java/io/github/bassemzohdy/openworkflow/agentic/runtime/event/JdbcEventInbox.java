@@ -7,6 +7,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.common.Checks;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxMessage;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxWait;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.Ulid;
+import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Transactions;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -97,6 +98,43 @@ public class JdbcEventInbox {
                     """)) {
                 s.setString(1, REDACTED_DATA);
                 s.setTimestamp(2, java.sql.Timestamp.from(cutoff));
+                s.setString(3, REDACTED_DATA);
+                s.setInt(4, limit);
+                return s.executeUpdate();
+            }
+        });
+    }
+
+    /**
+     * The same for events that steps have used, once their workflow has ended more than {@code retention} ago. Until then
+     * the workflow can need the content again after a crash, and so does a checkpoint that is not yet acknowledged. These rows
+     * are never deleted, because the records of the waits refer to them.
+     *
+     * @return the number of payloads redacted
+     */
+    public int redactUsed(Duration retention, int limit) {
+        Objects.requireNonNull(retention, "retention");
+        if (retention.isNegative()) throw new IllegalArgumentException("retention must not be negative");
+        if (limit < 1 || limit > 10_000) throw new IllegalArgumentException("limit must be 1..10000");
+        Instant cutoff = clock.instant().minus(retention);
+        return Transactions.inTransaction(dataSource, c -> {
+            try (PreparedStatement s = c.prepareStatement("""
+                    update inbox.message set data_json = ? where (tenant, source, event_id) in (
+                        select m.tenant, m.source, m.event_id from inbox.message m
+                          join inbox.signal g on g.tenant = m.tenant and g.source = m.source and g.event_id = m.event_id
+                          join task.instance i on i.id = m.instance_id
+                         where i.status in ('COMPLETED', 'FAILED', 'CANCELLED') and i.updated_at < ? and m.data_json <> ?
+                           and not exists (select 1 from inbox.listen_item l where l.tenant = m.tenant
+                                            and l.source = m.source and l.event_id = m.event_id)
+                           and not exists (select 1 from inbox.checkpoint_receipt p
+                                             join inbox.delivery d using (tenant, instance_id, wait_key)
+                                            where p.tenant = m.tenant and p.instance_id = m.instance_id
+                                              and d.state <> 'ACKNOWLEDGED')
+                         order by i.updated_at limit ?
+                         for update of m skip locked)
+                    """)) {
+                s.setString(1, REDACTED_DATA);
+                s.setTimestamp(2, Timestamp.from(cutoff));
                 s.setString(3, REDACTED_DATA);
                 s.setInt(4, limit);
                 return s.executeUpdate();
@@ -270,6 +308,57 @@ public class JdbcEventInbox {
                     return Optional.of(message);
                 }
             }
+        });
+    }
+
+    /** What became of the request to set an event aside. */
+    public enum SetAside {
+        DONE,
+        /** Somebody has done it before. Their reason stays. */
+        ALREADY,
+        /** A step has taken the event, so it is part of what the workflow did. */
+        TAKEN,
+        /** The instance has not received such an event, or it is deleted already. */
+        UNKNOWN
+    }
+
+    /**
+     * No step takes the event any more, not even one that begins to wait later. A repeated receipt of it stays a duplicate.
+     * The lock of the instance decides between this and a step that takes the event at the same time.
+     */
+    public SetAside setAside(String tenant, Ulid instance, String source, String eventId, Subject operator, String reason) {
+        return Transactions.inTransaction(dataSource, c -> {
+            status(c, tenant, instance);
+            try (PreparedStatement s = c.prepareStatement("""
+                    select exists (select 1 from inbox.signal g where g.tenant = m.tenant and g.source = m.source
+                                    and g.event_id = m.event_id)
+                        or exists (select 1 from inbox.listen_item i where i.tenant = m.tenant and i.source = m.source
+                                    and i.event_id = m.event_id)
+                      from inbox.message m where m.tenant = ? and m.instance_id = ? and m.source = ? and m.event_id = ?
+                       for update of m
+                    """)) {
+                route(s, tenant, instance, source); s.setString(4, eventId);
+                try (ResultSet r = s.executeQuery()) {
+                    if (!r.next()) return SetAside.UNKNOWN;
+                    if (r.getBoolean(1)) return SetAside.TAKEN;
+                }
+            }
+            try (PreparedStatement s = c.prepareStatement("""
+                    insert into inbox.set_aside (tenant, source, event_id, operator_kind, operator_id, reason)
+                    values (?, ?, ?, ?, ?, ?) on conflict do nothing
+                    """)) {
+                s.setString(1, tenant); s.setString(2, source); s.setString(3, eventId);
+                s.setString(4, operator.kind().name()); s.setString(5, operator.id()); s.setString(6, reason);
+                if (s.executeUpdate() == 0) return SetAside.ALREADY;
+            }
+            try (PreparedStatement s = c.prepareStatement("""
+                    update inbox.message set retain_until = least(retain_until, clock_timestamp())
+                     where tenant = ? and source = ? and event_id = ?
+                    """)) {
+                s.setString(1, tenant); s.setString(2, source); s.setString(3, eventId);
+                s.executeUpdate();
+            }
+            return SetAside.DONE;
         });
     }
 

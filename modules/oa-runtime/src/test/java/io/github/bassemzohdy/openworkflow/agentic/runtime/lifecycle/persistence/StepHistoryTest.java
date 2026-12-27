@@ -46,6 +46,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -693,7 +694,7 @@ class StepHistoryTest {
     }
 
     /** Records steps as the JPA writer does, and stops answering after a number of checkpoints, as a dead process does. */
-    private static final class Recorder implements PersistenceInstanceWriter, FailureRecords {
+    private static final class Recorder implements PersistenceInstanceWriter, EngineRecords {
         private final List<Step> steps;
         private final List<Failure> failures;
         private final boolean older; // An earlier version did not record failures.
@@ -737,6 +738,18 @@ class StepHistoryTest {
             failures.add(new Failure(position, task.iteration(), attempt, StepHistory.around(task), error, next,
                     known == null ? ++order : known.order()));
             return done();
+        }
+
+        /** RepeatedStepsRestoreTest checks these records, and those of pauses. */
+        @Override
+        public CompletableFuture<Void> timeLimitBegins(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind,
+                Instant end) {
+            return done();
+        }
+
+        @Override
+        public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+            return CompletableFuture.completedFuture(end);
         }
 
         private synchronized Records left() {
@@ -867,7 +880,8 @@ class StepHistoryTest {
             var input = application.modelFactory().fromAny(Map.of("path", "", "broken", broken));
             workflow = status == null ? pinned.instance(input) : RestoredWorkflowInstance.of(pinned,
                     new PersistenceWorkflowInfo("crashed", Instant.now(), input, status,
-                            new StepHistory(recorded.steps(), recorded.failures(), () -> waits), Map.of()));
+                            new StepHistory(recorded.steps(), recorded.failures(), List.of(),
+                                    () -> new StepHistory.Waits(waits, Set.of())), Map.of()));
             if (workflow instanceof RestoredWorkflowInstance restored) {
                 restored.prepare();
             }
@@ -1046,6 +1060,13 @@ class StepHistoryTest {
         long took = (System.nanoTime() - begin) / 1_000_000;
         assertTrue(took >= rest, () -> "the next attempt began after " + took + " ms");
         assertTrue(took < 10_000);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"700000000, 700", "699000001, 700", "1, 1", "0, 0", "-1, 0", "-60000000000, 0"})
+    void anAttemptNeverBeginsBeforeItsTime(long nanos, long millis) {
+        Instant now = Instant.parse("2026-01-01T00:00:00.123456789Z");
+        assertEquals(millis, RecordedTryExecutor.millisUntil(now.plusNanos(nanos), now));
     }
 
     /** With a restart in each delay and in each handling, there are still two attempts. */
@@ -1282,7 +1303,8 @@ class StepHistoryTest {
     @Test
     void anInstanceThatAsksByPositionAloneFailsInsteadOfRunningStepsAgain() {
         var history = new StepHistory(List.of(new Step("do/0/ask", 1, List.of(), false, true, 1,
-                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), List.of(), Map::of);
+                () -> new CompletedTaskInfo(Instant.now(), null, null, false, null, 1))), List.of(), List.of(),
+                () -> new StepHistory.Waits(Map.of(), Set.of()));
         assertFalse(history.isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> history.remove("do/0/ask"));
     }

@@ -153,4 +153,14 @@ public class CountingWorkflowEngine implements WorkflowEngine {
     public void failNextStarts(int n) {
         failStarts.set(n);
     }
+
+    @Override
+    public boolean restore(DefinitionRef definition, String engineInstanceId) {
+        return real.restore(definition, engineInstanceId);
+    }
+
+    @Override
+    public void abandon(DefinitionRef definition, String engineInstanceId) {
+        real.abandon(definition, engineInstanceId);
+    }
 }

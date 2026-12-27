@@ -139,6 +139,27 @@ class InboxCheckpointRecoveryTest {
             assertEquals(2,recoveryAudits(f.row));assertEquals(2,acknowledged(f.row));
         }
     }
+    /** The repair compares the content with its fingerprint, so it could not finish without the content. */
+    @Test void theContentOfAUsedEventStaysUntilItsCheckpointIsAcknowledged() throws Exception {
+        try(var f=new Fixture(2)) {
+            var running=registry.replace(f.row.successor(now(),InstanceStatus.RUNNING,f.row.engineInstanceId(),0,null,null),f.row.version(),"test.running",f.row.owner());
+            registry.replace(running.successor(now(),InstanceStatus.COMPLETED,f.row.engineInstanceId(),0,null,null),running.version(),"test.end",f.row.owner());
+            var later=new JdbcEventInbox(dataSource,Clock.offset(Clock.systemUTC(),Duration.ofDays(1)));
+            later.redactUsed(Duration.ofHours(1),10_000);
+            assertEquals(List.of("{}","{}"),contents(f.row));
+            owned.acknowledge(f.waits.getFirst());later.redactUsed(Duration.ofHours(1),10_000);
+            assertEquals(List.of("{}","{}"),contents(f.row));
+            owned.acknowledge(f.waits.getLast());later.redactUsed(Duration.ofHours(1),10_000);
+            assertEquals(2,acknowledged(f.row));
+            assertEquals(List.of(JdbcEventInbox.REDACTED_DATA,JdbcEventInbox.REDACTED_DATA),contents(f.row));
+        }
+    }
+    private List<String> contents(InstanceRecord row) throws Exception {
+        try(var c=dataSource.getConnection();var s=c.prepareStatement("select data_json from inbox.message where tenant=? and instance_id=?")) {
+            s.setString(1,row.tenant());s.setString(2,row.id().value());
+            try(var r=s.executeQuery()) {var found=new ArrayList<String>();while(r.next()) found.add(r.getString(1));return found;}
+        }
+    }
     @Test void concurrentRecoveryCommitsOneAuditPerAcknowledgement() throws Exception {
         try(var f=new Fixture(2);var pool=Executors.newFixedThreadPool(2)) {
             var start=new CountDownLatch(1);

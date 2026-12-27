@@ -1,0 +1,6 @@
+# The first version, as the second release has it. It is written differently and says the same.
+do:
+  - one: {call: http, with: {body: {}, endpoint: {uri: '${ $workflow.input.service + "one" }'}, method: post}}
+  - two: {call: http, with: {body: {}, endpoint: {uri: '${ $workflow.input.service + "two" }'}, method: post}}
+  - three: {call: http, with: {body: {}, endpoint: {uri: '${ $workflow.input.service + "three" }'}, method: post}}
+document: {version: '1.0.0', name: claim, namespace: release-test, dsl: '1.0.0'}

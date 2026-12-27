@@ -1,14 +1,14 @@
-# Project status — 2026-12-25
+# Project status — 2026-12-27
 
 The project remains in active implementation. This check started from
-`56f33946cc82bc96014392292ece86e6079e2eeb`, which matched remote main.
+`c4e1bdb775980e3b99b1e48c8d0e44b58919823c`, which matched remote main after the merge of pull request 150.
 
 | Tracking source | Current result |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 17 partial, 25 not started |
-| Acceptance scenarios | 5 of 39 automated: T01, T02, T03, T07 and T17 |
+| Work packages | 53 total: 11 completed, 19 partial, 23 not started |
+| Acceptance scenarios | 8 of 39 automated: T01, T02, T03, T07, T12, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
-| Open pull requests | One draft, #149 (operator API for unknown effects). It is not part of this check |
+| Pull requests | #151 brings the changes of this check. The draft #149 (another operator API for unknown effects, from November) stays open and is not part of it. #151 has a wider one. The [handoff of #151](handoffs/claude/PR-151.md) has what a deployment has to do, the open decisions and what is left |
 
 ## Human tasks (WP-106)
 
@@ -39,8 +39,11 @@ service it runs. One event starts one workflow, however often it is sent, also a
 [ADR 0033](adr/0033-start-one-workflow-per-approved-event-in-the-name-of-a-service.md) and the
 [handoff](handoffs/claude/WP-107-event-starts.md).
 
-This covers steps that listen to one, any or all of several events, with one replica. The package stays partial: `foreach` and `until`,
-resolving an event by hand and the retention of used events are open. So is the failed compensation of T13. The owner still has to
+This covers steps that listen to one, any or all of several events, or collect up to 128 of them until another one comes
+or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)). A loop handles
+events one by one; `foreach` is refused, because the engine does not run it reliably ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)).
+With two replicas, 400 events for 200 workflows are each used once, also if one replica is lost meanwhile.
+The package stays partial. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.
@@ -57,8 +60,20 @@ registry now shows that the engine had not begun it, and the workflow is started
 [lifecycle, 9.15](lifecycle.md) and
 [ADR 0032](adr/0032-start-an-interrupted-workflow-again-only-if-the-engine-had-not-begun-it.md).
 
-This holds for one replica. Several replicas need the owner lease, which is still open in WP-109. The old version must be stopped
-before the new one starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
+With several replicas this holds for the one that runs the workflow (see below). The old version must be stopped before the new one
+starts. The owner still has to confirm rules 3 and 4 of ADR 0030 and rule 2 of ADR 0032.
+
+## Several copies side by side (WP-109)
+
+Several processes can share the workflows of one database, and each workflow runs in one of them. If a process is lost, another one goes
+on with its workflows, after about a minute with the default settings. A process that was only paused can store nothing for the workflows
+that it has lost. This is off by default. See [lifecycle, 9.22](lifecycle.md),
+[ADR 0042](adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md) and the
+[handoff](handoffs/claude/WP-109-several-replicas.md).
+
+T12 is automated with two real processes on one database: one is killed while its workflows wait for a person and for a time limit.
+`ReplicaLoadTest` does it
+with 200 workflows, also with a copy that loses its connection to the database. Kubernetes and a rolling update are not tested. The owner still has to decide how fast a takeover must be.
 
 ## Starts at fixed times (WP-105)
 
@@ -81,9 +96,16 @@ With this, workflows start by API, event and schedule. WP-105 stays partial: T16
 A restart repeats the step that was running, and a retry repeats all steps of an attempt. If such a step had called a service, the
 service was asked twice. The deployment can now approve single `call: http` steps whose service recognizes a repeated request by a key.
 The platform records the call first, sends the same key again after a crash or a lost answer, and goes on with the stored answer if it
-has one. If nobody can know the outcome, the step waits until somebody records it. The interface for that is in pull request 149. See
+has one. If nobody can know the outcome, the step waits until an operator records it. See
 [lifecycle, 9.18](lifecycle.md), [ADR 0036](adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md) and the
 [handoff](handoffs/claude/WP-105-effect-calls.md). OpenAPI and other kinds of calls are repeated as before.
+
+A step can also undo an earlier call, for example pay money back. It is sent only if that call was done. If the service refuses, the
+earlier call still counts as done, and operators see that somebody has to settle it. See
+[ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md).
+
+Operators settle such calls with `POST /operations/instances/{id}/calls/settle`, also after the workflow has ended. Every decision is
+kept with its author and reason. See [ADR 0047](adr/0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md).
 
 **Not active in the shipped configuration:** no step is approved. The log names the steps that can change something.
 
@@ -120,7 +142,7 @@ alone for up to five minutes. No call fails because of that. One caller can send
 above that the answer is 429 with the time to wait ([lifecycle, 9.20](lifecycle.md),
 [ADR 0038](adr/0038-limit-the-requests-of-each-caller-and-tenant.md)). These numbers are defaults that the owner still has to confirm.
 
-WP-110 stays partial: shared retry budgets for models and agents, and overload with several replicas, are open.
+WP-110 stays partial: shared retry budgets for models and agents are open.
 
 Tests also stop the process and the database while many workflows run, and all workflows complete. After a lost checkpoint a process must
 be replaced. Its liveness check asks for that as soon as the database works again. This helps only where a platform watches the check.
@@ -129,14 +151,52 @@ be replaced. Its liveness check asks for that as soon as the database works agai
 
 If a deployment turns tracing on, each sampled workflow has one trace with its start, its steps and its end, also if another process goes
 on with it. The spans contain no data of the workflow. Services that the deployment names can continue the trace. Tracing stays off by
-default, and nobody has tried a real collector yet.
+default. It was tried by hand with a real collector.
 
 The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
 it. The text of an error can contain data, so it appears only at the level DEBUG.
 
-Five alerts and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
-in Grafana yet. See [observability](operations-observability.md) and the
+Nine alerts for workflows and a dashboard for Prometheus and Grafana are ready as files, and were tried with both. Nobody has
+approved the thresholds yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
+
+All other log lines about one workflow now have its ID and step as fields, too.
+
+Operators can ask where a workflow is: which steps are finished, which one follows, and what is still open, such as a human task or a
+service call with an unknown outcome. See [lifecycle, 11.1](lifecycle.md).
+
+## Releases and running workflows (WP-302)
+
+A workflow goes on with the definition it began with. If a release has other content under the same version, the running workflows of
+this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps. T28
+shows this, a rollout and a rollback with five releases one after the other. A new release can also replace the
+old one replica by replica. Different builds at the same time are not covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](lifecycle.md),
+[ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md) and the
+[handoff](handoffs/claude/WP-302-definition-content.md).
+
+## Backup and restore (WP-401)
+
+After a restore, workflows do not repeat calls that the backup knows nothing of: a service that recognizes the key is asked again, and for
+all others a person decides. A drill loses the database of a working application and goes on with its backup, another one restores a
+PostgreSQL server from a base backup and its log. Open: agreed objectives for RPO and RTO, so T18 is not marked as automated, a drill with
+much data, and archiving old audit chains. The last hashes of the audit chains can be kept outside of the database, so that neither a restore
+nor an owner of the tables can hide missing events ([ADR 0045](adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md)). See the [runbook](backup-and-restore.md),
+[ADR 0044](adr/0044-treat-calls-as-uncertain-after-a-restore.md) and the [handoff](handoffs/claude/WP-401-backup-and-restore.md).
+
+## Database role (WP-304)
+
+The application can run with a role that does not own its tables: it adds audit events and records, but cannot change or remove them, and
+a separate step migrates as the owner ([guide](../deploy/runtime-role.md),
+[ADR 0046](adr/0046-run-the-application-without-the-rights-of-the-owner.md)). Tests run whole workflows and all cases with several replicas
+with it. By default the application still accepts to be the owner, and warns. Open: roles for authors, approvers and operators, approved-state
+snapshots, and the drill without the administration.
+
+## Many waiting workflows (WP-405)
+
+One process was measured with 10,000 waiting workflows. The measurement found four faults, which are corrected: each pass of the reconciler
+asked the database about every waiting workflow, workflows went on one after the other after a restart, clients that kept starting new ones
+kept them from going on, and a new process answered nobody until the engine had restored all. Open: separate machines, realistic payloads, a
+soak test and agreed target numbers. See [capacity and tuning](capacity.md).
 
 ## Faults that stopped the whole process
 
@@ -145,17 +205,17 @@ some did so again after a restart: a cancellation during a checkpoint, many even
 a value that two records share, and a service that answers after its workflow has ended. All are fixed, each with a test that failed before. See the section on the checkpoint path in the
 [handoff](handoffs/claude/WP-106.md).
 
-## Verification on 2026-12-25
+## Verification on 2026-12-26
 
 | Check | Result |
 | --- | --- |
-| Full build and every test, Linux, Java 21, PostgreSQL 16 | Pass: 2,996 tests, no failures, errors or skips |
-| By part | Contracts 240, runtime 1,355, test support 204, application 1,176, packaged process 21 |
-| Earlier commits, built the same way | Pass: 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
+| Full build and every test, Linux, Java 21, PostgreSQL 16 | 3,060 tests for `9ea76ca`: one failed because of a test that was too tight, see below. Corrected, its class passes |
+| By part | Contracts 240, runtime 1,394, test support 204, application 1,201, packaged process 21 |
+| Earlier commits, built the same way | Pass: 3,054 tests (`c6c47d5`), 3,028 tests (`49d3dbd`; its library modules ran a second time, see below), 2,996 tests (`d0f0256`), 2,994 tests (the log of workflows), 2,951 tests (`a7f1024`), 2,908 tests (`50a37db`), 2,903 tests (`f681427`), 2,873 tests (`b562492`), 2,837 tests (`40bf529`), 2,748 tests (`60a5c77`) and 2,672 tests (`fbd240a`) |
 | An earlier commit (`dab1e90`) in one process, as CI builds it | Pass: 2,508 tests |
 | The build before the first of these changes, for comparison | Pass: 2,345 tests |
 | T02 test against a copy without the agent rule, and one without the initiator rule | Fails in both, as it must |
-| Acceptance status consistency | 15 annotated methods pass; T01, T02, T03, T07 and T17 are recorded as automated |
+| Acceptance status consistency | 17 annotated methods pass; T01, T02, T03, T07, T13, T17 and T28 are recorded as automated |
 | Generated requirement and progress documents | Pass |
 | Dependency boundaries and licence policy | Pass |
 | Python tooling suite | 91 tests pass |
@@ -169,7 +229,18 @@ with the two copies ran on 2026-12-24.
 CI passed for `d0f0256` on 2026-12-25: the whole suite in one process, both checks against a real Keycloak, the monitoring check and the
 Windows check. On 2026-12-26 it ran again for `013082e`, where only this document had changed, and one check failed in two tests. Both faults depend
 on the timing. A step could fail although its service had answered, and the metrics about service calls could be missing in the tests.
-Both are fixed, with seven new tests, which are not in the table above. No independent review is claimed.
+Both are fixed, with seven new tests. After that all checks passed for `82923cb`, which was merged as `c4e1bdb`, and for `8edcb74` and `7841b8c`. No independent review is claimed.
+
+In the full build of `49d3dbd` one test failed at first: it names the version of the bundled operator policy, which has a new rule. With the
+new version in the test, all library modules passed. The application parts had passed before, and were not repeated.
+
+In the full build of `9ea76ca` one test of `EffectCallsTest` failed. It expects a second call within a time limit of 1.5 seconds, and the first answer took
+496 milliseconds, so the second call was due when the limit ended. The product was right to send nothing. The test now has several seconds of
+room. With a service that needs 600 milliseconds for each answer the old test fails, and the new one passes.
+
+An earlier full build, of `fd694fe`, had one failure in 3,025 tests, in `RequestLimitsApiTest`. The test took for granted that of two requests in a row the second one is
+refused. If the next share of the caller comes between the two, it is the first one. The old test failed in 1 of 20 runs in the same way,
+the corrected one in none of 20.
 
 ## Check of 2026-11-19
 
@@ -183,7 +254,7 @@ and remaining verification limits are recorded separately.
 
 | Tracking source | Result on 2026-11-19 |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 17 partial, 25 not started |
+| Work packages | 53 total: 11 completed, 19 partial, 23 not started |
 | Acceptance scenarios | 3 of 39 automated; no status promoted in this change |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Pull requests at the start of the check | None open; PR #99 is merged |

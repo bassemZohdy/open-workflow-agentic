@@ -121,12 +121,16 @@ historical count warning in favor of observation failure; it does not clear rows
 ## Alerts and dashboard for workflows
 
 `workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
-outcomes of effects, and what schedules and events have started. `workflow-rules.json` has five warnings. Like those above
-they are proposals: a deployment owner has to approve the thresholds and who gets them.
+outcomes of effects, what schedules and events have started, workflows that are not in the engine, and the database connections. `workflow-rules.json` has nine
+warnings. Like those above they are proposals: a deployment owner has to approve the thresholds and who gets them.
 
 The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
 Otherwise Prometheus would first see a counter with the value 1 and not notice the first event, which can be the only one.
 The labels contain fixed words only. The log names the workflow or the service, see [Logs of workflows](#logs-of-workflows).
+
+On 2026-12-27 both dashboards were imported into Grafana 12.3.0, with Prometheus 3.7.3 and `prometheus.example.json` (other targets,
+and a scrape each second). Prometheus read two processes of the packaged application, one after the other. It accepted all 14 alert
+rules, and all panels showed data. That does not replace the approval of the thresholds.
 
 <a id="starts-refused"></a>
 ### New workflows are refused
@@ -147,13 +151,23 @@ service. The runtime needs no restart.
 
 The connection broke or the process stopped during a call through the effect ledger. If the service recognizes a repeated key, the
 step repeats the call by itself, and the outcome `confirmed` follows. Otherwise the step waits until somebody has found out at the
-service what happened. Do not start the workflow again: that would make the call with another key.
+service what happened. Look up the key of the call under `unresolvedCalls` in the operator view, ask the service about it, and
+[record the outcome](lifecycle.md#settle-a-call). This also works after the workflow has ended. Do not start the workflow again: that
+would make the call with another key.
+
+<a id="effect-not-undone"></a>
+### A service refused to undo a call
+
+A workflow had to take back what an earlier call did, for example to pay money back, and the service answered with one of its
+`rejected-statuses`. The platform does not try again. The earlier call still counts as done. The log names the workflow, and the operator
+view of the workflow lists the call under `unresolvedCalls`, also after the workflow has ended. Somebody has to settle it with
+the service, and then [record](lifecycle.md#settle-a-call) that it is `undone`.
 
 <a id="scheduled-start-failed"></a>
 ### A schedule did not start its workflow
 
 `failed`: the definition was missing, too many workflows wait, or the database did not answer. The next check tries again. `missed`:
-planned times passed while no process ran. Only the latest one starts a workflow. The log and the audit event name the schedule and
+planned times passed while no process ran, and only the latest one starts a workflow; or a restored database has lost them, and none does. The log and the audit event name the schedule and
 the first missed time. Decide whether the others have to be made up for.
 
 <a id="event-unusable"></a>
@@ -161,6 +175,45 @@ the first missed time. Decide whether the others have to be made up for.
 
 The event was accepted and belongs to the workflow, but the step cannot read it, so the workflow goes on waiting. The log names the
 workflow and the step. The producer has to send a correct event with a new ID.
+
+<a id="audit-check-failed"></a>
+### An audit chain is broken, or could not be checked
+
+`broken`: events were changed, removed or added, or the chain no longer fits the head that is kept outside of the database. The log
+names the chain and the first event that does not fit. If the database was restored, compare with the
+[runbook for restores](backup-and-restore.md). Otherwise treat it as a security incident: keep the database, its backups and
+the files with the heads as they are, and find out who had the rights of the owner. `failed`: the database or the directory for the
+heads could not be used. The next check tries again.
+
+<a id="workflow-absent"></a>
+### Workflows are not in the engine
+
+For ten minutes, workflows have been in the registry as running or waiting, but the engine does not have them, so they do not go on. The
+log names each one after a start of the process, with the reason if its records could not be used. The audit events `instance.absent` name them
+as well.
+
+- "its definition has other content now": deploy the former content under this version again, and the new one under a new version
+  ([lifecycle, 9.21](lifecycle.md)). The workflows go on after that.
+- "its steps do not have the approval that they had when it began": approve these calls again in `agentic.effects.calls`, with the same
+  header. With `replay-window=PT0S` no call is repeated ([lifecycle, 9.21](lifecycle.md)).
+- The release does not have this version of the definition any more: deploy one that has it.
+- The records are damaged, or gone without a recorded end: nobody can tell automatically how far the workflow was. Look at it with
+  `GET /operations/instances/{id}`, and cancel it if it is not to go on.
+
+`agentic_workflows_absent` is counted in each full pass of the reconciler. It is `NaN` before the first one. With several
+replicas each one counts all workflows that no replica runs, so take the maximum and not the sum.
+
+<a id="connections-exhausted"></a>
+### Work waits for database connections
+
+At each look for five minutes, something in this process waited for a connection of its pool. New starts and requests get 503, and a
+checkpoint that waits for longer than half of `agentic.persistence.commit-timeout` stops the process. Compare the connections in use
+with `quarkus.datasource.jdbc.max-size`:
+
+- All are in use, and the database answers slowly: look there first, for locks and for statements that take long.
+- All are in use, and the database is fast: more work comes than the pool can carry. Raise it, if PostgreSQL allows more connections
+  ([capacity](capacity.md)), or start another replica.
+- Few are in use: the database refuses new connections, or cannot be reached.
 
 ## Verification and remaining gates
 
@@ -173,7 +226,7 @@ python tools/check_observability.py --promtool <verified-promtool3.15.0>
 The checker requires actual non-skipped method XML, evaluates eight rule scenarios
 against ALL five firing/non-firing alerts, evaluates the poison-panel values in
 all eight healthy/unhealthy/stale/missing/recovery scenarios, tests NaN comparison
-behavior and checks all dashboard query syntax. For the workflow alerts it evaluates ten scenarios against all five alerts, and
+behavior and checks all dashboard query syntax. For the workflow alerts it evaluates each scenario against every alert, and
 `WorkflowMetricsTest` proves that the running application exports each metric and outcome that an alert or a panel uses. The real Micrometer Prometheus registry test covers
 the exact initial-failure NaN/export/recovery names; promtool's input fixture
 format does not accept literal NaN samples, so the rule fixture separately checks
@@ -227,7 +280,15 @@ later processes do with the workflow belongs to it too, because the start is sto
   `agentic.observability.accept-agent-traceparent` is on.
 - **Cost:** with tracing on, one row for each sampled workflow, and one database query for each workflow in each process that runs it.
 
-Tests: `WorkflowTracingTest`, `TracingRestartTest`. A real collector has not been tried.
+- **Where they go:** set `quarkus.otel.exporter.otlp.endpoint` (default `http://localhost:4317`, gRPC). For HTTP also set
+  `quarkus.otel.exporter.otlp.protocol=http/protobuf` and use port 4318. By default one of ten workflows is traced
+  (`quarkus.otel.traces.sampler.arg`).
+- **If the collector is away,** workflows go on as usual, and the log has a warning `Failed to export`. The spans of that time are
+  lost, and later ones arrive again. Run a collector close to the application if that matters. A normal stop sends the last spans.
+
+Tests: `WorkflowTracingTest`, `TracingRestartTest`. On 2026-12-27 the packaged application was also tried by hand with the
+OpenTelemetry Collector 0.139.0, over gRPC and HTTP: seven workflows across a crash, a collector that went away and came back, and a
+normal stop. Every workflow kept its one trace. Not tried: TLS and authentication to the collector.
 
 ## Logs of workflows
 
@@ -256,6 +317,8 @@ fields.
   (`QUARKUS_LOG_CATEGORY__IO_GITHUB_BASSEMZOHDY_OPENWORKFLOW_AGENTIC_RUNTIME_LIFECYCLE_WORKFLOWLOG__LEVEL=DEBUG`).
 - **Do not set `quarkus.flow.tracing.enabled=true` in production.** The engine then logs each step with the whole input and output.
   It does that in development and in tests.
+- **Other lines about one workflow**, for example of the reconciler, of human tasks or of calls, have `oa.instance` or `oa.engine-instance`, and
+  `oa.step` if they are about a step. The line `workflow … starts` has both IDs. Lines about a grant or an audit chain name only that.
 - After a crash the next process does not log that it goes on with a workflow.
 
 Test: `WorkflowLogTest`.

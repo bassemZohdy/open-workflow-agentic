@@ -43,6 +43,11 @@ accepted ones completed with each step done once.
 workflow that goes on, a call that cannot be made, another character set, and approved calls that were limited twice. The other two
 change nothing that a test could see: the status of an error counts, whatever its content is, and the engine does not cancel a request.
 
+## Several replicas
+
+`ReplicaLoadTest` runs two processes, see the [handoff of WP-109](WP-109-several-replicas.md). It changed one thing here: `CallQueue` begins
+no call while the process cannot record the answer.
+
 ## Restart and database outage
 
 | Test | What it shows |
@@ -99,5 +104,4 @@ was extended.
 - Limits for each caller or tenant (rate limits). One caller can still fill the queue for all.
 - Approved calls (`agentic.effects.calls`) do not obey `Retry-After`. They repeat after 1 second, 2 seconds and so on.
 - Budgets for the repetitions of model and agent calls that several workflows share.
-- Overload and outages with several replicas.
 - An answer in another format than JSON or text still fails the step.

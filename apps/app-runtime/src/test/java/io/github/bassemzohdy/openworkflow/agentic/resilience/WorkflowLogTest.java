@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.resilience;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -9,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.WorkflowApiSupport;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -21,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jboss.logging.MDC;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,17 +54,18 @@ class WorkflowLogTest extends WorkflowApiSupport {
 
     private final String tenant = "logged-" + id();
 
-    /** The lines about this workflow. */
-    private static List<JsonNode> lines(String instance) throws IOException {
+    private static List<JsonNode> all() throws IOException {
         List<JsonNode> lines = new ArrayList<>();
         for (String line : Files.readAllLines(FILE)) {
-            JsonNode read = new ObjectMapper().readTree(line);
-            if (instance.equals(read.path("mdc").path("oa.instance").asText())
-                    && read.path("loggerName").asText().endsWith(".WorkflowLog")) {
-                lines.add(read);
-            }
+            lines.add(new ObjectMapper().readTree(line));
         }
         return lines;
+    }
+
+    /** What the log says about the course of this workflow. */
+    private static List<JsonNode> lines(String instance) throws IOException {
+        return all().stream().filter(line -> instance.equals(line.path("mdc").path("oa.instance").asText())
+                && line.path("loggerName").asText().endsWith(".WorkflowLog")).toList();
     }
 
     private static List<JsonNode> untilLast(String instance, String end) throws Exception {
@@ -124,6 +128,46 @@ class WorkflowLogTest extends WorkflowApiSupport {
             assertTrue(lines.getLast().path("message").asText().contains("communication, status 500"), lines.getLast().toString());
         }
         assertFalse(Files.readString(FILE).contains("secret"), "no data anywhere in the log");
+    }
+
+    /** The answer comes when the step is over, in a thread that knows nothing about the workflow. */
+    @Test
+    void otherLinesHaveTheirWorkflowAsAFieldToo() throws Exception {
+        try (var service = new SlowService(); var other = new SlowService()) {
+            service.stopAnswering();
+            String instance = startWith("correlation-" + id(), "load-test/impatient",
+                    Map.of("service", service.address("late"), "other", other.address("other")));
+            assertEquals(InstanceStatus.COMPLETED, end(tenant, instance));
+            String engine = values(untilLast(instance, "has completed"), "oa.engine-instance").getFirst();
+            service.answer();
+
+            JsonNode late = until("the late answer", () -> all().stream().filter(line ->
+                    line.path("message").asText().contains(engine + ": step do/0/attempt/try/0/ask has ended, but")).findFirst().orElse(null));
+            assertEquals(engine, late.path("mdc").path("oa.engine-instance").asText());
+            assertEquals("do/0/attempt/try/0/ask", late.path("mdc").path("oa.step").asText());
+
+            List<JsonNode> without = all().stream().filter(line -> line.path("loggerName").asText().startsWith("io.github.bassemzohdy"))
+                    .filter(line -> line.path("message").asText().contains(instance) && !line.path("mdc").has("oa.instance")
+                            || line.path("message").asText().contains(engine) && !line.path("mdc").has("oa.engine-instance")).toList();
+            assertEquals(List.of(), without);
+        }
+    }
+
+    @Test
+    void theNextLineOfAThreadDoesNotGetTheWorkflowOfTheLastOne() {
+        MDC.put("oa.instance", "outside");
+        try {
+            WorkflowLog.about("a", "do/0/ask", () -> {
+                assertEquals("a", MDC.get("oa.instance"));
+                assertEquals("do/0/ask", MDC.get("oa.step"));
+                WorkflowLog.aboutEngine("b", null, () -> assertEquals("b", MDC.get("oa.engine-instance")));
+                assertNull(MDC.get("oa.engine-instance"));
+            });
+            assertEquals("outside", MDC.get("oa.instance"));
+            assertNull(MDC.get("oa.step"));
+        } finally {
+            MDC.remove("oa.instance");
+        }
     }
 
     @Test

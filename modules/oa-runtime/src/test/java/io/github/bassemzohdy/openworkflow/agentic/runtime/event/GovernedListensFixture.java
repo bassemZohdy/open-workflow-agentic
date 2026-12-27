@@ -7,6 +7,7 @@ import io.cloudevents.CloudEvent;
 import io.cloudevents.core.builder.CloudEventBuilder;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.event.HumanDecisionWake;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.serverlessworkflow.api.WorkflowFormat;
 import io.serverlessworkflow.api.WorkflowReader;
 import io.serverlessworkflow.impl.WorkflowApplication;
@@ -106,7 +107,8 @@ abstract class GovernedListensFixture {
     }
 
     static WorkflowApplication application(GovernedListens listens) {
-        return WorkflowApplication.builder().withEventConsumer(listens).disableLifeCycleCEPublishing()
+        return WorkflowApplication.builder().withEventConsumer(listens).withListener(new TimeLimitGuard())
+                .disableLifeCycleCEPublishing()
                 .disableStatusChangePublishing().build();
     }
 

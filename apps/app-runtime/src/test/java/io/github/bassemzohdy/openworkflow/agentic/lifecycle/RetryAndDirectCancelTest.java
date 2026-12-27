@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -38,13 +39,20 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.JdbcInstance
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LiveRetryExistsException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartRequest;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StartResult;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.operations.OperationKeys;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,6 +81,9 @@ class RetryAndDirectCancelTest {
 
     @Inject
     DataSource dataSource;
+
+    @Inject
+    OperationKeys keys;
 
     @BeforeEach
     void resetEngine() {
@@ -227,6 +238,70 @@ class RetryAndDirectCancelTest {
         assertEquals(1, engine.starts(), "the repeat starts nothing");
         assertEquals(1, retriesOf(dataSource, old));
         assertEquals(1, auditCount(dataSource, "operation.result", old, "replayed"));
+    }
+
+    /** The process ended after the operation and before its response was stored. */
+    @Test
+    void aRepeatTakesOverWhatACrashHasInterrupted() throws Exception {
+        String tenant = newTenant();
+        String old = startRunning(tenant);
+        moveTo(store, tenant, old, InstanceStatus.FAILED);
+        engine.reset();
+        String first = post(tenant, OPERATE, "interrupted-1", old, "retry").statusCode(202).extract().path("instance.id");
+        unfinished(tenant, "interrupted-1", OperationKeys.ABANDONED.minusSeconds(60));
+        post(tenant, OPERATE, "interrupted-1", old, "retry").statusCode(409);
+
+        unfinished(tenant, "interrupted-1", OperationKeys.ABANDONED);
+        post(tenant, OPERATE, "interrupted-1", old, "cancel").statusCode(409);
+        for (int repeat = 0; repeat < 2; repeat++) { // The second one gets the stored response.
+            post(tenant, OPERATE, "interrupted-1", old, "retry").statusCode(200)
+                    .body("outcome", equalTo("retry-existing")).body("instance.id", equalTo(first));
+        }
+        assertEquals(1, engine.starts());
+        assertEquals(1, retriesOf(dataSource, old));
+        assertEquals(1, auditCount(dataSource, "operation.result", old, "replayed"));
+    }
+
+    @Test
+    void whoLostTheKeyChangesNothingOfTheRepeat() throws Exception {
+        String tenant = newTenant();
+        Ulid instance = Ulid.parse(startRunning(tenant));
+        Subject operator = new Subject(SubjectKind.USER, OPERATOR);
+        String request = OperationKeys.fingerprint("cancel", instance);
+        OperationKeys.Reservation slow = keys.reserve(tenant, "slow-1", "CANCEL", instance, operator, request);
+        unfinished(tenant, "slow-1", OperationKeys.ABANDONED);
+
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<OperationKeys.Reservation> winners = new ArrayList<>();
+            Callable<OperationKeys.Reservation> repeat =
+                    () -> keys.reserve(tenant, "slow-1", "CANCEL", instance, operator, request);
+            for (Future<OperationKeys.Reservation> one : pool.invokeAll(Collections.nCopies(8, repeat))) {
+                if (one.get().state() == OperationKeys.State.RESERVED) {
+                    winners.add(one.get());
+                }
+            }
+            assertEquals(1, winners.size(), "only one repeat runs");
+            assertFalse(keys.complete(tenant, "slow-1", slow.since(), 200, Map.of("from", "the slow one")));
+            keys.release(tenant, "slow-1", slow.since());
+            assertTrue(keys.complete(tenant, "slow-1", winners.getFirst().since(), 202, Map.of("from", "the repeat")));
+            assertEquals(Map.of("from", "the repeat"),
+                    keys.reserve(tenant, "slow-1", "CANCEL", instance, operator, request).body());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void unfinished(String tenant, String key, Duration age) throws Exception {
+        try (var connection = dataSource.getConnection(); var update = connection.prepareStatement("""
+                update task.operation_request set state = 'PENDING', response_status = null, response_body = null,
+                       completed_at = null, created_at = clock_timestamp() - make_interval(secs => ?)
+                 where tenant = ? and idempotency_key = ?""")) {
+            update.setLong(1, age.toSeconds());
+            update.setString(2, tenant);
+            update.setString(3, key);
+            assertEquals(1, update.executeUpdate());
+        }
     }
 
     @Test

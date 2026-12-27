@@ -1,0 +1,28 @@
+# The second version. It checks something in between.
+document:
+  dsl: '1.0.0'
+  namespace: release-test
+  name: claim
+  version: '2.0.0'
+do:
+  - one:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "one" }
+        body: {}
+  - check:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "check" }
+        body: {}
+  - three:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "three" }
+        body: {}

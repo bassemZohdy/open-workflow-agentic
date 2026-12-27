@@ -49,7 +49,8 @@ class PepInstanceOperationTest {
                     pep.instanceOperation(op, OPERATOR, INSPECT, INSTANCE).outcome(), op.name());
         }
         List<AuthorizationRequest> received = engine.received();
-        assertEquals(List.of("operation:inspect", "operation:retry", "operation:recover", "operation:resolve-effect"),
+        assertEquals(List.of("operation:inspect", "operation:retry", "operation:recover", "operation:resolve-effect",
+                        "operation:set-aside-event"),
                 received.stream().map(AuthorizationRequest::resource).toList());
         assertTrue(received.stream().allMatch(r -> INSTANCE.equals(r.taskId())),
                 "the request names the instance as its task id");

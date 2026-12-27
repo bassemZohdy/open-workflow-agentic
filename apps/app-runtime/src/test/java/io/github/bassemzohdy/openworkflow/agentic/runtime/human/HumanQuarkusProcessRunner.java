@@ -26,18 +26,10 @@ public final class HumanQuarkusProcessRunner {
      * another package is given with its full name.
      */
     public static String run(String phase, Map<String, String> environment, int expectedExit) throws Exception {
-        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path args = Files.createTempFile("human-quarkus-process-", ".args");
         Path output = Files.createTempFile("human-quarkus-process-", ".log");
         try {
-            Files.writeString(args, "-Dquarkus.http.test-port=0\n"
-                    + "-Djava.util.logging.manager=org.jboss.logmanager.LogManager\n-cp\n\""
-                    + classpath.replace("\\", "\\\\").replace("\"", "\\\"") + "\"\n");
-            var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + args,
-                    HumanQuarkusProcessRunner.class.getName(), phase)
-                    .redirectErrorStream(true).redirectOutput(output.toFile());
-            builder.environment().putAll(environment);
-            Process child = builder.start();
+            Process child = start(phase, environment, args, output);
             try {
                 assertTrue(child.waitFor(LIMIT_SECONDS, TimeUnit.SECONDS),
                         () -> "application process did not stop: " + read(output));
@@ -54,6 +46,19 @@ public final class HumanQuarkusProcessRunner {
             Files.deleteIfExists(args);
             Files.deleteIfExists(output);
         }
+    }
+
+    /** Begins {@code Class#method} in a new JVM. The caller ends it, and removes the two files afterwards. */
+    public static Process start(String phase, Map<String, String> environment, Path args, Path output) throws java.io.IOException {
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Files.writeString(args, "-Dquarkus.http.test-port=0\n"
+                + "-Djava.util.logging.manager=org.jboss.logmanager.LogManager\n-cp\n\""
+                + classpath.replace("\\", "\\\\").replace("\"", "\\\"") + "\"\n");
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + args,
+                HumanQuarkusProcessRunner.class.getName(), phase)
+                .redirectErrorStream(true).redirectOutput(output.toFile());
+        builder.environment().putAll(environment);
+        return builder.start();
     }
 
     private static String read(Path output) {

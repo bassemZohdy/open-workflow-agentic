@@ -10,6 +10,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.RegisteredWaits;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskException.Reason;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanTaskTransition.Kind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -96,7 +97,8 @@ public class HumanTaskLifecycle {
         Instant now = now();
         Instant due = due(now, step.dueIn(), deadline);
         if (step.escalateAfter() != null && !now.plus(step.escalateAfter()).isBefore(due)) {
-            LOG.warnf("human task %s is due before it would be escalated: the wait of its step is too short", id.value());
+            WorkflowLog.about(wait.instanceId(), wait.taskPosition(),
+                    () -> LOG.warnf("human task %s is due before it would be escalated: the wait of its step is too short", id.value()));
         }
         RetainedHumanTask task = new RetainedHumanTask(wait.tenant(), id, wait.instanceId(), wait.key(),
                 wait.task().digest(), 0, HumanTaskStatus.OPEN, step.title(), step.instructions(), origin.initiator(),
@@ -106,7 +108,8 @@ public class HumanTaskLifecycle {
             if (store.mayHold(connection, task, step.assignee())) {
                 task = task.heldBy(step.assignee());
             } else {
-                LOG.warnf("human task %s stays open: the person configured for its step may not hold it", id.value());
+                WorkflowLog.about(wait.instanceId(), wait.taskPosition(),
+                        () -> LOG.warnf("human task %s stays open: the person configured for its step may not hold it", id.value()));
             }
         }
         store.insert(connection, task);

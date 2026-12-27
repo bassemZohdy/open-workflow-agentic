@@ -5,6 +5,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.*;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.*;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.*;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.PatientDataSource;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Transactions;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,7 +30,7 @@ public class JdbcOwnedInbox {
     private record Row(String state,int attempts,Instant deadline,String task,String owner,Long epoch) { }
     private record Consumed(AuditEvent draft,boolean acknowledged) { }
 
-    @Inject public JdbcOwnedInbox(DataSource dataSource,JdbcInboxTaskLease leases,JdbcEventInbox inbox,
+    @Inject public JdbcOwnedInbox(PatientDataSource dataSource,JdbcInboxTaskLease leases,JdbcEventInbox inbox,
                                  JdbcInboxCheckpointProof proof,AuditTrail audit) {
         this(dataSource,leases,inbox,proof,audit,Clock.systemUTC());
     }

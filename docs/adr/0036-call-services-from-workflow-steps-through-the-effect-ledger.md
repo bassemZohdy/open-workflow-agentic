@@ -20,7 +20,7 @@ Only the service can recognize that two requests are the same. For that it needs
 4. **An unknown outcome is not a failure.** The step repeats the call with the same key as long as the service promises to recognize it (`replay-window`). After that it waits until somebody has recorded the outcome. It neither fails nor goes on, because the workflow would then decide on something that nobody knows.
 5. **Only known answers are failures**: the statuses that the deployment lists (`rejected-statuses`), and a request that was never sent. The next attempt then has a new key, because the ledger never changes a known outcome.
 6. **The answer is kept until the workflow ends** (`effect.reply`). If somebody recorded that the call was done, but its answer is not known, the step fails with an error of its own.
-7. **A `retry` with steps in its `catch` cannot surround an approved step.** These steps run between two attempts. If they take the call back, the next attempt has to repeat it, and otherwise it must not. The definition does not say which.
+7. **A `retry` with steps in its `catch` cannot surround an approved step.** These steps run between two attempts. If they take the call back, the next attempt has to repeat it, and otherwise it must not. The definition does not say which. Since [ADR 0040](0040-undo-a-call-with-a-step-of-the-workflow.md) this is possible if one of these steps is approved as the one that undoes the call.
 
 ## Consequences
 
@@ -28,7 +28,7 @@ Only the service can recognize that two requests are the same. For that it needs
 - A step can wait for a long time. The limits of the step and of the workflow still count. When the time of the step is over or the workflow ends, nothing more is sent, and the outcome stays open in the ledger.
 - Recording an outcome by hand needs the operator interface of WP-108, which is not part of the application yet. Until then such a workflow can only be cancelled.
 - The request must be the same when it is made again. If it contains the current time, for example, the step fails with a conflict instead of calling twice.
-- Each approved step has its own threads, two by default, and each running call holds a database connection. All of them together may use half of the connections.
+- Each approved step has its own threads, two by default, and each running call holds a database connection. All of them together may use half of the connections. Starts take only what is left of three quarters, so that both together never hold all of them ([capacity](../capacity.md)).
 - An operator who retries a failed workflow starts a new one. It has other keys, so it makes all calls again.
 
 ## Alternatives not taken

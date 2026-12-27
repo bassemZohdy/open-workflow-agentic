@@ -16,7 +16,7 @@ Every boundary where the runtime lets something happen asks the PEP first. The P
 | Reading human tasks (WP-106) | `Pep.humanTaskRead(subject, scopes, taskId)` | `human-tasks.read` | `DATA_ACCESS` (any of the three human-task scopes; ERROR is 503) |
 | Publication or activation | `Pep.publication(publisher, scopes, artifactRef)` | `artifact:<kind>/<name>@<version>#<sha256>` | `PUBLICATION` |
 | Operator recovery | `Pep.operation(op, operator, scopes, taskId)` | `operation:cancel`, `operation:pause`, `operation:drain` | `OPERATION` |
-| Operator operation on a registry instance (WP-105d) | `Pep.instanceOperation(op, operator, scopes, instanceId)` | `operation:inspect`, `operation:retry`, `operation:recover` | `OPERATION` |
+| Operator operation on a registry instance (WP-105d) | `Pep.instanceOperation(op, operator, scopes, instanceId)` | `operation:inspect`, `operation:retry`, `operation:recover`, `operation:set-aside-event`, `operation:resolve-effect` | `OPERATION` |
 | Direct run of the research agent, `POST /agents/research` (WP-103) | `Pep.agentInvocation(subject, scopes)` | `agent:research:run` | `OPERATION` (scope `oa.agent.run`; not named by safe recovery, so an unavailable engine refuses) |
 | Audit query and verification (WP-103) | `Pep.auditAccess(subject, scopes, action)` | `audit.events.read`, `audit.chains.verify` | `DATA_ACCESS` (scopes `oa.audit.read`, `oa.audit.verify`; ERROR is 503) |
 | Instance API, `POST /instances`, `GET /instances/{id}`, `POST /instances/{id}/reauthorize` (WP-103) | `Pep.instanceApi(route, subject, scopes, instanceId)` | `instance:start`, `instance:get`, `instance:reauthorize` | `OPERATION` (scopes `oa.operate`, `oa.inspect`, `oa.operate`; the task id is the path instance id, null for a start; not named by safe recovery, so an unavailable engine or audit sink refuses, 503, and nothing starts, is read or renewed) |
@@ -143,7 +143,7 @@ The WP-006 spike measured Cedar at 387 to 525 µs p50 and 4.5 to 6 ms p99 in thr
 **For WP-204 (tool gateway and MCP):**
 - The tool gateway must call `Pep.toolCall` before every invocation, and must use `Pep.guard` (or check `allows()`) before calling the tool. Nothing yet enforces this.
 - Non-bypass: an ArchUnit rule that tool and model implementations are reachable only through the PEP, plus a runtime check. Open (WP-006 open question 7).
-- Default deny for uncovered HTTP paths (WP-006 Q16) is still unverified.
+- Default deny for uncovered HTTP paths (WP-006 Q16) is enforced for callers: no resource runs without one ([identity](identity.md), section 2). Whether a resource asks for a decision is only tested, route by route (`HttpRouteWithoutRightsTest`).
 
 **For WP-111 (audit):**
 - The PEP and other runtime components share one `runtime.audit.AuditSink` port. WP-111 supplies the hash-chained durable implementation; a local logging sink remains available for development and is neither durable nor tamper-evident.

@@ -1,5 +1,8 @@
 # Manual effect provenance permissions
 
+**For the whole application use [runtime-role.md](runtime-role.md).** It has all rights that operators need to settle calls. This page is for
+a separate role that only runs the resolver, before `V77.27`.
+
 After V77.9, substitute the approved manual resolver role in
 [manual-effect-provenance-grants.sql](sql/manual-effect-provenance-grants.sql) and apply it as the migration owner.
 The template supplies read-only access to retained resource-call data and its occurrence key so the resolver can

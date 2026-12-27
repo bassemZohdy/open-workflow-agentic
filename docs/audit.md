@@ -42,16 +42,18 @@ The triggers call `audit.reject_change()`, which raises `insufficient_privilege`
 
 ## 3. Concurrency design
 
-`AuditTrail.append` runs one transaction per event:
+`AuditTrail.append` runs one transaction for the events that wait in this process for the same chain, at most 100, in the order in which they came:
 
 1. `select pg_advisory_xact_lock(hashtextextended(chain, 0))`. The lock is per chain and held until commit.
 2. Read the head of the chain: `select seq, hash … order by seq desc limit 1`.
-3. Seal the event on that head with `AuditHash.seal`, insert it into `audit.event` and its head into `audit.head_log`.
+3. Seal the events on that head, one after the other, with `AuditHash.seal`, insert them into `audit.event` and their heads into `audit.head_log`.
 4. Commit.
 
-Because the lock lasts until commit, the next appender sees the new head. No sequence number is skipped or reused, and the chain is linked in commit order. Appends to different chains do not wait for each other unless their lock keys collide. Each call takes a connection from the data source, so the pool size bounds concurrency.
+Because the lock lasts until commit, the next appender sees the new head. No sequence number is skipped or reused, and the chain is linked in commit order. Appends to different chains do not wait for each other unless their lock keys collide.
 
-Proof: `AuditConcurrencyTest` runs 20 threads, each appending 10 events to one chain. The chain must have 200 events with sequences 1 to 200, verify with `AuditHash`, and have 200 head rows. With the lock removed, the same test fails with a `duplicate key value violates unique constraint "event_chain_seq_unique"`: the database refuses the race, and no event is silently lost or duplicated.
+**Why events share a transaction.** Almost all events are in the chain `default`, so all processes append one after the other, and the time of one transaction limits the whole platform. On one machine with a very fast disk, 16 threads stored 860 events per second with one transaction for each, and 4,600 with shared ones; the median time of an append went from 18 to 3 ms. With a database behind a network the difference is larger, because each transaction needs several answers from it. An append returns only after the commit, as before. If the database refuses an event, the others of the group are stored without it. If a commit gets no answer, all of the group fail, because nobody knows what is stored.
+
+Proof: `AuditConcurrencyTest` runs 20 threads, each appending 10 events to one chain. `waitingEventsShareATransactionAndOnlyABadOneFails` and `manyWaitingEventsNeedFewTransactions` check the groups. In the first test the chain must have 200 events with sequences 1 to 200, verify with `AuditHash`, and have 200 head rows. With the lock removed, the same test fails with a `duplicate key value violates unique constraint "event_chain_seq_unique"`: the database refuses the race, and no event is silently lost or duplicated.
 
 The verifier reads an event snapshot and the head in one `REPEATABLE READ` transaction, so an append committing during verification cannot make a healthy chain look broken.
 
@@ -67,11 +69,19 @@ A failure is a `ChainReport` with `intact = false`, `firstBrokenSequence`, `firs
 
 Verification runs in three ways:
 
-- **Scheduled**: `AuditVerificationJob` is a `@Scheduled` method. It runs on the db-scheduler (quarkus-db-scheduler implements the Quarkus scheduler), so one run per schedule across instances. The cron is `agentic.audit.verify-cron` (default `0 17 * * * ?`). A broken chain is logged at ERROR.
+- **Scheduled**: `AuditVerificationJob` is a `@Scheduled` method. It runs on the db-scheduler (quarkus-db-scheduler implements the Quarkus scheduler), so one run per schedule across instances. The cron is `agentic.audit.verify-cron` (default `0 17 * * * ?`). A broken chain is logged at ERROR, and `agentic_audit_checks_total` counts it (`intact`, `broken`, `failed`; [alert](operations-observability.md#audit-check-failed)).
 - **On demand**: `POST /audit/verify` (section 7).
 - **Tests**: `ChainVerifierTest` disables only the four append-only triggers (as an owner could), changes the table, and checks the verifier's answer. The cases: an altered row, an altered version stamp, a deleted middle row, a deleted tail row, a reordered pair, an inserted row with a valid hash but no head record, and an altered head record.
 
-**Not detected:** an owner who rewrites the events *and* the head records from some point. Only an external anchor of the head (section 8) catches that.
+The verifier reads a chain in pages of 1,000 events, so its length does not matter for the memory. The time grows with it: 300,000 events took 3.1 s in a process with 96 MB, on one machine with its database beside it. Before, the same check ran out of memory.
+
+**Heads outside of the database.** An owner of the tables can write the events *and* the head records again from some point, and a restore of an earlier state loses both. The database alone does not show either. With `agentic.audit.anchor-directory` each scheduled verification writes the last sequence and hash of every chain into a new file there (`audit-heads-<time>.txt`), and every verification compares the chains with the latest of these files. A chain that does not fit any more keeps its old head, so a later check does not accept the new content.
+
+- **Use a storage that the administrators of the database cannot change**, best one that keeps files unchanged for a time (write once). A directory on the server of the database proves nothing. The application only creates files, and changes or deletes none.
+- **Each verification that runs needs the directory**, so all replicas have to share it. The application does not start if it cannot write there.
+- What was added after the latest file is not covered. The time between two checks (`verify-cron`) is the gap.
+- **After a restore with a loss** the verification reports that events are missing. Write down how many, keep the old directory as evidence, and set a new, empty one.
+- Whoever controls the application can write new files, but not change the old ones. For an investigation compare the chains with old files too.
 
 ## 5. Version stamps (M15, M09, M10)
 
@@ -98,6 +108,7 @@ agentic.audit.default-form=STORE_REFERENCE_ONLY
 agentic.audit.redaction-salt=${AUDIT_REDACTION_SALT}
 agentic.audit.rules."customer.updated".form=STORE_REDACTED
 agentic.audit.rules."customer.updated".redacted-paths=customer.iban,customer.phone
+agentic.audit.anchor-directory=/mnt/audit-heads
 ```
 
 Rules are validated at startup: redacted paths need the redacted form, and any redacting rule or default needs a non-blank salt. Keep the salt in a secret store. Without it, a low-entropy value could be recovered from its digest by someone who knows the value space.
@@ -126,10 +137,12 @@ A request is therefore 401 when nobody is identified and 403 when somebody is id
 
 ## 8. Deployment hardening
 
-In production the application must not connect as the table owner. The owner runs migrations and can disable the triggers; the application connects as the writer role below, which cannot. The SQL is what `WriterRoleTest` proves for the writer role. It is a deployment task: run it once as an administrator, and take the passwords from a secret store.
+In production the application must not connect as the owner of the tables. The owner can disable the triggers. [The role of the running application](../deploy/runtime-role.md) can only read audit events and add new ones, and the application can be told not to start with more rights (ADR 0046). `RestrictedRoleTest` runs it with this role.
+
+For tools that only write, read or clean the audit trail, these roles have still fewer rights. The SQL is what `WriterRoleTest` proves for the writer role. It is a deployment task: run it once as an administrator, and take the passwords from a secret store.
 
 ```sql
--- Writer: the application's audit role. INSERT and SELECT only; no UPDATE, DELETE or TRUNCATE on any audit table.
+-- Writer: INSERT and SELECT only; no UPDATE, DELETE or TRUNCATE on any audit table.
 create role oa_audit_writer login password '<from secret store>';
 grant usage on schema audit to oa_audit_writer;
 grant select, insert on audit.event, audit.head_log, audit.payload_blob to oa_audit_writer;
@@ -150,7 +163,7 @@ Two layers protect the events. The privilege layer (the writer has no UPDATE or 
 Operational rules:
 
 - Run migrations as the owner, never as `oa_audit_writer`.
-- The application needs a separate data source for the audit writer. Today `app-runtime` uses one data source for everything (ADR 0011); splitting it is part of WP-304 (separation of authority).
+- The application has no separate connection for audit events: a decision or a receipt and its audit event are stored in one transaction (ADR 0046).
 - `WriterRoleTest` creates and drops the role `oa_audit_writer_test` on the server it runs against. Do not run the test against a shared production cluster.
 - The reader and retention roles above are not exercised by a test yet.
 
@@ -163,6 +176,7 @@ Operational rules:
 | `WriterRoleTest` | The writer role appends; it cannot update, delete or truncate events, head records or payloads (`permission denied`) |
 | `AuditConcurrencyTest` | 20 appenders × 10 events: gap-free, linked, 200 head rows (fails without the lock) |
 | `ChainVerifierTest` | The tamper cases of section 4 |
+| `AuditAnchorsTest` | A chain that was written again with valid hashes and heads, a chain that lost its end or everything, files that are incomplete or forged |
 | `RetentionPolicyTest` | Rule validation, salt requirement, redacted-path form |
 | `AuditRecorderTest` | Each retention form, salted redaction, reference deletion keeps the chain, stamps hashed, envelope written, tamper of an inline field detected |
 | `AuditQueryTest` | Filters, time range (inclusive start, exclusive end), cursor paging without gaps or repeats, malformed cursor, lookup by id |
@@ -201,12 +215,12 @@ The actor is the person, or `SERVICE` `agentic-human-tasks` for what the platfor
 
 | Item | Owner | Note |
 |---|---|---|
-| External anchor of the chain head (write-once storage, periodic export of the last hash per chain) | Out of scope for WP-111; list it in the operations work (WP-401) | Without it, an owner who rewrites events and head records together is not detected |
+| Storage for the heads outside of the database (section 4) | Each deployment | Off until `agentic.audit.anchor-directory` is set. Without it, an owner who rewrites events and head records together is not detected |
 | Verified caller identity for audit access | WP-102 (done in this change, against the fake issuer) | The caller is the verified token subject and scopes (section 7). Real-Keycloak token layout is the open WP-102 gate in `docs/identity.md` section 9 |
 | Policy decision point bound for the audit API | WP-103 | The running application binds no `PolicyDecisionPoint` for audit, so in production the audit API serves nobody until a policy is bound; only the dev flag opens it. WP-103 adds the audit rules and routes the decision through the PEP, which records `policy.decision` events and bounds concurrency. `AuditAccess` asks the port directly today |
 | Tenant filtering of audit reads | WP-404 | The trail is global. A caller's tenant is established but not yet applied to queries |
 | Recording effects and reconciler actions | WP-108, WP-105 | Use `AuditRecorder` or `AuditSink` |
 | Acceptance tests T04, T31, T34 | WP-301, WP-501, WP-203 | Not owned here |
-| Head log growth (one row per event) and archival of old chains | Operations (WP-401) | Verification reads the whole chain in memory; large chains need paged verification |
+| Head log growth (one row per event) and archival of old chains | Operations (WP-401) | Each verification reads all chains from their first event. How long events have to be kept is open |
 | Separate audit data source and the deployment roles of section 8 | WP-304 | Documented and proven on a test role; not yet wired in `app-runtime` |
 | Contract change: first-class envelope and stamp fields in `AuditEvent` | Owner decision (WP-101 contract) | Today they are reserved attribute keys; this keeps the contract unchanged |

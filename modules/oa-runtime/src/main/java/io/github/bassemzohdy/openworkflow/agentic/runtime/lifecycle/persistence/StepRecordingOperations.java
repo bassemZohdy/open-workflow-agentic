@@ -2,9 +2,12 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.json.JsonWriteFeature;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Failure;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Scope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepHistory.Step;
@@ -21,6 +24,7 @@ import io.quarkiverse.flow.persistence.jpa.TaskInfoKey;
 import io.quarkiverse.flow.persistence.jpa.WorkflowInstanceEntity;
 import io.quarkiverse.flow.persistence.jpa.WorkflowInstanceKey;
 import io.quarkus.narayana.jta.QuarkusTransaction;
+import io.serverlessworkflow.api.types.WaitTask;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
@@ -46,9 +50,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
@@ -59,7 +66,8 @@ import org.jboss.logging.Logger;
  * {@link StepHistory}.
  *
  * <p>It also records each failure that a workflow handles ({@code task.handled_failure}, V77_19), see
- * {@link RecordedTryExecutor}.
+ * {@link RecordedTryExecutor}, and when each {@code wait} ends ({@code task.pause}, V77_28), see {@link RecordedWaitExecutor}.
+ * So it does with the time limits of steps ({@code task.time_limit}, V77_29), see {@link TimeLimits}.
  *
  * <p>The pinned module cannot do three things that a workflow with a loop or a retry needs:
  * <ul>
@@ -75,10 +83,98 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     private static final ObjectWriter ASCII = JSON.writer().with(JsonWriteFeature.ESCAPE_NON_ASCII);
 
     @Inject DataSource dataSource;
+    @Inject WorkflowHolders holders;
     @Inject EntityManager entities;
     @Inject WorkflowBufferFactory buffers;
     @Inject HashFactory hashes;
     @Inject HashMappingInfoRepository hashedValues;
+    @Inject StepApprovals approvals;
+
+    private final Map<WorkflowDefinition, DefinitionContent> contents = new ConcurrentHashMap<>();
+
+    @Override
+    public void writeInstanceData(WorkflowContextData workflow) {
+        super.writeInstanceData(workflow);
+        WorkflowDefinition definition = (WorkflowDefinition) workflow.definition();
+        recordDefinition(definition.application().id(), workflow.instanceData().id(), content(definition),
+                approvals(definition));
+    }
+
+    private Map<String, String> approvals(WorkflowDefinition definition) {
+        var id = definition.id();
+        return approvals.of(id.namespace() + "/" + id.name(), id.version());
+    }
+
+    private DefinitionContent content(WorkflowDefinition definition) {
+        return contents.computeIfAbsent(definition, one -> DefinitionContent.of(one.workflow()));
+    }
+
+    private void recordDefinition(String application, String workflow, DefinitionContent definition,
+                                  Map<String, String> approved) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                with content as (insert into task.definition_content (digest, content) values (?, ?) on conflict do nothing)
+                insert into task.running_definition as known (application_id, workflow_id, digest, approvals)
+                values (?, ?, ?, ?::jsonb) on conflict (application_id, workflow_id)
+                do update set approvals = excluded.approvals where known.approvals is distinct from excluded.approvals""")) {
+            s.setString(1, definition.digest());
+            s.setString(2, definition.json());
+            s.setString(3, application);
+            s.setString(4, workflow);
+            s.setString(5, definition.digest());
+            s.setString(6, JSON.writeValueAsString(approved));
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * A workflow does not go on with a definition that says something else than the one it began with. For one that began before
+     * V77.22 nothing is recorded. It counts as unchanged now, and from now on it is not to change either.
+     *
+     * <p>The same holds for the approvals of its steps (V77.30): without one, an interrupted call would be made again without
+     * its key. More of them do no harm.
+     */
+    private void requireSameDefinition(WorkflowDefinition definition, WorkflowInstanceKey workflow) {
+        DefinitionContent now = content(definition);
+        Map<String, String> approved = approvals(definition);
+        String began = null;
+        Map<String, String> relied = null;
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                select content, approvals from task.running_definition join task.definition_content using (digest)
+                 where application_id = ? and workflow_id = ?""")) {
+            s.setString(1, workflow.getApplicationId());
+            s.setString(2, workflow.getInstanceId());
+            try (var r = s.executeQuery()) {
+                if (r.next()) {
+                    began = r.getString(1);
+                    relied = r.getString(2) == null ? null : JSON.readValue(r.getString(2), new TypeReference<>() { });
+                }
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the definitions of running workflows are unavailable", unavailable);
+        } catch (JsonProcessingException unreadable) {
+            throw new UnrestorableStepsException("the approvals of its steps cannot be read: " + unreadable.getOriginalMessage());
+        }
+        if (began != null && !now.saysTheSameAs(began)) {
+            throw new UnrestorableStepsException("its definition has other content now than when it began, under the same version. "
+                    + "Deploy the former content under this version again, and the new one under a new version");
+        }
+        if (approved.equals(relied)) {
+            return;
+        }
+        List<String> missing = relied == null ? List.of() : relied.entrySet().stream()
+                .filter(step -> !step.getValue().equals(approved.get(step.getKey())))
+                .map(step -> step.getKey() + " (" + step.getValue() + ")").sorted().toList();
+        if (!missing.isEmpty()) {
+            throw new UnrestorableStepsException("its steps do not have the approval that they had when it began: "
+                    + String.join(", ", missing) + ". Approve them again in agentic.effects.calls. With a replay-window of zero "
+                    + "no call is repeated");
+        }
+        recordDefinition(workflow.getApplicationId(), workflow.getInstanceId(), now, approved);
+    }
 
     @Override
     public void writeRetryTask(WorkflowContextData workflow, TaskContextData task) {
@@ -102,6 +198,12 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         }
         super.writeCompletedTask(workflow, task);
         writePlace(workflow, task);
+        if (task.task() instanceof WaitTask) {
+            delete("pause", workflow, task);
+        }
+        if (TimeLimits.areKept(task)) {
+            delete("time_limit", workflow, task);
+        }
     }
 
     @Override
@@ -109,9 +211,12 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         super.removeProcessInstance(workflow);
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?),
-                     replies as (delete from effect.reply where application_id = ? and workflow_id = ?)
+                     replies as (delete from effect.reply where application_id = ? and workflow_id = ?),
+                     definition as (delete from task.running_definition where application_id = ? and workflow_id = ?),
+                     pauses as (delete from task.pause where application_id = ? and workflow_id = ?),
+                     limits as (delete from task.time_limit where application_id = ? and workflow_id = ?)
                 delete from task.step_place where application_id = ? and workflow_id = ?""")) {
-            for (int i = 0; i < 6; i += 2) {
+            for (int i = 0; i < 12; i += 2) {
                 s.setString(i + 1, workflow.definition().application().id());
                 s.setString(i + 2, workflow.instanceData().id());
             }
@@ -145,6 +250,70 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             s.executeUpdate();
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * The first record of a run stays, because after a restart the same run begins again. A workflow without records, as the
+     * configuration can have it, gets none here either.
+     *
+     * @return when the pause ends
+     */
+    public Instant writePause(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                insert into task.pause as known (application_id, workflow_id, position, around, ends_at)
+                select applicationid, instanceid, ?, ?::jsonb, ? from public.workflowinstanceentity
+                 where applicationid = ? and instanceid = ?
+                on conflict (application_id, workflow_id, position) do update set around = excluded.around,
+                   ends_at = case when known.around = excluded.around then known.ends_at else excluded.ends_at end
+                returning ends_at""")) {
+            s.setString(1, pause.position().jsonPointer());
+            s.setString(2, JSON.writeValueAsString(StepHistory.around((TaskContext) pause)));
+            s.setObject(3, end.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+            s.setString(4, workflow.definition().application().id());
+            s.setString(5, workflow.instanceData().id());
+            try (var r = s.executeQuery()) {
+                return r.next() ? r.getObject(1, OffsetDateTime.class).toInstant() : end;
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the pauses of workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** The next run of the step, in the same list, begins a new one. */
+    private void delete(String table, WorkflowContextData workflow, TaskContextData step) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement(
+                "delete from task." + table + " where application_id = ? and workflow_id = ? and position = ?")) {
+            s.setString(1, workflow.definition().application().id());
+            s.setString(2, workflow.instanceData().id());
+            s.setString(3, step.position().jsonPointer());
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the times of workflow steps are unavailable", unavailable);
+        }
+    }
+
+    /** As for a pause, the first record of a run stays. {@link TimeLimits} has read it. */
+    public void writeTimeLimit(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind, Instant end) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                insert into task.time_limit as known (application_id, workflow_id, position, kind, around, ends_at)
+                select applicationid, instanceid, ?, ?, ?::jsonb, ? from public.workflowinstanceentity
+                 where applicationid = ? and instanceid = ?
+                on conflict (application_id, workflow_id, position, kind)
+                do update set around = excluded.around, ends_at = excluded.ends_at where known.around <> excluded.around""")) {
+            s.setString(1, step.position().jsonPointer());
+            s.setString(2, kind.name());
+            s.setString(3, JSON.writeValueAsString(StepHistory.around((TaskContext) step)));
+            s.setObject(4, end.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+            s.setString(5, workflow.definition().application().id());
+            s.setString(6, workflow.instanceData().id());
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the time limits of workflow steps are unavailable", unavailable);
         } catch (JsonProcessingException impossible) {
             throw new IllegalStateException(impossible);
         }
@@ -200,7 +369,10 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         }
     }
 
-    /** A workflow that cannot be restored is left out and logged. The reconciler reports it as absent. */
+    /**
+     * Without the workflows that another process holds. One that cannot be restored is left out and logged. The reconciler
+     * reports it as absent.
+     */
     @Override
     public Stream<PersistenceWorkflowInfo> scanAll(String applicationId, WorkflowDefinition definition) {
         var id = definition.id();
@@ -210,11 +382,13 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
                         order by x.startedAt""", String.class)
                 .setParameter(1, applicationId).setParameter(2, id.namespace()).setParameter(3, id.name())
                 .setParameter(4, id.version()).getResultList());
-        return workflows.stream().flatMap(workflow -> {
+        return workflows.stream().filter(workflow -> holders.mayRestore(applicationId, workflow)).flatMap(workflow -> {
             try {
                 return read(definition, new WorkflowInstanceKey(workflow, applicationId)).stream();
             } catch (UnrestorableStepsException refused) {
-                LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage());
+                WorkflowLog.aboutEngine(workflow, null,
+                        () -> LOG.errorf(refused, "Workflow %s of %s is not restored: %s", workflow, id, refused.getMessage()));
+                holders.notRestored(workflow);
                 return Stream.empty();
             }
         });
@@ -230,8 +404,12 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     private Optional<PersistenceWorkflowInfo> read(WorkflowDefinition definition, WorkflowInstanceKey key) {
         return QuarkusTransaction.joiningExisting().call(() -> {
             try {
-                return Optional.ofNullable(entities.find(WorkflowInstanceEntity.class, key))
-                        .map(workflow -> new Records(definition, workflow).read());
+                WorkflowInstanceEntity workflow = entities.find(WorkflowInstanceEntity.class, key);
+                if (workflow == null) {
+                    return Optional.<PersistenceWorkflowInfo>empty();
+                }
+                requireSameDefinition(definition, key);
+                return Optional.of(new Records(definition, workflow).read());
             } catch (PersistenceException | StoreUnavailableException | UnrestorableStepsException known) {
                 throw known;
             } catch (RuntimeException unreadable) {
@@ -241,15 +419,16 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
     }
 
     /**
-     * How many runs of each step are over, as its registered waits for an event show it. A run that timed out has no other
-     * record. The last wait goes on if it can still be answered. It is over when its deadline has passed, or when its human
+     * Reads the registered waits for an event. A run that timed out has no other record. The last wait goes on if it can still be answered. It is over when its deadline has passed, or when its human
      * task was due and has no decision. With a rejection it goes on in any case, because that must have its effect.
      */
-    private Map<String, Integer> waits(String applicationId, String workflowId) {
+    private StepHistory.Waits waits(String applicationId, String workflowId) {
         Map<String, Integer> over = new HashMap<>();
+        Set<String> open = new HashSet<>();
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 select w.task_position, max(case when h.outcome is distinct from 'REJECT' and (d.deadline <= clock_timestamp()
-                           or t.due_at <= clock_timestamp() and h.outcome is null) then w.iteration else w.iteration - 1 end)
+                           or t.due_at <= clock_timestamp() and h.outcome is null) then w.iteration else w.iteration - 1 end),
+                       max(w.iteration)
                   from task.instance i
                   join inbox.wait_profile w on w.tenant = i.tenant and w.instance_id = i.id
                   join inbox.delivery d on d.tenant = w.tenant and d.instance_id = w.instance_id and d.wait_key = w.wait_key
@@ -262,12 +441,15 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             try (var r = s.executeQuery()) {
                 while (r.next()) {
                     over.put(r.getString(1), r.getInt(2));
+                    if (r.getInt(2) < r.getInt(3)) {
+                        open.add(r.getString(1));
+                    }
                 }
             }
         } catch (SQLException unavailable) {
             throw new StoreUnavailableException("the waits of a workflow are unavailable", unavailable);
         }
-        return over;
+        return new StepHistory.Waits(over, open);
     }
 
     /** The SDK's error, in a form of our own, so that a new version of the SDK does not change what is stored. */
@@ -320,7 +502,7 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             }
             String application = workflow.getApplicationId();
             String id = workflow.getInstanceId();
-            return new StepHistory(steps, failures(), () -> waits(application, id));
+            return new StepHistory(steps, failures(), timeLimits(), () -> waits(application, id));
         }
 
         private List<Failure> failures() {
@@ -343,6 +525,27 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
                 throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
             } catch (JsonProcessingException unreadable) {
                 throw new UnrestorableStepsException("a handled failure cannot be read", unreadable);
+            }
+            return found;
+        }
+
+        private List<StepHistory.TimeLimit> timeLimits() {
+            List<StepHistory.TimeLimit> found = new ArrayList<>();
+            try (var c = dataSource.getConnection(); var s = c.prepareStatement(
+                    "select position, kind, around, ends_at from task.time_limit where application_id = ? and workflow_id = ?")) {
+                s.setString(1, workflow.getApplicationId());
+                s.setString(2, workflow.getInstanceId());
+                try (var r = s.executeQuery()) {
+                    while (r.next()) {
+                        found.add(new StepHistory.TimeLimit(r.getString(1), TimeLimits.Kind.valueOf(r.getString(2)),
+                                List.of(JSON.readValue(r.getString(3), Scope[].class)),
+                                r.getObject(4, OffsetDateTime.class).toInstant()));
+                    }
+                }
+            } catch (SQLException unavailable) {
+                throw new StoreUnavailableException("the time limits of workflow steps are unavailable", unavailable);
+            } catch (JsonProcessingException unreadable) {
+                throw new UnrestorableStepsException("the time limit of a step cannot be read", unreadable);
             }
             return found;
         }

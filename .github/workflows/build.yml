@@ -52,6 +52,8 @@ jobs:
         run: python3 tools/check_dependency_policy.py
       - name: Dependency policy tests
         run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Restore drill of a PostgreSQL server from a base backup and its log (docs/backup-and-restore.md)
+        run: tools/pitr_drill.sh 20 2
       - name: Retain test XML, process logs and checkpoint profile evidence
         if: always()
         uses: actions/upload-artifact@v4

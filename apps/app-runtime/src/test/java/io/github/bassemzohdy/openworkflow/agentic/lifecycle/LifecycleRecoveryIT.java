@@ -183,8 +183,13 @@ class LifecycleRecoveryIT {
 
     private static String startInstance(ManagedProcess process, String tenant, String key, String mode)
             throws Exception {
+        return startInstance(process, tenant, key, mode, process.baseUrl() + "/dev/lifecycle/effects");
+    }
+
+    private static String startInstance(ManagedProcess process, String tenant, String key, String mode, String effectUrl)
+            throws Exception {
         Map<String, Object> input = new LinkedHashMap<>();
-        input.put("effectUrl", process.baseUrl() + "/dev/lifecycle/effects");
+        input.put("effectUrl", effectUrl);
         input.put("mode", mode);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("definitionId", DEFINITION);
@@ -276,6 +281,59 @@ class LifecycleRecoveryIT {
         assertEquals(1L, count("select count(*) from task.repair_event where kind = 'resume' and subject = ?",
                 registryId(tenant, key)), "one resume repair");
         assertNotNull(engineId);
+    }
+
+    /**
+     * As in each release. One service answers while the process stops, and that counts. The other one does not, and its call is
+     * cut. That is no failure of the workflow: the next process makes the call again.
+     */
+    @Test
+    void aNormalStopFailsNoWorkflow() throws Exception {
+        String tenant = newTenant();
+        int port = ManagedProcess.freePort();
+        Map<String, Integer> requests = new java.util.concurrent.ConcurrentHashMap<>();
+        var stops = new java.util.concurrent.CountDownLatch(1);
+        var service = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("localhost", 0), 0);
+        try (var threads = java.util.concurrent.Executors.newCachedThreadPool()) {
+            service.setExecutor(threads);
+            service.createContext("/", exchange -> {
+                try (exchange) {
+                    exchange.getRequestBody().readAllBytes();
+                    String path = exchange.getRequestURI().getPath();
+                    if (requests.merge(path, 1, Integer::sum) == 1) {
+                        stops.await();
+                        Thread.sleep(path.equals("/late") ? 1_500 : 15_000);
+                    }
+                    byte[] answer = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, answer.length);
+                    exchange.getResponseBody().write(answer);
+                } catch (InterruptedException ending) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            service.start();
+            String address = "http://localhost:" + service.getAddress().getPort();
+            ManagedProcess first = app("stop-run1", port, true, Map.of("agentic.lifecycle.stop-patience", "PT5S"));
+            String late = startInstance(first, tenant, "late-" + UUID.randomUUID(), "ok", address + "/late");
+            String never = startInstance(first, tenant, "never-" + UUID.randomUUID(), "ok", address + "/never");
+            await("both calls", Duration.ofSeconds(30), () -> requests.size() == 2);
+            stops.countDown();
+            assertTrue(first.terminate(Duration.ofSeconds(14)), "the process ends by itself, before the second answer");
+            assertEquals(2L, count("select count(*) from task.instance where tenant = ? and status in ('RUNNING', 'WAITING')",
+                    tenant), read(first.logFile()));
+            assertTrue(read(first.logFile()).contains("without the answers to 1 calls"), read(first.logFile()));
+            assertFalse(read(first.logFile()).contains("has failed"), read(first.logFile()));
+
+            ManagedProcess second = app("stop-run2", port, true, Map.of());
+            await(second, never, tenant, "WAITING");
+            await(second, late, tenant, "WAITING");
+            decideUntilCompleted(second, late, tenant);
+            decideUntilCompleted(second, never, tenant);
+            assertEquals(Map.of("/late", 1, "/never", 2), requests);
+        } finally {
+            service.stop(0);
+        }
     }
 
     /**
@@ -469,6 +527,110 @@ class LifecycleRecoveryIT {
             statement.execute("drop function task.reject_test_cancellation()");
         }
         await(restarted, id, tenant, "CANCELLED");
+    }
+
+    private static final Map<String, String> REPLICA = Map.of("agentic.reconciler.multi-replica", "true",
+            "agentic.replicas.lease", "PT5S");
+
+    /** T12: of two replicas only one runs the workflow. When it is lost, the other one goes on with it. */
+    @Test
+    void anotherReplicaGoesOnWithAWaitingWorkflowOnlyAfterItsProcessIsLost() throws Exception {
+        String tenant = newTenant(), key = "failover-" + UUID.randomUUID();
+        ManagedProcess first = app("failover-first", ManagedProcess.freePort(), true, REPLICA);
+        ManagedProcess second = app("failover-second", ManagedProcess.freePort(), true, REPLICA);
+        String id = startInstance(first, tenant, key, "ok");
+        String engineId = await(first, id, tenant, "WAITING");
+        awaitCheckpointBeforeTheWait(engineId);
+        String holder = registry("holder", tenant, key);
+        assertNotNull(holder);
+
+        Thread.sleep(12_000); // More than two leases, and several passes of the reconciler.
+        assertEquals(holder, registry("holder", tenant, key), "the process that renews its lease keeps the workflow");
+        first.kill();
+        await("the other replica to go on", Duration.ofSeconds(60), () -> isResumedOnce(id));
+        assertFalse(holder.equals(registry("holder", tenant, key)));
+        decideUntilCompleted(second, id, tenant);
+
+        assertEquals(1, effects(engineId, first) + effects(engineId, second), "the step before the wait ran once");
+        assertEndedOnce(id);
+        awaitRemovalFromTheEngine(engineId);
+    }
+
+    /** T12: a process that was only paused comes back after another one has taken its workflow. */
+    @Test
+    void aReplicaThatWasPausedChangesNothingInAWorkflowThatAnotherOneHasTaken() throws Exception {
+        String tenant = newTenant(), key = "paused-" + UUID.randomUUID();
+        ManagedProcess first = app("paused-first", ManagedProcess.freePort(), true, REPLICA);
+        ManagedProcess second = app("paused-second", ManagedProcess.freePort(), true, REPLICA);
+        String id = startInstance(first, tenant, key, "ok");
+        String engineId = await(first, id, tenant, "WAITING");
+        awaitCheckpointBeforeTheWait(engineId);
+        signal("STOP", first);
+        await("the other replica to go on", Duration.ofSeconds(60), () -> isResumedOnce(id));
+        String holder = registry("holder", tenant, key);
+        signal("CONT", first);
+        // The event reaches the workflow in the process that was paused, before that one knows that it lost it, or not at all.
+        post(first, "/dev/lifecycle/events", tenant, "{\"type\":\"" + EVENT + "\"}");
+        await("the first process to end the workflow", Duration.ofSeconds(30), () -> read(first.logFile())
+                .contains("another process goes on with the workflow with the engine id " + engineId));
+        Thread.sleep(3_000);
+        assertEquals("WAITING", status(second, id, tenant), "only the process that holds the workflow can go on with it");
+        assertEquals(holder, registry("holder", tenant, key));
+        assertEquals(1L, count("select count(*) from public.workflowinstanceentity where instanceid = ?", engineId));
+        assertEquals(200, first.httpStatus("/q/health/live"), "the process that lost it goes on with other workflows");
+        String other = startInstance(first, tenant, "other-" + UUID.randomUUID(), "ok");
+        await(first, other, tenant, "WAITING");
+        decideUntilCompleted(first, other, tenant);
+
+        decideUntilCompleted(second, id, tenant);
+        assertEquals(1, effects(engineId, first) + effects(engineId, second), "the step before the wait ran once");
+        assertEndedOnce(id);
+    }
+
+    /** With one replica a new process does not wait for the lease of the old one, even if that one still runs. */
+    @Test
+    void aNewProcessReplacesTheOldOneAtOnceWithOneReplica() throws Exception {
+        String tenant = newTenant(), key = "replaced-" + UUID.randomUUID();
+        var longLease = Map.of("agentic.replicas.lease", "PT10M");
+        ManagedProcess old = app("replaced-old", ManagedProcess.freePort(), true, longLease);
+        String id = startInstance(old, tenant, key, "ok");
+        String engineId = await(old, id, tenant, "WAITING");
+        awaitCheckpointBeforeTheWait(engineId);
+        ManagedProcess current = app("replaced-new", ManagedProcess.freePort(), true, longLease);
+        await("the new process to go on", Duration.ofSeconds(30), () -> isResumedOnce(id));
+        post(old, "/dev/lifecycle/events", tenant, "{\"type\":\"" + EVENT + "\"}");
+        Thread.sleep(3_000);
+        assertEquals("WAITING", status(current, id, tenant));
+        decideUntilCompleted(current, id, tenant);
+        assertEquals(1, effects(engineId, old) + effects(engineId, current), "the step before the wait ran once");
+        assertEndedOnce(id);
+    }
+
+    private static void awaitCheckpointBeforeTheWait(String engineId) throws InterruptedException {
+        await("the pre-wait checkpoint to be stored", Duration.ofSeconds(20), () -> {
+            try { return count("select count(*) from public.taskinfoentity where workflowinstanceid = ? "
+                    + "and jsonpointer = 'do/0/effect'", engineId) > 0; }
+            catch (Exception e) { return false; }
+        });
+    }
+
+    private static boolean isResumedOnce(String id) {
+        try { return count("select count(*) from task.instance where id = ? and resume_epoch = 1 and status = 'WAITING'", id) == 1; }
+        catch (Exception e) { return false; }
+    }
+
+    private static int effects(String engineId, ManagedProcess process) {
+        return read(process.logFile()).split("probe-effect received instance=" + engineId + " ", -1).length - 1;
+    }
+
+    private static void assertEndedOnce(String id) throws Exception {
+        assertEquals(1L, count("select count(*) from task.instance_event where instance_id = ? and from_status <> to_status "
+                + "and to_status in ('COMPLETED', 'FAILED', 'CANCELLED', 'CANCEL_REQUESTED')", id));
+        assertEquals(1L, count("select count(*) from task.instance where id = ? and status = 'COMPLETED'", id));
+    }
+
+    private static void signal(String name, ManagedProcess process) throws Exception {
+        assertEquals(0, new ProcessBuilder("kill", "-" + name, String.valueOf(process.pid())).start().waitFor());
     }
 
     /** The registry is told first. */

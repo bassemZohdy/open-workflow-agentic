@@ -91,6 +91,11 @@ class HumanTaskWorkflowTest extends HumanWorkflowSupport {
             return status == InstanceStatus.RUNNING ? null : status;
         }));
 
+        Map<String, Object> open = open(tenant, instance).getFirst();
+        assertEquals(List.of("human task", "do/0/approval", task, "IN_PROGRESS"),
+                List.of(open.get("kind"), open.get("step"), open.get("humanTask"), open.get("status")));
+        assertTrue(open.get("until") != null && !open.toString().contains("Approve the report"), open.toString());
+
         String decision = id();
         decide("alice", tenant, task, decision, "APPROVE").statusCode(200).body("replayed", equalTo(false));
         decide("alice", tenant, task, decision, "APPROVE").statusCode(200).body("replayed", equalTo(true));

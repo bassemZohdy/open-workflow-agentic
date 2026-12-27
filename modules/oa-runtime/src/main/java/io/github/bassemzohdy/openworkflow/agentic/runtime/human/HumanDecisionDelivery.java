@@ -18,6 +18,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStor
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.Reconciler;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.ResumeGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StaleVersionException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancelledCheckpointException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -106,8 +107,9 @@ public class HumanDecisionDelivery {
             return telemetry.observe("stop", HumanDecisionDelivery::outcome, () -> stop(decision, wait));
         }
         if (over) {
-            LOG.warnf("the approval of human task %s cannot reach its workflow any more: the wait has ended",
-                    decision.taskId().value());
+            WorkflowLog.about(wait.instanceId(), wait.taskPosition(),
+                    () -> LOG.warnf("the approval of human task %s cannot reach its workflow any more: the wait has ended",
+                            decision.taskId().value()));
             return Progress.DONE;
         }
         return telemetry.observe("wake", HumanDecisionDelivery::outcome, () -> wake(step, listen, decision, wait));

@@ -150,6 +150,21 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         known.put("lateNo", lateNo);
         decide("alice", TENANT, known.getProperty("lateYes.answered"), tooLate, "APPROVE").statusCode(200);
         decide("alice", TENANT, task("alice", TENANT, lateNo), noInTime, "REJECT").statusCode(200);
+        // The same with a long time. HumanTaskRestartTest lets it run out.
+        String unheard = id();
+        String unheardNo = id();
+        execute("create trigger test_refuse_these before insert on human.wake_stage for each row when (new.decision_id in ('"
+                + unheard + "', '" + unheardNo + "')) execute function human.test_refuse()");
+        String day = question("PT24H");
+        String dayYes = question("PT24H");
+        String dayNo = question("PT24H");
+        known.put("day", day);
+        known.put("day.missed", task("alice", TENANT, day));
+        known.put("dayYes", dayYes);
+        known.put("dayYes.answered", task("alice", TENANT, dayYes));
+        known.put("dayNo", dayNo);
+        decide("alice", TENANT, known.getProperty("dayYes.answered"), unheard, "APPROVE").statusCode(200);
+        decide("alice", TENANT, task("alice", TENANT, dayNo), unheardNo, "REJECT").statusCode(200);
         try (var out = Files.newOutputStream(manifest())) {
             known.store(out, null);
         }
@@ -180,6 +195,20 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         assertEquals(InstanceStatus.CANCELLED, end(TENANT, lateNo));
         assertEquals(List.of(), effects(TENANT, lateNo));
         assertEquals(1, count("human.task where instance_id = ?", lateNo), "nobody is asked again after a rejection");
+
+        // The step does not get its whole day again. The workflow asks once more, as it does when nobody answers.
+        String day = known.getProperty("day");
+        String dayYes = known.getProperty("dayYes");
+        for (String instance : List.of(day, dayYes)) {
+            String next = task("alice", TENANT, instance,
+                    known.getProperty(instance.equals(day) ? "day.missed" : "dayYes.answered"));
+            assertEquals(1, count("human.task where task_id = ? and due_at < clock_timestamp() + interval '6 minutes'", next));
+            decide("alice", TENANT, next, "APPROVE").statusCode(200);
+        }
+        String dayNo = known.getProperty("dayNo");
+        assertEquals(InstanceStatus.CANCELLED, end(TENANT, dayNo));
+        assertEquals(List.of(), effects(TENANT, dayNo));
+        assertEquals(1, count("human.task where instance_id = ?", dayNo), "nobody is asked again after a rejection");
 
         // Everybody else still has the same task.
         String open = known.getProperty("open");
@@ -217,7 +246,7 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
             }
         }
 
-        for (String instance : List.of(late, lateYes)) {
+        for (String instance : List.of(late, lateYes, day, dayYes)) {
             assertEquals(InstanceStatus.COMPLETED, end(TENANT, instance));
             assertEquals(List.of("one APPROVE"), effects(TENANT, instance));
             assertEquals(2, count("human.task where instance_id = ?", instance));
@@ -251,6 +280,6 @@ class HumanRestartProcessPhase extends HumanWorkflowSupport {
         assertEquals(0, count("inbox.delivery where state = 'DISPATCHED'"), "every wake-up is acknowledged");
         lifecycle.closeEnded();
         assertEquals(0, count("human.task where status not in ('COMPLETED', 'EXPIRED')"));
-        assertEquals(2, count("human.task where status = 'EXPIRED'"), "only the two that nobody answered in time");
+        assertEquals(3, count("human.task where status = 'EXPIRED'"), "only those that nobody answered in time");
     }
 }

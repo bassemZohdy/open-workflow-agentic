@@ -47,6 +47,12 @@ when { context.scopes.contains("oa.audit.verify") };
 permit (principal is User, action == Action::"operation", resource == Resource::"operation:resolve-effect")
 when { context.scopes.contains("oa.recover") };
 
+// WP-107: an operator sets aside a received event that no step has used. Like the decision about an effect, it needs
+// oa.recover and nothing else, and it is refused while the policy engine is unavailable.
+@id("operations.set-aside-event")
+permit (principal is User, action == Action::"operation", resource == Resource::"operation:set-aside-event")
+when { context.scopes.contains("oa.recover") };
+
 // WP-103: the instance API. Start and re-authorize need oa.operate, read needs oa.inspect (the documented operator
 // scopes; no new permission model). The resources are distinct from operation:*, and none is a safe-recovery
 // operation, so an unavailable policy engine refuses all three. Reading stays tenant-wide (the resource filters by the

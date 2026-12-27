@@ -98,6 +98,19 @@ public abstract class WorkflowApiSupport {
                 .post("/operations/instances/" + instance + "/cancel").then();
     }
 
+    /** What an operator sees of the progress of the workflow. Null before it has begun and after its end. */
+    protected static Map<String, Object> progress(String tenant, String instance) throws Exception {
+        return as("operator", tenant, "oa.inspect").get("/operations/instances/" + instance).then().statusCode(200)
+                .extract().path("progress");
+    }
+
+    /** What is open in it, for example a human task. */
+    @SuppressWarnings("unchecked")
+    protected static List<Map<String, Object>> open(String tenant, String instance) throws Exception {
+        Map<String, Object> progress = progress(tenant, instance);
+        return progress == null ? List.of() : (List<Map<String, Object>>) progress.get("open");
+    }
+
     protected InstanceRecord row(String tenant, String instance) {
         return instances.find(tenant, Ulid.parse(instance)).orElseThrow();
     }

@@ -3,7 +3,10 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineEnd;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.FlowEngineObserver;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleFaults;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.PatientDataSource;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
 import io.quarkiverse.flow.persistence.jpa.JpaInstanceWriter;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
@@ -17,6 +20,7 @@ import jakarta.transaction.Transactional;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -31,13 +35,15 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Typed(EngineStateWriter.class)
-public class EngineStateWriter extends JpaInstanceWriter implements FailureRecords {
+public class EngineStateWriter extends JpaInstanceWriter implements EngineRecords {
 
     private static final Logger LOG = Logger.getLogger(EngineStateWriter.class);
 
     @Inject DataSource registry;
+    @Inject PatientDataSource patient;
     @Inject LifecycleFaults faults;
     @Inject CancellationAwareJpaOperations records;
+    @Inject WorkflowHolders holders;
 
     /** The engine runs no step before this transaction is committed. */
     @Override
@@ -53,18 +59,21 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
      */
     private void begin(String engineId) {
         try (var connection = registry.getConnection(); var update = connection.prepareStatement("""
-                update task.instance set engine_start = 'STARTED'
-                  from (select id, engine_start, engine_end, status from task.instance
+                update task.instance set engine_start = 'STARTED', holder = ?
+                  from (select id, engine_start, engine_end, status, holder from task.instance
                          where engine_instance_id = ? for update) before
                  where instance.id = before.id
                 returning before.engine_start = 'STARTED' or before.engine_end is not null
                        or before.status in ('COMPLETED', 'FAILED', 'CANCELLED')
+                       or (before.holder <> instance.holder) is true
                 """)) {
-            update.setString(1, engineId);
+            update.setObject(1, holders.id());
+            update.setString(2, engineId);
             // The registry does not hold a workflow that another one runs as a step.
             try (var late = update.executeQuery()) {
                 if (late.next() && late.getBoolean(1)) {
-                    LOG.warnf("the workflow with the engine id %s has begun or ended elsewhere; it does not run here", engineId);
+                    WorkflowLog.aboutEngine(engineId, null,
+                            () -> LOG.warnf("the workflow with the engine id %s has begun or ended elsewhere; it does not run here", engineId));
                     throw new LateBeginningException();
                 }
             }
@@ -102,6 +111,19 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
         return doTransaction(__ -> records.writeHandledFailure(workflow, attempted, attempt, error, nextAttempt), workflow);
     }
 
+    @Override
+    public CompletableFuture<Void> timeLimitBegins(WorkflowContextData workflow, TaskContextData step, TimeLimits.Kind kind,
+            Instant end) {
+        return doTransaction(__ -> records.writeTimeLimit(workflow, step, kind, end), workflow);
+    }
+
+    @Override
+    public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+        var recorded = new AtomicReference<Instant>();
+        return doTransaction(__ -> recorded.set(records.writePause(workflow, pause, end)), workflow)
+                .thenApply(__ -> recorded.get());
+    }
+
     /** The data source hands out the connection of the transaction in progress. */
     private void record(String engineId, EngineEnd end, boolean cancelledIfRequested) {
         try (var connection = registry.getConnection(); var update = connection.prepareStatement("""
@@ -121,6 +143,12 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
     @Override
     @Transactional(Transactional.TxType.REQUIRES_NEW)
     protected void doTransaction(Consumer<PersistenceInstanceOperations> operation, WorkflowDefinitionData definition) {
+        // The transaction keeps this connection. Until there is one, nothing has been written, so a full pool is no failure.
+        try (var ignored = patient.getConnection()) {
+            LOG.trace("the checkpoint has a connection");
+        } catch (SQLException none) {
+            throw new StoreUnavailableException("no database connection for a checkpoint", none);
+        }
         super.doTransaction(operation, definition);
     }
 }

@@ -43,7 +43,7 @@ class ScheduledWorkflowTest extends WorkflowApiSupport {
             try (ServerSocket free = new ServerSocket(0)) {
                 // The input of a schedule is a setting, so the port has to be known before the application starts.
                 settings.put("quarkus.http.test-port", Integer.toString(free.getLocalPort()));
-                for (String name : List.of("report", "quiet", "later")) {
+                for (String name : List.of("report", "quiet", "later", "restored")) {
                     schedule(settings, tenant, name, "schedule-test/report", free.getLocalPort());
                 }
                 schedule(settings, tenant, "a-removed-one", "schedule-test/removed", free.getLocalPort());
@@ -137,6 +137,25 @@ class ScheduledWorkflowTest extends WorkflowApiSupport {
         assertEquals(List.of(), started("a-removed-one"));
         assertEquals(1, count("task.schedule where tenant = ? and name = 'a-removed-one' and checked_until < now() - interval '1 hour'",
                 tenant()), "its time is not lost");
+    }
+
+    /** Nobody knows whether they have started their workflows, for example payments. */
+    @Test
+    void timesThatARestoredDatabaseHasLostStartNothing() throws Exception {
+        double missed = counted("missed");
+        try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("insert into task.restore_point (lost_from, lost_until, note) "
+                    + "values (now() - interval '4 days', now(), 'schedules')");
+            try {
+                setBack(3, "restored");
+                until("the next look", () -> count("task.schedule where tenant = ? and name = 'restored' "
+                        + "and checked_until > now() - interval '1 hour'", tenant()) == 1);
+            } finally {
+                statement.execute("delete from task.restore_point where note = 'schedules'");
+            }
+        }
+        assertEquals(List.of(), started("restored"));
+        assertEquals(missed + 3, counted("missed"));
     }
 
     @Test

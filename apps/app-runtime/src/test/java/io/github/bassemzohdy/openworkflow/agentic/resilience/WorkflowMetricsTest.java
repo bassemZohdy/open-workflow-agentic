@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class WorkflowMetricsTest {
 
-    private static final Pattern METRIC = Pattern.compile("agentic_[a-z_]+");
+    private static final Pattern METRIC = Pattern.compile("(?:agentic|agroal)_[a-z_]+");
     private static final Pattern OUTCOME = Pattern.compile("(agentic_[a-z_]+)\\{[^}]*outcome=~?\"([a-z|]+)\"");
 
     @Test

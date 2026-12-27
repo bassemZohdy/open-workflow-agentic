@@ -11,6 +11,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.governance.DecisionO
 import io.github.bassemzohdy.openworkflow.agentic.runtime.agent.CheckpointProfileException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.agent.ModelCallRefused;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.agent.ResearchAgent;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.NoCallerGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.AgentResourceAdmission;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.AuthorityLostException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.TokenRejectedException;
@@ -57,6 +58,7 @@ import java.util.regex.Pattern;
  *       and no plan, draft or review; the work itself may already have happened.</li>
  * </ol>
  */
+@NoCallerGate("it also accepts the tokens of workflow steps, which are for a single use")
 @Path("/agents/research")
 @Produces(MediaType.APPLICATION_JSON)
 public class AgentResource {

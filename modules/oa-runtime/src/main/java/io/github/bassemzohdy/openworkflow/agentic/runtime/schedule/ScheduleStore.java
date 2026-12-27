@@ -52,6 +52,20 @@ class ScheduleStore {
         });
     }
 
+    /** The end of the time that a restored database knows nothing of, if it is after this moment; else this moment. */
+    Instant lostUntil(Instant checkedUntil) {
+        return Transactions.inTransaction(dataSource, connection -> {
+            try (var select = connection.prepareStatement(
+                    "select max(lost_until) from task.restore_point where lost_from < lost_until and lost_until > ?")) {
+                select.setTimestamp(1, Timestamp.from(checkedUntil));
+                try (var row = select.executeQuery()) {
+                    Timestamp lost = row.next() ? row.getTimestamp(1) : null;
+                    return lost == null ? checkedUntil : lost.toInstant();
+                }
+            }
+        });
+    }
+
     /** All planned times between these are done with. Nothing happens if somebody else has changed the note meanwhile. */
     void checked(Key schedule, Instant since, Instant until) {
         Transactions.inTransaction(dataSource, connection -> {

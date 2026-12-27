@@ -36,7 +36,9 @@ class OverloadRestartPhase extends WorkflowApiSupport {
         @Override
         public Map<String, String> getConfigOverrides() {
             Map<String, String> settings = RestartRun.settings();
-            settings.putAll(Map.of("agentic.reconciler.enabled", "true", "agentic.reconciler.interval", "PT1S"));
+            settings.putAll(Map.of("agentic.reconciler.enabled", "true", "agentic.reconciler.interval", "PT1S",
+                    // As if there were so many workflows that the start does not wait for them.
+                    "agentic.reconciler.restore-before-start", "PT0S"));
             return settings;
         }
     }
@@ -113,6 +115,7 @@ class OverloadRestartPhase extends WorkflowApiSupport {
         assertEquals(20, service.requests().size());
         service.answer();
         until("the end of all", PATIENCE, () -> count("task.instance where status = 'COMPLETED'") == WORKFLOWS);
+        assertEquals(left, count("task.repair_event where kind = 'takeover' and outcome = 'restored'"));
         List<String> now = service.requests();
         assertEquals(now.size(), new TreeSet<>(now).size(), "nothing twice in this process");
         var all = new TreeSet<>(now);

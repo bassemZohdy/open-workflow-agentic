@@ -27,7 +27,7 @@ public class JdbcInboxTaskLease {
     private record Row(String owner,long epoch,String state,Instant expiresAt) { }
     private enum Registry { ACTIVE, INACTIVE, CANCELLED }
 
-    @Inject public JdbcInboxTaskLease(DataSource dataSource, AuditTrail audit) { this(dataSource,audit,Clock.systemUTC()); }
+    @Inject public JdbcInboxTaskLease(PatientDataSource dataSource, AuditTrail audit) { this(dataSource,audit,Clock.systemUTC()); }
     public JdbcInboxTaskLease(DataSource dataSource, AuditSink audit, Clock clock) {
         this.dataSource=Objects.requireNonNull(dataSource); this.audit=Objects.requireNonNull(audit); this.clock=Objects.requireNonNull(clock);
     }

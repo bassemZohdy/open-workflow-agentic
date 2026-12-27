@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 class CallQueueTest {
 
     private final Set<String> obsolete = new HashSet<>();
+    private boolean open = true;
     private long now = Long.MAX_VALUE - 5; // The clock of the machine can go over its end.
 
     /** A call like "a1" goes to the service "a". */
@@ -44,7 +45,7 @@ class CallQueueTest {
     }
 
     private CallQueue<Call> queue(int perService, int total) {
-        return new CallQueue<>(perService, total, () -> now);
+        return new CallQueue<>(perService, total, () -> now, () -> open);
     }
 
     private void add(CallQueue<Call> queue, boolean now, String... calls) {
@@ -70,6 +71,19 @@ class CallQueueTest {
         assertEquals(List.of("a4"), done(queue, "a"));
         assertEquals(0, queue.waiting());
         assertEquals(4, queue.running());
+    }
+
+    @Test
+    void allCallsWaitWhileNoneMayBeMade() {
+        var queue = queue(2, 2);
+        add(queue, true, "a1");
+        open = false;
+        add(queue, false, "a2", "b1");
+        assertEquals(List.of(), done(queue, "a"));
+        assertEquals(List.of(), queue.next());
+        assertEquals(2, queue.waiting());
+        open = true;
+        assertEquals(List.of("a2", "b1"), queue.next().stream().map(Call::toString).toList());
     }
 
     @Test

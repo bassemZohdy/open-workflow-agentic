@@ -51,7 +51,7 @@ class PepInstanceApiTest {
         var outcome = cedar.refresh(ManifestPolicySnapshotSource.ofClasspath(
                 Thread.currentThread().getContextClassLoader(), "policy/operations"));
         var accepted = (CedarPolicyDecisionPoint.RefreshOutcome.Accepted) outcome;
-        assertEquals("2026-10-27.1", accepted.versionId());
+        assertEquals("2026-12-26.1", accepted.versionId());
     }
 
     @Test

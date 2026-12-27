@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The instance registry (the {@code task.instance} table and its history). The implementation enforces the rules
@@ -79,6 +80,16 @@ public interface InstanceStore {
      */
     InstanceRecord replace(InstanceRecord next, long expectedVersion, String reason,
                            io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject actor);
+
+    /**
+     * The same for what a process learned from its engine. It is refused if another process holds the workflow by now.
+     *
+     * @throws StaleVersionException also if another process holds it
+     */
+    default InstanceRecord replace(InstanceRecord next, long expectedVersion, String reason,
+            io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject actor, UUID process) {
+        return replace(next, expectedVersion, reason, actor);
+    }
 
     /** The history of one instance, oldest first. Append-only in the database. */
     List<HistoryEntry> history(Ulid id);

@@ -76,7 +76,7 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
     private TransitionInfo catchTransition;
 
     static final class Builder extends RegularTaskExecutorBuilder<TryTask, RecordedTryExecutor> {
-        private final FailureRecords records;
+        private final EngineRecords records;
         private final Optional<WorkflowPredicate> when;
         private final Optional<WorkflowPredicate> exceptWhen;
         private final CatchErrors errors;
@@ -87,7 +87,7 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
         private final RetryRule retry; // May be null.
         private TransitionInfoBuilder catchTransition;
 
-        Builder(WorkflowMutablePosition position, TryTask task, WorkflowDefinition definition, FailureRecords records) {
+        Builder(WorkflowMutablePosition position, TryTask task, WorkflowDefinition definition, EngineRecords records) {
             super(position, task, definition);
             this.records = Objects.requireNonNull(records, "records");
             TryTaskCatch caught = Objects.requireNonNull(task.getCatch(), "Catch property is mandatory for Try task");
@@ -183,12 +183,20 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
 
     @Override
     protected CompletableFuture<WorkflowModel> internalExecute(WorkflowContext workflow, TaskContext step) {
-        CompletableFuture<WorkflowModel> all = failureBeforeTheRestart(workflow, step)
-                .map(failure -> goOn(workflow, step, failure))
-                .orElseGet(() -> attempt(workflow, step, step.input()));
-        return limited(all, rule().flatMap(retry -> retry.limit), workflow, step, step.input())
+        Optional<TimeLimits.End> limit = rule().flatMap(retry -> retry.limit)
+                .map(value -> value.apply(workflow, step, step.input())).filter(value -> value.toMillis() > 0)
+                .map(value -> TimeLimits.begin(workflow, step, TimeLimits.Kind.RETRY, value));
+        CompletableFuture<Void> recorded = limit.filter(TimeLimits.End::kept)
+                .map(end -> settings.records.timeLimitBegins(workflow, step, TimeLimits.Kind.RETRY, end.time()))
+                .orElseGet(() -> CompletableFuture.completedFuture(null));
+        return recorded.thenCompose(__ -> limited(attempts(workflow, step), limit.map(TimeLimits.End::left)))
                 .exceptionallyCompose(failure -> CompletableFuture.failedFuture(
                         cause(failure) instanceof TimeoutException timeout ? timedOut(timeout, step) : failure));
+    }
+
+    private CompletableFuture<WorkflowModel> attempts(WorkflowContext workflow, TaskContext step) {
+        return failureBeforeTheRestart(workflow, step).map(failure -> goOn(workflow, step, failure))
+                .orElseGet(() -> attempt(workflow, step, step.input()));
     }
 
     private Optional<RetryRule> rule() {
@@ -217,7 +225,8 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
             step.tryRetryCount(0);
         }
         return limited(TaskExecutorHelper.processTaskList(settings.tried, workflow, Optional.of(step), input),
-                rule().flatMap(retry -> retry.attemptLimit), workflow, step, input)
+                rule().flatMap(retry -> retry.attemptLimit).map(limit -> limit.apply(workflow, step, input))
+                        .filter(limit -> limit.toMillis() > 0))
                 .exceptionallyCompose(failure -> failed(workflow, step, failure));
     }
 
@@ -269,9 +278,14 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
     }
 
     private CompletableFuture<WorkflowModel> attemptAt(Instant time, WorkflowContext workflow, TaskContext step) {
-        long delay = Math.max(0, Duration.between(Instant.now(), time).toMillis());
+        long delay = millisUntil(time, Instant.now());
         return CompletableFuture.supplyAsync(() -> attempt(workflow, step, step.rawOutput()),
                 CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, executor(workflow))).thenCompose(end -> end);
+    }
+
+    /** Rounded up, because an attempt must not begin before its time. */
+    static long millisUntil(Instant time, Instant now) {
+        return Math.max(0, Duration.between(now, time).plusNanos(999_999).toMillis());
     }
 
     private CompletableFuture<WorkflowModel> end(TaskContext step) {
@@ -305,14 +319,13 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
                 .title(timeout.getMessage()).build(), timeout);
     }
 
-    private static CompletableFuture<WorkflowModel> limited(CompletableFuture<WorkflowModel> steps,
-            Optional<WorkflowValueResolver<Duration>> limit, WorkflowContext workflow, TaskContext step, WorkflowModel input) {
-        long millis = limit.map(resolver -> resolver.apply(workflow, step, input)).orElse(Duration.ZERO).toMillis();
-        return millis <= 0 ? steps : steps.copy().orTimeout(millis, TimeUnit.MILLISECONDS).whenComplete((end, failure) -> {
-            if (cause(failure) instanceof TimeoutException && !steps.isDone()) {
-                steps.cancel(true);
-            }
-        });
+    private static CompletableFuture<WorkflowModel> limited(CompletableFuture<WorkflowModel> steps, Optional<Duration> limit) {
+        return limit.isEmpty() ? steps : steps.copy().orTimeout(limit.get().toMillis(), TimeUnit.MILLISECONDS)
+                .whenComplete((end, failure) -> {
+                    if (cause(failure) instanceof TimeoutException && !steps.isDone()) {
+                        steps.cancel(true);
+                    }
+                });
     }
 
     private static boolean matches(CatchErrors errors, WorkflowError error) {

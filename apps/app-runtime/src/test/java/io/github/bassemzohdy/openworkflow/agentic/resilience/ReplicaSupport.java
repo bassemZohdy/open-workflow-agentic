@@ -1,0 +1,191 @@
+package io.github.bassemzohdy.openworkflow.agentic.resilience;
+
+import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestrictedDatabase;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanQuarkusProcessRunner;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+
+/**
+ * For tests with several replicas on one database. Each is a process of its own ({@link ReplicaLoadPhase}); the service and the
+ * connections to the database belong to the test, which can cut them. The replicas have only the rights of deploy/runtime-role.md.
+ */
+abstract class ReplicaSupport {
+
+    final class Replica implements AutoCloseable {
+        final String name;
+        final Cable cable;
+        final int port = freePort();
+        final Path args = Files.createTempFile("replica-", ".args");
+        final Path output = Files.createTempFile("replica-", ".log");
+        final Process process;
+
+        Replica(String name, String definition, int workflows) throws Exception {
+            this(name, "flow", definition, "1.0.0", workflows);
+        }
+
+        /** @param release the folder with the definitions that it has */
+        Replica(String name, String release, String definition, String version, int workflows) throws Exception {
+            this.name = name;
+            cable = new Cable(url);
+            Map<String, String> environment = new HashMap<>(Map.ofEntries(
+                    Map.entry(ReplicaLoadPhase.NAME, name), Map.entry(ReplicaLoadPhase.DATABASE, cable.url()),
+                    Map.entry(ReplicaLoadPhase.PORT, Integer.toString(port)),
+                    Map.entry(ReplicaLoadPhase.IDP_PORT, Integer.toString(freePort())),
+                    Map.entry(ReplicaLoadPhase.SERVICE, service.address("x").replace("x/", "")),
+                    Map.entry(ReplicaLoadPhase.RELEASE, release), Map.entry(ReplicaLoadPhase.DEFINITION, definition),
+                    Map.entry(ReplicaLoadPhase.VERSION, version), Map.entry(ReplicaLoadPhase.WORKFLOWS, Integer.toString(workflows)),
+                    Map.entry(ReplicaLoadPhase.NOTES, notes.toString())));
+            prepared.settings().forEach((key, value) -> environment.put(ReplicaLoadPhase.SETTING + key, value));
+            process = HumanQuarkusProcessRunner.start(ReplicaLoadPhase.class.getName() + "#run", environment, args, output);
+            replicas.add(this);
+            until(name + " is ready", () -> Files.exists(notes.resolve(name + "-ready")));
+        }
+
+        /** Lets it find out that it cannot record an answer. */
+        void loseACheckpoint() throws Exception {
+            // All places are taken, and so the last one of these calls still waits for its answer.
+            service.answer(service.requests().stream().filter(request -> request.startsWith(name + "-")
+                    && !request.endsWith("/two")).reduce((earlier, later) -> later).orElseThrow());
+            until("the lost checkpoint of " + name, () -> {
+                try {
+                    return HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/q/health/ready"))
+                            .timeout(Duration.ofSeconds(20)).build(), HttpResponse.BodyHandlers.ofString()).body().contains("errorClass");
+                } catch (IOException silent) {
+                    return false;
+                }
+            });
+        }
+
+        /** The status, or 0 if there is no answer within the time that a platform waits. */
+        int health(String what) throws InterruptedException {
+            try {
+                return HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/q/health/" + what))
+                        .timeout(Duration.ofSeconds(1)).build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+            } catch (IOException silent) {
+                System.out.println("no health answer of " + name + ", alive " + process.isAlive() + ": " + silent);
+                return 0;
+            }
+        }
+
+        void kill() throws InterruptedException {
+            process.destroyForcibly().waitFor();
+        }
+
+        @Override
+        public void close() throws Exception {
+            kill();
+            cable.close();
+            Files.delete(args);
+            Files.delete(output);
+        }
+    }
+
+    static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    private final List<Replica> replicas = new ArrayList<>();
+    Path notes;
+    private RestrictedDatabase prepared;
+    private String url;
+    private Connection database;
+    SlowService service;
+
+    private static int freePort() throws IOException {
+        try (var socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
+    /** A session that seems to be one of a replica. */
+    Connection sessionOf(String application) throws Exception {
+        Connection connection = prepared.application();
+        connection.setClientInfo("ApplicationName", application);
+        return connection;
+    }
+
+    @BeforeEach
+    void prepare() throws Exception {
+        prepared = new RestrictedDatabase();
+        url = prepared.url;
+        database = prepared.owner();
+        notes = Files.createTempDirectory("replicas-");
+        service = new SlowService();
+    }
+
+    @AfterEach
+    void clean() throws Exception {
+        for (Replica replica : replicas) {
+            replica.close();
+        }
+        service.close();
+        database.close();
+        prepared.close();
+        try (var files = Files.walk(notes)) {
+            files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+        }
+    }
+
+    void until(String what, Callable<Boolean> check) throws Exception {
+        long end = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+        while (!check.call()) {
+            if (System.nanoTime() > end) {
+                throw failure("timed out: " + what);
+            }
+            Thread.sleep(100);
+        }
+    }
+
+    /** With all that is known about the replicas. */
+    AssertionError failure(String what) throws Exception {
+        var printed = new StringBuilder(what + "\n" + registry() + "\n" + locks());
+        for (Replica replica : replicas) {
+            printed.append("\n==== ").append(replica.name).append('\n').append(Files.readString(replica.output));
+        }
+        return new AssertionError(printed);
+    }
+
+    /** Not behind a cable of a replica. */
+    Connection database() {
+        return database;
+    }
+
+    long count(String what) throws Exception {
+        try (var statement = database.createStatement(); var row = statement.executeQuery("select count(*) from " + what)) {
+            row.next();
+            return row.getLong(1);
+        }
+    }
+
+    String registry() throws Exception {
+        try (var statement = database.createStatement(); var row = statement.executeQuery(
+                "select string_agg(line, ' | ') from (select concat_ws(' ', status, holder, resume_epoch, count(*)) line "
+                + "from task.instance group by status, holder, resume_epoch) lines")) {
+            row.next();
+            return String.valueOf(row.getString(1));
+        }
+    }
+
+    private String locks() throws Exception {
+        try (var statement = database.createStatement(); var row = statement.executeQuery(
+                "select string_agg(concat_ws(' ', locktype, classid, objid, l.pid, state, wait_event, left(query, 60)), ' | ') "
+                + "from pg_locks l join pg_stat_activity using (pid) where locktype = 'advisory'")) {
+            row.next();
+            return String.valueOf(row.getString(1));
+        }
+    }
+}

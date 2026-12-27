@@ -16,12 +16,12 @@
     "where": "modules/oa-testkit:DelegatedAuthorityAcceptanceTest#revokingTheParentStopsTheChildAndTheTokensItAlreadyHolds; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#theAgentTaskContractCannotBeWidenedByAChildTask; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#anExpiredTokenIsRefusedAndNoNewOneIsIssuedUnderAnExpiredOrRevokedGrant; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#thePolicyBoundaryDeniesADelegatedCallOutsideItsScopeRecordsWhyAndFailsClosedWhenItCannotDecide; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#aTokenIsAcceptedOnceAndEveryLaterUseIsAReplayEvenAfterARestart; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#aTokenIsBoundToItsResourceAndTheUsersOwnTokenIsNotADelegatedOne; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#theDatabaseRefusesAWiderOrLongerChildEvenWhenTheServiceIsBypassed; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#anAgentCannotPassOnMoreThanItHoldsInScopeLifeOrIdentity; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#theExchangeNeverIssuesMoreThanTheGrantAndTheResourceRefusesAForgedWiderToken; modules/oa-testkit:DelegatedAuthorityAcceptanceTest#revokingTheIssuingChainStopsTheTokenWhileAnEquivalentChainStaysActive"
   },
   "T12": {
-    "status": "planned",
-    "where": "poc item 4"
+    "status": "automated",
+    "where": "apps/app-runtime:HumanTaskFailoverTest#theOtherReplicaAsksNobodyTwiceAndCarriesOutEachAnswerOnce"
   },
   "T13": {
-    "status": "planned",
-    "where": "poc item 5"
+    "status": "automated",
+    "where": "apps/app-runtime:PurchaseTest#eventsThatComeTwiceOrLateCancellationsAndARefusedRefundLeaveNoFalseRecord"
   },
   "T16": {
     "status": "planned",
@@ -30,6 +30,10 @@
   "T17": {
     "status": "automated",
     "where": "apps/app-runtime:OverloadTest#aBurstAgainstAServiceThatDoesNotAnswerLosesNothingAndRepeatsNothing"
+  },
+  "T28": {
+    "status": "automated",
+    "where": "apps/app-runtime:VersionRolloutTest#aWorkflowGoesOnWithTheDefinitionItBeganWith"
   },
   "T34": {
     "status": "planned",

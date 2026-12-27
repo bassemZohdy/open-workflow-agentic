@@ -595,16 +595,17 @@
           "Allocation94 merged942cde1 after exact Claude independent39 and inspected CI; proposed V78 retains exact immutable legacy-exemption inventory with NOT VALID enforcement on new writes. Schema remains outside Flyway and unactivated. Allocation DATA adapter96 merged15aefbb after exact Claude independent57 PASS and full1508 current CI; no budget/approval/dispatch authority.",
           "AgentResource95 merged16c4262 after exact GPT independent47 and full1490 plus both providers1482/1487. Responses materialize before final signed-expiry/current-grant check; late failure withholds output without claiming completed agent work was undone. Actual post95 same-main core/provider evidence verified.",
           "Allocation denial97 merged747158e after exact Claude independent85 and full1536 current CI. Tests28 exercise actual V77/private proposedV78 registry/parent/narrowing/revocation/expiry; existing V60 producer and immutable parent reject cycle construction, not arbitrary privileged corruption. Actual narrowing-guard removal fails5/5, original SQL restored. No activation, role, approved source, reservation or target-authority closure.",
-          "GPT PR98 merged as main084a02d: durable full-ceiling model reservation DATA against actual V77/private proposed V78/V79. Claude exact-head df8daa129c5d3a526a418238dbe4bf22afef3828 PASS; 64 focused local tests pass and full current PR CI40428062558 SUCCESS. Post-merge main run40429186511 is tracked separately. Reservations remain opt-in, with no approved source, production role, actual node/occurrence producer, model call, V78/V79 activation or acceptance promotion; WP-103 remains partial."
+          "GPT PR98 merged as main084a02d: durable full-ceiling model reservation DATA against actual V77/private proposed V78/V79. Claude exact-head df8daa129c5d3a526a418238dbe4bf22afef3828 PASS; 64 focused local tests pass and full current PR CI40428062558 SUCCESS. Post-merge main run40429186511 is tracked separately. Reservations remain opt-in, with no approved source, production role, actual node/occurrence producer, model call, V78/V79 activation or acceptance promotion; WP-103 remains partial.",
+          "No HTTP resource runs without a caller: CallerGate establishes it before the body is read, and only classes with NoCallerGate are left out (HttpRouteDefaultDenyTest). Each route refuses a valid token without rights (HttpRouteWithoutRightsTest)."
         ],
         "completed_deliverables": [
           "PDP adapter, versioned and attributable decisions",
           "Fail-closed with a safe recovery path (cancel, pause, drain remain possible)"
         ],
         "remaining_tasks": [
-          "Prove tool/model/human-task/publication boundaries cannot bypass the PEP as their product implementations land; enforce and test default deny on uncovered HTTP paths.",
+          "Prove tool/model/human-task/publication boundaries cannot bypass the PEP as their product implementations land.",
           "Keep T23 emergency containment work with WP-305; production approved-state freshness is owned by WP-304.",
-          "Integrate the actual GPT workflow dispatch-only credential producer outside persisted workflow state, consuming the merged AgentResource verified-caller/PEP/early no-invocation and late-output fences. Extend route inventory for authenticated permission denial; anonymous known-gap exemptions are empty, not a substitute for per-action policy coverage.",
+          "Integrate the actual GPT workflow dispatch-only credential producer outside persisted workflow state, consuming the merged AgentResource verified-caller/PEP/early no-invocation and late-output fences. HttpRouteWithoutRightsTest covers a caller without any right on every route, not each right on its own.",
           "Resolve GPT revised #47 exact8d63727 review: retain/revalidate signed expiry and exact current grant after blocking policy/audit, bind governed invocation to trusted registry instance/task/occurrence separate from direct threads, preserve valid maximum subject lengths, and integrate the actual GPT-owned workflow credential adapter with denial/no-effect evidence. See WP-103-admission-review.md; no whole WP-102 start gate.",
           "Resolve GPT #47 exact bb58420 material review: bind direct agent checkpoint access to verified user/instance/tenant ownership and reconcile workflow dispatch-only exchanged credentials with resource admission, proving the actual HTTP step and denial/no-effect cases; full39374220592 alone does not close these boundaries. See docs/handoffs/gpt/WP-103-review.md."
         ],
@@ -731,7 +732,9 @@
           "The Flow adapter now claims each pending SDK instance by weak object identity before starting it, refusing a concurrent or uncertain duplicate start without holding the claim lock across SDK execution. The per-classloader claim set is bounded; this does not fence cancellation, direct SDK calls or other processes, and does not establish the cause of issue 75.",
           "The application local-event fallback now serializes whole SDK registration/removal mutations, preventing a new same-type listener from being added to a bucket detached by removal of its last old listener. A deterministic test forces that interleaving in the actual pinned SDK and verifies loss in the raw broker and survival in the replacement. Publishing callbacks remain outside the mutation monitor. Injected-application tests cover successive waits and preservation of an explicit transport; the same managed executor is retained. This is a local broker fix, not durable governed inbox dispatch, distributed recovery acceptance or attribution of the historical issue75 failure.",
           "Workflows start by API, by event and by schedule through the registry, and by nothing else. A schedule is approved by the deployment (agentic.schedule.starts) with its timetable, time zone, input and owner. Each planned time starts one workflow, because the idempotency key is made from it, also after a crash between the start and its note. After an outage only the latest missed time starts one, and the audit trail names the others. The application does not start with a definition that has its own schedule, and the API refuses the keys that the platform makes. Author tests cover the days on which the clock changes, failures of each part, a halted process and the running application.",
-          "Approved call: http steps call their service through the effect ledger (docs/lifecycle.md, 9.18; ADR 0036). After a restart, and in the next attempt of a retry, the step has the same key and the stored answer, so the service acts once. A call with an unknown outcome is repeated within the time that the service promises to recognize the key; after that the step waits for a recorded outcome. Author tests stop the process between the action of the service and its answer, and between the answer and the record of the step. No step is approved by default, and other kinds of calls are repeated as before."
+          "Approved call: http steps call their service through the effect ledger (docs/lifecycle.md, 9.18; ADR 0036). After a restart, and in the next attempt of a retry, the step has the same key and the stored answer, so the service acts once. A call with an unknown outcome is repeated within the time that the service promises to recognize the key; after that the step waits for a recorded outcome. Author tests stop the process between the action of the service and its answer, and between the answer and the record of the step. No step is approved by default, and other kinds of calls are repeated as before.",
+          "Operators see where a workflow is (GET /operations/instances/{id}, progress): the latest finished steps with the step after each, and what is still open: human tasks, service calls with an unknown outcome and pauses before the next attempt. A step that waits for an event is visible only as the next step. EffectCallsTest and HumanTaskWorkflowTest cover it.",
+          "A crash during an operator's request no longer blocks its Idempotency-Key for ever. After five minutes one repeat takes it over and runs the operation again, which does nothing twice (docs/lifecycle.md, 11.5). RetryAndDirectCancelTest covers it."
         ],
         "completed_deliverables": [
           "Idempotent start by API, event or schedule; platform-owned instance registry with definition id/version, input reference, request idempotency key and lifecycle status",
@@ -953,7 +956,14 @@
           "An additive checkpoint-audit grant template is exercised by a fresh restricted PostgreSQL runtime role: missing grants refuse acknowledgement, the template enables actual checkpoint acknowledgement and retry, and update/delete/truncate on the retained audit source are denied. Existing registry and inbox grants are test prerequisites; deployed effective roles and datasource wiring remain unverified.",
           "Wait registration now atomically retains a complete immutable wait profile (V77.8); recovery reconstructs and re-hashes it against the retained delivery identity. Existing digest-only registrations are not guessed and can be populated only by exact re-registration without extending their deadline. Process-restart tests reload the wait from PostgreSQL, and restricted-role/rollback/corruption checks pass. This data is not current authorization or a complete saved listener configuration; production replay and T13 remain open.",
           "The application local-event fallback now serializes whole SDK registration/removal mutations, preventing a new same-type listener from being added to a bucket detached by removal of its last old listener. A deterministic test forces that interleaving in the actual pinned SDK and verifies loss in the raw broker and survival in the replacement. Publishing callbacks remain outside the mutation monitor. Injected-application tests cover successive waits and preservation of an explicit transport; the same managed executor is retained. This is a local broker fix, not durable governed inbox dispatch, distributed recovery acceptance or attribution of the historical issue75 failure.",
-          "Operators see for each workflow how many events it has received and which of them no step has used, without the content (GET /operations/instances/{id}, events). ExternalEventWorkflowTest covers it."
+          "Operators see for each workflow how many events it has received and which of them no step has used, without the content (GET /operations/instances/{id}, events). ExternalEventWorkflowTest covers it.",
+          "Operators with the verified scope oa.recover set aside an event that no step has used (POST /operations/instances/{id}/events/set-aside, V77_23). The step and the operator compete for the lock of the instance, so only one of them gets the event. ExternalEventWorkflowTest covers it, also with both at the same time.",
+          "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.",
+          "T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses.",
+          "A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.",
+          "A loop around a listen handles events one by one, also after a crash. A listen with foreach is refused for all events, because the engine runs its steps at the same time and loses their failures (ADR 0043). ExternalEventWorkflowTest, ExternalEventRestartTest and GovernedListensTest cover it.",
+          "Delivery under load with two replicas (ReplicaEventTest): 400 events for 200 workflows, sent to any of the two, also while one replica or its connection is lost; each event is used once. Fixed: the pause between two looks for events of other replicas grew with the number of events. Each process serves 4 workflows at a time.",
+          "Fixed: the event that ends a collection was taken as a part of it if it came while the step took others (ExternalEventWorkflowTest)."
         ],
         "completed_deliverables": [
           "CloudEvents HTTP endpoint with correlation keys",
@@ -961,11 +971,9 @@
           "Duplicate, early, late and out-of-order event handling; cancellation race rules"
         ],
         "remaining_tasks": [
-          "Connect the group records (V71, V72) for listens with foreach or until, and for several events of one type at once: overlapping fan-out, stable numbers for duplicates, a durable winner, and iterations one after another in the order of receipt. Until then these listens are refused.",
-          "Prove the delivery with several replicas: an old owner that is alive but lost its lease, an event received by another replica, and network partitions. Extend the checks after a checkpoint to every later step, governed effect and cleanup. This needs the owner lease of WP-109.",
+          "Prove the delivery of events with a database behind a real network. ReplicaEventTest covers two replicas on one machine with 400 events, the loss of one and of its connection to the database (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
-          "Let operators resolve the events that no step used with a verified oa.recover OPERATION policy. Define how long the content of used events is kept. Today it is never removed.",
-          "Automate the complete T13. Duplicate and late events and the cancellation race have end-to-end tests. The failed compensation is missing.",
+          "Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.",
           "Have the product owner confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033. Then decide about the V83 prototype, which is not used any more."
         ],
         "evidence": [
@@ -1012,7 +1020,9 @@
           "deploy/checkpoint-audit-roles.md",
           "deploy/wait-profile-roles.md",
           "docs/handoffs/gpt/WP-107-local-listener-race.md",
-          "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json"
+          "docs/handoffs/gpt/evidence/WP-107-local-listener-race/local-verification.json",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/PurchaseTest.java",
+          "docs/adr/0043-handle-events-one-by-one-with-a-loop.md"
         ]
       }
     },
@@ -1114,14 +1124,16 @@
           "An explicit co-located outcome store inspects the released terminal research checkpoint, retains its exact run/checkpoint/content fingerprint once, and rechecks the stored representation on verification. The audited research root pins its checkpoint target to the entry database and returns only this association after live checks, withholding private graph output pending a separately verified release. Historical association may survive caller rollback or authority loss and never authorizes another graph entry. Checkpoint data can change after any read, so current authority and exact-content checks remain mandatory at any future output boundary. Production role/configuration, recovery dispatch and T03 remain open.",
           "A separate-process actual graph/checkpoint test halts after terminal completion before outcome association, then reconstructs the historical outcome after cancellation in a fresh JVM. A second halt loses the association reply; repeated fresh-process recovery retains one entry/outcome and exactly three model reservations/provider calls. Changed checkpoint bytes refuse verification and reassociation without rewriting history. Caller, approval, policy, provider and no-ambient-JTA manager remain fixtures; proposed V78/V79 are private test setup. Production Flow recovery, current output authorization and package/acceptance closure remain open.",
           "The research-outcome recovery/status increment merged in PR146 as d476aa8d379ce3766b2d5c64ff1dea4e62ee7ea1 after full build 44440610397 and conformance 44440610496 passed. The retained full-build artifact contains 286 XML suites and 2337 tests with zero failures/errors/skips, including the new recovery IT; the actual merged tree equals the tested merge-checkout tree. This is author evidence, with no package/acceptance promotion or independent final review.",
-          "Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. The operator interface for that is not part of the application yet."
+          "Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. Operators record it with POST /operations/instances/{id}/calls/settle.",
+          "A step of a workflow can undo the call of an earlier approved step (agentic.effects.calls.<name>.undoes, ADR 0040). It is sent only if that call was done, with one key for each call. A refused undo leaves the original confirmed, in effect.manual_resolution, with a metric, an alert and unresolvedCalls in the operator view. UndoCallsTest, EffectRestartTest and StepPlacesTest cover it.",
+          "Operators settle calls with an unknown outcome, and calls that were not undone, also after the workflow has ended (ADR 0047, V77.27, EffectSettlement). The resolver checks the token and the policy again and has the decision in the audit trail before the ledger takes the outcome. A settled undo also settles the call it was to undo. SettleCallsTest covers this over HTTP, RestrictedRoleTest with the restricted role. This is author evidence, not independent review.",
+          "A service call that is repeated after a restart belongs to the trace of its workflow (TracingRestartTest)."
         ],
         "completed_deliverables": [
           "Write-ahead intent with a stable idempotency key; reuse the same key for engine retries and restart re-execution"
         ],
         "remaining_tasks": [
-          "Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary.",
-          "Integrate policy-verified manual decisions and central audit projection. The explicit effect boundary already emits execution, compensation, dispatch and lookup spans; actual Flow/restart trace linkage remains open. Low-cardinality metrics and CDI ambient-rollback tests are included."
+          "Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary."
         ],
         "evidence": [
           "docs/handoffs/gpt/WP-108.md",
@@ -1195,7 +1207,10 @@
           "docs/handoffs/claude/WP-105-effect-calls.md",
           "docs/adr/0036-call-services-from-workflow-steps-through-the-effect-ledger.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectCallsTest.java",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectRestartTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/EffectRestartTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/UndoCallsTest.java",
+          "docs/adr/0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/SettleCallsTest.java"
         ]
       }
     },
@@ -1231,6 +1246,7 @@
       "progress": {
         "status": "partial",
         "implemented": [
+          "Several replicas can share the workflows of one database (ADR 0042, migration V77.24, docs/lifecycle.md, section 9.22; setting agentic.reconciler.multi-replica). Each process renews one lease, and the registry shows which process holds a workflow. If the holder has stopped or its lease has expired, another replica restores the workflow and goes on. Every checkpoint checks the holder under the lock of the workflow, so a process that was paused and comes back stores nothing for a workflow that it has lost. The rules for ends and interrupted starts hold for the replica that holds the workflow. With one replica, a new process replaces the old one at once. Tests with two real processes on one database: one is killed, paused or replaced while workflows wait for an event, a person or a time limit (T12). ReplicaLoadTest cuts the connection between one of two processes and the database. Not tested: Kubernetes, and replicas with different releases.",
           "Human tasks escalate by timer (migration V77.16, docs/human-tasks.md, section 7). A step can be approved with a time after which its task goes to the next person on the escalation path who may hold it. The time is kept with the task and counts from the last change in its history, so a restart or a late sweep only delays it and each person has all of it. The sweep makes each escalation in one transaction with its history row and audit event, and the database refuses one that is too early or not a step forward on the path. Tests cover the order, people who may not hold the task, two sweeps at once, a decision at the same time, the schedule of the running application, and a time that passes while the application is down. Nobody is notified.",
           "With one replica, a start that a crash interrupted is finished (ADR 0032, migration V77.17, docs/lifecycle.md, section 9.15). The registry records with the engine's id that the engine has not begun the workflow, and in the transaction of the engine's first record that it has. No step runs before this record. So the reconciler can start a workflow again under the same engine id if nothing but the id is left; before, it became FAILED or stayed RUNNING for ever. Every repeated start counts as an attempt. A workflow that the engine may have begun is never started again, and the registry refuses a beginning after another process has begun or ended the workflow. The packaged application is stopped at each point of a start before the first step, and with the real engine each step runs once. With several replicas nothing is started again.",
           "With one replica, every workflow gets its end, also after a crash (ADR 0030, migration V77.15). The transaction that deletes the engine's records of a workflow also records how it ended, and the reconciler completes a registry row that is behind. A cancelled workflow that the engine has not started since the restart, could not restore or never stored is ended without a start, so none of its steps runs. Workflows that ended and that a restart brought back are removed. Process tests stop the application at the different points of a cancellation, a completion and a failure and compare all ends after the restart. The four cancellation scenarios of the packaged application run without test-only switches. The version before must be stopped before the new one starts. With several replicas the end without a start is off.",
@@ -1247,7 +1263,6 @@
           "SDK characterization shows a task-start callback can cancel one restored JPA listen instance before registration, but restored instances skip workflow-start callbacks and conditionally skipped tasks skip task-start callbacks. The experiment is not wired or a general cancellation fence; these callbacks alone do not establish safe real-process deadline recovery.",
           "In isolated SDK tests, an executor wrapper preserves the tested ordinary transitions when original builder identities are kept; it cancels one restored JPA listen before its task body. Workflow input filters execute before this wrapper and can prevent the cancellation guard from running, so it is not wired or a general recovery fix.",
           "A separate test-only jq filter wrapper plus executor guard stops the tested input filter before evaluation and cancels restored JPA instances with and without that filter in same-process tests. Expression-provider compatibility, real process loss, concurrent ownership and production wiring remain unproven.",
-          "Opt-in multi-replica handling preserves unconfirmed recorded starts and deadline cancellations when an engine id is absent locally; another reconciler can adopt the start or send cancellation, and actual completion can still win. All replicas must be upgraded and consistently configured; distributed ownership and real replica failover remain unproven.",
           "Starts and reconciler repairs share a per-process coordination budget that leaves one slot outside the limit for recognized Agroal pools; overload rejects new start keys or reports a busy repair. Other pool users and cluster capacity remain unproven.",
           "db-scheduler is embedded and reconciliation stores absolute workflow wait deadlines.",
           "Optional persisted maximum instance lifetime landed (PR 138): agentic.reconciler.max-lifetime (unset by default) makes the reconciler cancel RUNNING/WAITING instances whose stored created_at is older than the limit, through the same cancel path as a passed wait deadline (request recorded first, refused cancel re-sent, engine-lost instance FAILED, repair kind lifetime); six database-backed reconciler tests pass in CI. Two-replica Kubernetes-lease failover and T12 remain open, so WP-109 stays partial.",
@@ -1256,20 +1271,31 @@
           "The explicitly composed workflow-owner coordinator uses up to four renewal workers rather than one, so a blocked renewal need not delay an unrelated owner. This bounded experimental coordinator is not production-wired; exhausting all workers and unbounded connection or network waits can still delay leases.",
           "A timed job whose process dies runs again within a minute. With the default heartbeat of the scheduler it was blocked for 30 to 40 minutes. The crash test of the schedules runs with the shipped setting.",
           "The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application.",
-          "A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed."
+          "A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed.",
+          "Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.",
+          "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).",
+          "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest).",
+          "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on.",
+          "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step.",
+          "The time limits of steps, groups and retries keep their end across restarts if they are longer than a minute (V77.29, TimeLimits); an interrupted step still gets a minute."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
           "Duplicate timer delivery harmless"
         ],
         "remaining_tasks": [
-          "Complete deployed role grants and verify mixed-version rollout, including versions that do not record the beginning or the end of a workflow; prove deadline recovery across replicas.",
-          "Extend the end without a start and the repetition of interrupted starts to several replicas: an owner lease has to show that no other replica runs the workflow. Then connect or remove the test-only reader, the proposed receipt schema and its consumer.",
-          "Establish scan fairness across restart and replicas, and verify shared-pool and cluster capacity under load.",
-          "Harden and deploy the experimental lease scheduler bridge; verify node loss, deadline failover and stale-owner fencing. In kind, two replicas acquired member leases, a replacement restored and completed one waiting workflow after pod deletion, and a separate test expired a deadline while the owner was stopped and the survivor remained ready. The replacement cancelled without resume using the proposed schema and test-only reader. Two-worker kind tests stopped the owner worker: one restored and completed a waiting workflow, and another cancelled a workflow whose deadline expired while that worker was down, using the proposed schema and test-only reader. Production activation, split-brain safety and T12 remain open. See experiments/wp109-kubernetes/README.md.",
-          "Automate T12."
+          "Verify a mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow. The rights of the role of a deployment are in deploy/runtime-role.md.",
+          "Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.",
+          "Verify the capacity of a cluster under load, on several machines.",
+          "Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md."
         ],
         "evidence": [
+          "docs/adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md",
+          "docs/handoffs/claude/WP-109-several-replicas.md",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_24__workflow_holder.sql",
+          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/WorkflowHolders.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/WorkflowHoldersTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/human/HumanTaskFailoverTest.java",
           "docs/human-tasks.md",
           "docs/handoffs/claude/WP-109-escalation-timers.md",
           "modules/oa-runtime/src/main/resources/db/migration/V77_16__human_task_escalation_timer.sql",
@@ -1329,7 +1355,13 @@
           "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/RecordedTryExecutor.java",
           "modules/oa-runtime/src/main/resources/db/migration/V77_19__handled_failure.sql",
           "docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md",
-          "docs/handoffs/claude/WP-109-handled-failures.md"
+          "docs/handoffs/claude/WP-109-handled-failures.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java",
+          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_28__pause.sql",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_29__time_limit.sql",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/LongPauseTest.java"
         ]
       }
     },
@@ -1368,14 +1400,14 @@
           "A service answer without content (204) or with text no longer fails the step after the service has done its work.",
           "Restart and database outage under load are tested. OverloadRestartTest stops the process while 300 workflows wait for a silent service; the next one completes all of them and repeats at most the 20 calls that had no answer. DatabaseOutageTest disconnects and then silences the database while 60 workflows run. The process stays alive, its liveness check asks for a new process as soon as the database works again (CheckpointLiveness), and that one completes all workflows. The database driver has limits for logins (10 seconds) and answers (5 minutes); SilentDatabaseTest shows that without either of them a process does not recover. Requests get 503 instead of 500 while the database cannot be reached.",
           "A service that fails five times in a row (no answer, or 429, 502, 503 or 504) gets one call at a time from each process, and more again with each good answer. Retry-After is obeyed for at most five minutes. Calls and the repetitions of a try wait for that instead of failing (ADR 0037, rule 7). CallQueueTest, ServiceCallsTest and RetryAfterTest cover it. Approved effect calls keep their own growing pauses.",
-          "Each process takes at most 100 requests a second from one caller and 300 from one tenant, with bursts, and answers 429 with Retry-After above that. Only verified callers count (ADR 0038). RequestLimitsTest and RequestLimitsApiTest cover it."
+          "Each process takes at most 100 requests a second from one caller and 300 from one tenant, with bursts, and answers 429 with Retry-After above that. Only verified callers count (ADR 0038). RequestLimitsTest and RequestLimitsApiTest cover it.",
+          "Load, the loss of a process and a database outage are tested with two processes on one database (ReplicaLoadTest, docs/lifecycle.md, section 9.22). 200 workflows wait for a silent service while one process is killed, one silently loses its connection to the database, or both lose it. All workflows end, each step is done, and only calls without a recorded answer are repeated. This found that the locks of a lost process could stay in the database for hours, and that a process that cannot record answers went on calling services; both are corrected."
         ],
         "completed_deliverables": [
           "Proof that committed work is neither lost nor duplicated under overload"
         ],
         "remaining_tasks": [
-          "Apply shared retry budgets for model and agent calls. Bound the remaining boundaries, such as pool acquisition and arbitrary outbox consumers.",
-          "Test overload and database outages with several replicas."
+          "Apply a shared retry budget to model and agent calls once they are active and something retries them: today the delivered application refuses every model call, and nothing repeats one. Bound the remaining boundaries, such as arbitrary outbox consumers."
         ],
         "evidence": [
           "docs/policy.md",
@@ -1391,7 +1423,8 @@
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/DatabaseOutageTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SilentDatabaseTest.java",
           "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/resilience/RetryAfterTest.java",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/RequestLimitsApiTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java"
         ]
       }
     },
@@ -1420,7 +1453,8 @@
       "progress": {
         "status": "completed",
         "implemented": [
-          "Durable append-only audit chains, verifier, retention forms, stamps and query API exist."
+          "Durable append-only audit chains, verifier, retention forms, stamps and query API exist.",
+          "Events that wait at the same time for one chain share a transaction, so the audit trail limits all replicas less."
         ],
         "completed_deliverables": [
           "Append-only events with hash chain; verification job",
@@ -1472,13 +1506,14 @@
           "Research graph nodes emit optional fixed-field spans under the current trace, parenting governed model spans; node deadline and durable budget checks bracket trace setup and completion. Workflow linking across restart, production approval/dispatch, tool integration and collector deployment remain open.",
           "Authenticated and policy-authorized agent requests now have an optional fixed-field entry span. A single W3C traceparent is accepted only by explicit trusted-ingress configuration; baggage and tracestate are excluded. Authority is checked after span setup and before returning results. A fixture-backed PostgreSQL graph test exercises entry, node and model parentage; workflow, restart and production collection remain open.",
           "Workflows have traces: the start, each step and the whole run, with the instance and the correlation ID and without data of the workflow. The trace goes on in the next process after a crash (V77_21). Effect, model and agent spans inside a step are its children, and named services can continue the trace. WorkflowTracingTest and TracingRestartTest cover it. Tracing stays off by default.",
-          "The start and the end of each workflow and its failed steps are logged with the instance, the step, the kind of error, the correlation ID and the trace, without data of the workflow. JSON lines are available and off by default. WorkflowLogTest covers it with the settings for production.",
-          "Alerts and a dashboard for workflows as code: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, unreadable events. Ten scenarios run in promtool, and WorkflowMetricsTest proves that the application exports each metric and outcome in use from its start. The dashboard has not been opened in Grafana."
+          "The start and the end of each workflow and its failed steps are logged with the instance, the step, the kind of error, the correlation ID and the trace, without data of the workflow. JSON lines are available and off by default. WorkflowLogTest covers it with the settings for production. The other lines about one workflow have its ID, or the engine's, and the step as fields too.",
+          "Alerts and a dashboard for workflows as code: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, unreadable events, and workflows that are not in the engine (agentic_workflows_absent, with one replica only). Twelve scenarios run in promtool, and WorkflowMetricsTest proves that the application exports each metric and outcome in use from its start. The dashboard has not been opened in Grafana.",
+          "The packaged application was tried by hand with the OpenTelemetry Collector, Prometheus and Grafana (docs/operations-observability.md)."
         ],
         "completed_deliverables": [],
         "remaining_tasks": [
-          "Prove one trace from a workflow through the agent interface to the model and tools, and try it with a real collector.",
-          "Put the same fields into the other log lines. Open the dashboard in Grafana, and let the deployment owner approve thresholds and receivers of the alerts."
+          "Prove one trace from a workflow through the agent interface to the model and tools.",
+          "Let the deployment owner approve thresholds and receivers of the alerts."
         ],
         "evidence": [
           "README.md",
@@ -2002,18 +2037,29 @@
       "progress": {
         "status": "partial",
         "implemented": [
-          "Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations."
+          "Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations.",
+          "Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.",
+          "Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.",
+          "Upgrade with running workflows, tried once by hand from c4e1bdb to the present version with the packaged application (docs/lifecycle.md, 9.23): all seven go on after a kill of the old version. No automated test covers it.",
+          "A running workflow goes on only with the approvals that its calls had when it began (V77.30, ADR 0048)."
         ],
         "completed_deliverables": [
-          "Every lookup, resume, cancel and recovery validates the instance's pinned definition id/version"
+          "Every lookup, resume, cancel and recovery validates the instance's pinned definition id/version",
+          "v1 continues through v2 rollout and rollback"
         ],
         "remaining_tasks": [
-          "Pin prompt, model, tool, policy and configuration versions to each instance.",
-          "Run v1 and v2 definitions concurrently through rollout and rollback; automate T14 and T28."
+          "Pin prompt, model, tool and policy versions, and the remaining configuration, to each instance. The approvals of calls are held (ADR 0048).",
+          "Automate T14, which also needs pinned models and configuration.",
+          "Prove a rolling release in which replicas of different builds run at the same time. RollingReleaseTest covers replicas of one build with different definitions."
         ],
         "evidence": [
           "docs/lifecycle.md",
-          "docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md"
+          "docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md",
+          "docs/adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md",
+          "docs/handoffs/claude/WP-302-definition-content.md",
+          "docs/adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/effect/ApprovalRolloutTest.java",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_30__running_approvals.sql"
         ]
       }
     },
@@ -2083,18 +2129,20 @@
       "progress": {
         "status": "partial",
         "implemented": [
-          "Build boundaries separate execution from control; policy ERROR allows only narrow operator recovery actions."
+          "Build boundaries separate execution from control; policy ERROR allows only narrow operator recovery actions.",
+          "The application runs with a restricted database role, apart from the owner that migrates (ADR 0046, V77.26, deploy/runtime-role.md, RestrictedRoleTest and all tests with several replicas)."
         ],
         "completed_deliverables": [],
         "remaining_tasks": [
-          "Wire author/approver/operator/runtime database roles and a separate audit writer data source into deployment configuration.",
+          "Add database roles for authors, approvers and operators with the parts of the application that they use. There is no separate connection for the audit writer (ADR 0046).",
           "Publish and consume approved-state snapshots with bounded freshness, including expiry and emergency-revocation behavior.",
           "Prove runtime operation during administration outage and automate T22 and T32."
         ],
         "evidence": [
           "docs/policy.md",
           "docs/audit.md",
-          "docs/repository-structure.md"
+          "docs/repository-structure.md",
+          "deploy/runtime-role.md"
         ]
       }
     },
@@ -2220,13 +2268,26 @@
       "reuse": [],
       "notes": "",
       "progress": {
-        "status": "not-started",
-        "implemented": [],
-        "completed_deliverables": [],
-        "remaining_tasks": [
-          "Export or externally anchor audit heads, archive old chains and page verification; an owner rewriting events and heads together currently evades local verification."
+        "status": "partial",
+        "implemented": [
+          "After a restored backup no approved call is repeated unless its service recognizes the key (ADR 0044, migration V77.25). The operator records which time is lost. New calls of workflows from the backup then count as uncertain: the same key again within the replay window, otherwise a person decides. Planned times of schedules in the lost period start nothing. The application refuses to start on a restored copy with unfinished workflows and without the record, and warns after a restore to a point in time.",
+          "Runbook docs/backup-and-restore.md with the backup ways, the steps of a restore and what happens with each kind of work. Two drills: RestoreDrillTest loses the database of a working application and goes on with a dump that was made meanwhile; tools/pitr_drill.sh restores a server from a base backup and its archived log, also in CI. Recovery point and time are measured on one machine with small data only.",
+          "Heads of the audit chains outside of the database (ADR 0045): each scheduled verification writes them into a new file, and every verification compares with the latest one. It reads a chain in pages. Metric and alert for broken chains."
         ],
-        "evidence": []
+        "completed_deliverables": [
+          "Backup strategy (PITR or dump plus WAL); automated restore drill",
+          "Restored instances do not replay irreversible effects (ledger markers)"
+        ],
+        "remaining_tasks": [
+          "Agree on RPO and RTO (product owner), then measure them with realistic data and storage and automate T18 against them.",
+          "Archive old audit chains. Each verification still reads all events from the first one."
+        ],
+        "evidence": [
+          "docs/backup-and-restore.md",
+          "docs/adr/0044-treat-calls-as-uncertain-after-a-restore.md",
+          "docs/adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md",
+          "docs/handoffs/claude/WP-401-backup-and-restore.md"
+        ]
       }
     },
     {
@@ -2356,11 +2417,21 @@
       "reuse": [],
       "notes": "",
       "progress": {
-        "status": "not-started",
-        "implemented": [],
+        "status": "partial",
+        "implemented": [
+          "A process with 10,000 waiting workflows was measured: starts, events, a crash and what it costs while idle (docs/capacity.md). The reconciler no longer asks the database about each waiting workflow in each pass, resumes several at the same time after a restart, and waits for a place next to the starts of new workflows (ReconcilerManyWorkflowsTest). These are author measurements on one machine.",
+          "A first tuning guide: sizes of the connection pool, starts, repairs, calls and memory (docs/capacity.md)."
+        ],
         "completed_deliverables": [],
-        "remaining_tasks": [],
-        "evidence": []
+        "remaining_tasks": [
+          "Measure on separate machines for the application, the database and the clients, with several replicas and with payloads of realistic size.",
+          "Run a soak test over days, with many due timers and human tasks, and watch the size of the database.",
+          "Agree target numbers with the product owner, and derive the capacity model from them."
+        ],
+        "evidence": [
+          "docs/capacity.md",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/ReconcilerManyWorkflowsTest.java"
+        ]
       }
     },
     {

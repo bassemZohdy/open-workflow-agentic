@@ -92,7 +92,8 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
                 if (pendingCancellations.size() < MAX_PENDING_CANCELLATIONS || pendingCancellations.contains(id)) {
                     pendingCancellations.add(id);
                 } else {
-                    LOG.errorf("cancellation retry buffer full; the reconciler reads the recorded end of %s", id);
+                    WorkflowLog.aboutEngine(id, null,
+                            () -> LOG.errorf("cancellation retry buffer full; the reconciler reads the recorded end of %s", id));
                 }
             }
         }
@@ -116,7 +117,8 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
             sync.observe(id, EngineStatus.CANCELLED, "observed");
             return true;
         } catch (RuntimeException failed) {
-            LOG.errorf(failed, "registry could not record engine status CANCELLED for instance %s", id);
+            WorkflowLog.aboutEngine(id, null,
+                    () -> LOG.errorf(failed, "registry could not record engine status CANCELLED for instance %s", id));
             return false;
         }
     }
@@ -146,7 +148,8 @@ public class FlowEngineObserver implements WorkflowExecutionListener {
             sync.observe(engineInstanceId, status, "observed");
         } catch (RuntimeException failed) {
             // The poll in the reconciler repairs a missed report; the engine must not see this exception.
-            LOG.errorf(failed, "registry could not record engine status %s for instance %s", status, engineInstanceId);
+            WorkflowLog.aboutEngine(engineInstanceId, null,
+                    () -> LOG.errorf(failed, "registry could not record engine status %s for instance %s", status, engineInstanceId));
         }
     }
 

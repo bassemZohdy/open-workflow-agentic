@@ -6,7 +6,8 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
  * a whole workflow that does not count.
  */
 public abstract sealed class ObsoleteCheckpointException extends IllegalStateException
-        permits CancelledCheckpointException, OverdueCheckpointException, LateBeginningException, LateStepException {
+        permits CancelledCheckpointException, OverdueCheckpointException, LateBeginningException, LateStepException,
+                HeldElsewhereException {
 
     private static final long serialVersionUID = 1L;
 

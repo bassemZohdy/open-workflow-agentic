@@ -2,6 +2,7 @@ package io.github.bassemzohdy.openworkflow.agentic.lifecycle;
 
 import io.cloudevents.CloudEvent;
 import io.cloudevents.core.builder.CloudEventBuilder;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.api.caller.NoCallerGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.AuthorityScope;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.InstanceAuthorities;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.identity.SecretProvider;
@@ -48,6 +49,7 @@ import org.jboss.logging.Logger;
  *       listen task of the lifecycle-probe definition.</li>
  * </ul>
  */
+@NoCallerGate("for tests; 404 unless agentic.dev.lifecycle-probes is set")
 @Path("/dev/lifecycle")
 @Produces(MediaType.APPLICATION_JSON)
 public class DevLifecycleResource {

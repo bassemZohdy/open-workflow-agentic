@@ -252,8 +252,8 @@ execution atomic or fence in-flight effects. How an event starts a workflow is i
 | `STARTING`, no engine id, unchanged for `start-stale-after` | Check authority, prepare and record the engine id, then recheck authority, checkpoint repair and lifetime before starting; denied work remains pending | `ReconcilerRepairTest.aStartingRowWithNoEngineIdIsPreparedAndStarted`; `ReconcilerRestoreGateTest` |
 | `STARTING`, engine start threw | Count the attempt, keep the engine id, retry after backoff (doubling, capped at 10 minutes); the engine's instance is adopted if it exists | `ReconcilerRepairTest.aStartThatFailedOnceIsRetriedAndThenAccepted` |
 | `STARTING`, engine holds the instance PENDING | Start it (no epoch change: the first start) | `ReconcilerRepairTest.aStartingRowTheEngineHoldsAsPendingIsStartedWithoutAnEpochChange` |
-| `STARTING`, `RUNNING` or held in `WAITING`, no recorded end, engine holds nothing and had not begun the workflow | Start it again under the same engine id and count the attempt (9.15). Not in multi-replica mode | `ReconcilerRepairTest.aStartThatACrashInterruptedIsRepeated`, `aStartThatIsInterruptedEachTimeIsGivenUp`, `InterruptedStartTest`, `LifecycleRecoveryIT` |
-| `STARTING`, engine holds nothing for the engine id and may have begun the workflow | By default count the attempt and eventually fail; in multi-replica mode leave the recorded start unconfirmed without consuming attempts. Never prepare a second engine id. | `ReconcilerRepairTest.aWorkflowThatTheEngineMayHaveBegunIsNotStartedAgain`, `remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt` |
+| `STARTING`, `RUNNING` or held in `WAITING`, no recorded end, engine holds nothing and had not begun the workflow | Start it again under the same engine id and count the attempt (9.15). With several replicas only the one that holds or takes the workflow does this (9.22) | `ReconcilerRepairTest.aStartThatACrashInterruptedIsRepeated`, `aStartThatIsInterruptedEachTimeIsGivenUp`, `InterruptedStartTest`, `LifecycleRecoveryIT` |
+| `STARTING`, engine holds nothing for the engine id and may have begun the workflow | By default count the attempt and eventually fail; with several replicas only the one that holds or takes the workflow does this (9.22). Never prepare a second engine id. | `ReconcilerRepairTest.aWorkflowThatTheEngineMayHaveBegunIsNotStartedAgain`, `remotePreparedStartIsNotFailedByNonOwningReplicaAndOwnerCanAdoptIt` |
 | `RUNNING` or `WAITING`, engine instance PENDING (restored) | Increment `resume_epoch` (history row written), then `startRestored`. The task runs again with the new epoch. | `ReconcilerRepairTest.aPendingRestoredInstanceIsStartedAndItsEpochGoesUp`; process scenario A |
 | `RUNNING` or `WAITING`, engine holds the instance in another state | Record the engine's status (poll; catches a missed report) | `ReconcilerRepairTest.theEngineStatusIsWrittenToTheRowThroughTheObserverPath` |
 | Any live status, engine recorded an end, and holds nothing or the instance is PENDING | Complete the row with the recorded end (repair kind `end`). This comes before every other rule for such an instance, also after a deadline and with several replicas | `ReconcilerRepairTest.aWorkflowGetsTheEndThatTheEngineRecorded`, `RecordedEndTest`, `CancelRestartTest` |
@@ -262,21 +262,24 @@ execution atomic or fence in-flight effects. How an event starts a workflow is i
 | `CANCEL_REQUESTED` unchanged for `cancel-reissue-after`, engine holds it | Send cancel again. Move to CANCELLED only when the engine reports it. | `ReconcilerRepairTest.aStuckCancelIsSentAgainAndCompletesOnlyWhenTheEngineReports` |
 | `CANCEL_REQUESTED`, engine holds the instance PENDING, or holds nothing and recorded no end | End it without a start (9.14); the engine's report makes the row CANCELLED | `ReconcilerRepairTest.aCancelledWorkflowThatWasNotStartedAgainIsEnded`, `CancelRestartTest` |
 | `CANCEL_REQUESTED`, no recorded end, engine does not have the definition | `CANCELLED` (repair kind `cancel`, outcome `ended`). The engine's records stay until the definition is back, and are then removed as a leftover | `ReconcilerRepairTest.aCancelledWorkflowWithoutItsDefinitionEndsUnlessAnotherReplicaCanRunIt`, `CancelRestartTest` |
-| The same three cases in multi-replica mode, or the engine holds nothing and the end is `UNKNOWN` | Audit `cancel.unconfirmed` or `cancel` `refused` once an hour; wait for the report | `ReconcilerRepairTest.aCancelledWorkflowThatMayHaveEndedOrRunElsewhereWaitsForItsReport` |
-| Terminal row, engine holds the instance PENDING | The process stopped before the engine deleted its records. End it without a start (repair kind `engine.leftover`); not in multi-replica mode | `ReconcilerRepairTest.aWorkflowThatHasEndedIsRemovedFromTheEngineThatBroughtItBack`, `CancelRestartTest` |
+| The same three cases while another replica holds the workflow, or the engine holds nothing and the end is `UNKNOWN` | Audit `cancel.unconfirmed` or `cancel` `refused` once an hour; wait for the report | `ReconcilerRepairTest.aCancelledWorkflowThatMayHaveEndedOrRunElsewhereWaitsForItsReport` |
+| Terminal row, engine holds the instance PENDING | The process stopped before the engine deleted its records. End it without a start (repair kind `engine.leftover`), unless another replica holds it | `ReconcilerRepairTest.aWorkflowThatHasEndedIsRemovedFromTheEngineThatBroughtItBack`, `CancelRestartTest` |
 | `CANCEL_REQUESTED` with no engine id (rows written before amendment 4 only) | Audit `cancel.unconfirmed`; not finished automatically. No new row can reach this state (issue #24) | Not covered by a test |
 | `STARTING`, no engine id, row changed while the reconciler prepared the engine instance | The prepared instance is not started, and the engine is asked to discard it; refusal or failure is logged. Audit `start` `superseded`; the row keeps the operator's state | `ReconcilerRepairTest.aRowCancelledWhileThePreparedInstanceIsBeingMadeIsNeverStarted`, `InstanceLifetimePinTest.cancelledDuringRecoveryPreparationDiscardsTheUnregisteredEngineInstance` |
 | `WAITING` with `wait_deadline` in the past, engine holds it | Record `CANCEL_REQUESTED` first (so the engine's CANCELLED report finds it), then ask the engine to cancel | `ReconcilerRepairTest.aWaitPastItsDeadlineIsCancelledAndTheRequestIsRecordedFirst` |
-| `WAITING` past its deadline, no recorded end, engine holds nothing | By default `FAILED` with `deadline.no-engine-instance`; in multi-replica mode a recorded engine id remains `CANCEL_REQUESTED`. | `ReconcilerRepairTest.aWaitPastItsDeadlineWithNoEngineInstanceFailsTheRow`, `remoteOwnerReceivesAnOverdueWaitCancellationInsteadOfAFalseFailure` |
+| `WAITING` past its deadline, no recorded end, engine holds nothing | By default `FAILED` with `deadline.no-engine-instance`; while another replica holds the workflow the row becomes `CANCEL_REQUESTED`, and that replica cancels it. | `ReconcilerRepairTest.aWaitPastItsDeadlineWithNoEngineInstanceFailsTheRow`, `remoteOwnerReceivesAnOverdueWaitCancellationInsteadOfAFalseFailure` |
 | Agent run `RUNNING` or `RESUMING`, lease missing or expired | `AgentRunPolicy`: bridge A or B left to the workflow; bridge C would be restarted, but no restarter is registered in 105c (WP-201); unknown bridge reported; live lease untouched. Audited as `agent.run`. | `AgentRunPolicyTest` (the rule). Not run against `agent_task` rows: there is no insert path yet. |
 
 Every repair writes a row in `task.repair_event` (actor `agentic-runtime`). Conditions that repeat without change are audited once per hour per subject, not on every pass.
+
+**What needs no repair costs nothing.** Most workflows wait for days, and each pass looks at all of them. The pass reads them in pages and compares them with the engine in memory. It takes the lock and asks the database about a single workflow only if the two differ, or if the engine has to go on with it (`ReconcilerManyWorkflowsTest`). Before, a pass opened about five transactions for each workflow and took 11 seconds for 6,500 that all waited.
 
 A repair that fails does not keep the others from being done. It is logged, counted as `failed` in the report of the pass, and tried again by the next one (`ReconcilerRepairTest.aRepairThatFailsDoesNotStopTheOthers`). A database that does not answer ends the pass. An operator who asks for a single repair still gets the error.
 
 ### 9.3 Locking and concurrency
 
 - Each repair runs under a session advisory lock on the key of the registry row (first eight bytes of SHA-256 of `instance:<id>`). The lock is taken on a connection of its own and released after the repair. A reconciler that cannot take it counts `busy` and skips the row.
+- After a restart, a pass resumes three workflows at the same time (`agentic.reconciler.parallel-repairs`). They use the places of the starts (`agentic.lifecycle.max-concurrent-starts`), and one of them is always left for new workflows. If no place is free, the pass waits for one, up to five seconds, but does so only once if that is in vain. Before, it skipped the workflow until the next pass, and clients that kept starting workflows kept the old ones from going on for minutes.
 - The engine is never called while a row lock is held, and the lock never blocks the observer: the observer writes with the optimistic version check of `InstanceStore.replace`. On a stale version it reads the row again and plans again (`EngineStatusSync`).
 - `InstanceService` keeps the state the observer recorded when `start()` returns late, and does not overwrite it (it returns the state it accepted).
 - Test: `ReconcilerRepairTest.twoReconcilersNeverActOnTheSameRowAtOnce` holds one start in progress and runs a second reconciler: the second skips the row and no second engine instance is made.
@@ -286,7 +289,9 @@ A repair that fails does not keep the others from being done. It is logged, coun
 
 **The application starts only if it can use each of its workflow definitions.** Before anything else, `DefinitionCheck` loads them all. If one cannot be loaded, the application does not start, and the message names every such definition and the reason. Flow alone only logs a warning and serves the others. Then a start of this workflow gets 422, and its running workflows are not restored. If loading a definition needs something from the network, the application does not start until that is there. A definition with its own `schedule` is refused as well (section 13).
 
-No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
+No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs until it comes. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
+
+**The start does not wait for thousands of workflows.** Flow restores them before the application opens its port, about 200 in a second, and until then even a check whether the process is alive gets no answer. So a platform could end the process again and again. After `agentic.reconciler.restore-before-start` the rest is left out, and the reconciler restores it like the workflows of a lost process (9.22, point 3) while the application answers. A request to cancel such a workflow is accepted, an event for it is stored, and both take effect when it goes on. Without the reconciler the start restores all of them (`OverloadRestartTest`).
 
 ### 9.5 Settings
 
@@ -299,12 +304,15 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.start-max-attempts` | `3` | Engine start attempts before `FAILED`. Every repeated start after a crash counts, too |
 | `agentic.reconciler.start-backoff` | `PT5S` | Wait after the first failed attempt; doubles per attempt |
 | `agentic.reconciler.cancel-reissue-after` | `PT30S` | A `CANCEL_REQUESTED` row is sent to the engine again after this time |
-| `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it |
+| `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it. During a `wait` step it counts from the end of that step |
 | `agentic.reconciler.max-lifetime` | unset (no limit) | If a definition limits the whole workflow, the shorter limit counts (9.17). Maximum age from creation for `RUNNING` or `WAITING` instances; minimum one microsecond. New instances started with a limit retain an immutable absolute deadline, rounded down to database precision. A later tighter setting applies too, but a larger or removed setting cannot extend that original deadline. After the effective deadline, the reconciler requests cancellation or applies the missing-engine rule below (repair kind `lifetime`). |
 | `agentic.reconciler.starting-lifetime-enabled` | `false` | Enable lifetime expiry for `STARTING` only after every start writer is upgraded to use the same instance advisory lock. An expired start with no engine id is cancelled; with an engine id, cancellation is requested even if this replica cannot see it. |
-| `agentic.reconciler.multi-replica` | `false` | When `true`, an overdue instance with an engine id absent locally remains `CANCEL_REQUESTED` until its owning or restored engine reports an outcome. A `STARTING` instance with a recorded id absent locally also remains unconfirmed without consuming attempts. The default keeps the existing single-replica failure rules. |
+| `agentic.reconciler.multi-replica` | `false` | Whether several processes run at the same time on this database (9.22). Set it in all of them. Without it, a process that starts replaces all others |
+| `agentic.replicas.lease` | `PT30S` | How long a process keeps its workflows without renewing its lease, from one second to ten minutes. It renews the lease every third of this time (9.22) |
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
-| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most its maximum pool size minus one; a one-connection pool is rejected. When full, a new start key is rejected with 503 before insertion and a repair reports busy; a matching existing key remains readable. |
+| `agentic.reconciler.restore-before-start` | `PT10S` | How long the start waits for the workflows that the engine restores (9.4). The reconciler goes on with the rest |
+| `agentic.reconciler.parallel-repairs` | `3` | How many workflows a pass resumes or repairs at the same time. The effective number is at most `max-concurrent-starts` minus one, and at least one |
+| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most what the pool has left after a quarter of it, and after the connections that the [approved calls](#918-calls-through-the-effect-ledger) can hold; if nothing is left, the application does not start. When full, a new start key is rejected with 503 before insertion and a repair waits up to five seconds; a matching existing key remains readable. |
 | `agentic.dev.fault.crash-at` | unset | Dev only: halt the process (`137`) at `after-insert`, `after-prepare`, `before-first-record` or `before-accept` |
 | `agentic.dev.lifecycle-probes` | `false` | Dev only: expose `/dev/lifecycle/*` (probe effect, event injection). Never in a deployment. |
 
@@ -318,29 +326,32 @@ original pinned lifetime after authority admission and immediately before the fi
 finds expiry, the row remains pending for the reconciler; a prepared engine is not started by that call. This uses the
 service clock and does not stop an effect already in flight. The start holds a dedicated database
 connection for this lock while preparing and launching. Starts and reconciler repairs share a process-local budget
-for these locks which, for a recognized Agroal pool, leaves one slot outside the budget at initialization. It is not a reserved
-connection: registry operations and other components share the remaining pool and may still time
-out under load. Other datasource types use the configured limit without pool-size detection. Do not shrink the pool
+for these locks which, for a recognized Agroal pool, leaves a quarter of the connections (at least one) to all others, after those
+that the approved calls can hold. These are not reserved: registry operations and other components share them and may still time
+out under load. Starts and approved calls hold a connection while they need another one, so without a common limit they could take
+the whole pool and wait for each other. Other datasource types use the configured limit without pool-size detection. Do not shrink the pool
 while the process is running; restart to recalculate the limit. The limit is per process, not a cluster-wide reservation.
 Manually constructed reconcilers must be passed the same `StartAdmission` as the start service to share the budget.
 An in-flight start can pass its deadline while holding the lock: expiry waits until a later reconciliation pass and
 does not interrupt engine work. A request with an unconfirmed engine id can remain `CANCEL_REQUESTED` until the
 engine confirms cancellation; absence from one replica's engine is not proof of termination. Enforcement depends on
-reconciliation running. Two-replica failover evidence remains outside this limit's current scope. Human tasks have
+reconciliation running. Human tasks have
 timers of their own ([human-tasks.md](human-tasks.md), section 7).
 
-For coordinated multi-replica use, upgrade all reconcilers and enable `multi-replica` consistently before allowing
-them to repair shared instances; an older or differently configured reconciler can still mark a remotely owned
-instance `FAILED`. Stop reconciliation during a mixed-version rollout. This setting prevents a missing local view
-from being treated as a confirmed global failure, including during start; it does not implement a distributed owner lease, guarantee that
-an owner will return, or establish two-replica failover. An unavailable owner may leave cancellation pending.
+Several replicas share one database only with `agentic.reconciler.multi-replica=true` in all of them (9.22). Stop all processes
+of a version before V77.24 first: they neither record nor check which process holds a workflow.
 
-Lifetime and overdue-wait scans rotate through a stable deadline and instance-id ordering across passes, so locked older rows do not
-permanently consume the whole batch while the reconciler continues running. The cursor is held in each reconciler's
-memory and resets on restart; it is not a durable failover guarantee. Stale starts and unconfirmed cancellations
-use independent cursors with the same limitation, so a held lock or a missing engine confirmation does not keep
-later stale rows out of every batch. The scan of agent runs without a live process goes
-on in the same way (`ReconcilerRepairTest.agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre`).
+The scans for overdue waits, exceeded lifetimes, stale starts and unconfirmed cancellations each go through all their rows
+in every pass, in batches. Many workflows can reach their limit in the same moment: with an engine double and a local
+database, one pass requested the cancellation of 3,000 overdue workflows in 5 seconds. A scan that has used a quarter of
+`agentic.reconciler.interval` ends after its current batch, and the next pass goes on with the row behind it. So rows that
+nobody can repair, for example a cancellation that waits for another replica, do not hide later ones, and neither does a
+restart as long as they fit into that time. The position is only in memory: with more of them than that, about 10,000 by the
+same measurement, a process that restarts all the time looks only at the first ones. Several replicas each go through all
+rows, and skip those that another one is repairing. The scan of agent runs without a live process takes one batch in each pass
+(`ReconcilerRepairTest`: `onePassEndsAllOverdueWorkflowsHoweverManyThereAre`, `aPassWithoutTimeLeavesTheRestToTheNextOne`,
+`cancellationsThatNobodyCanConfirmDoNotHideLaterOnesAfterARestart`,
+`agentRunsWithoutAProcessAreAllReportedHoweverManyThereAre`).
 
 Before starting a restored instance, the reconciler also checks its own stored wait deadline and effective maximum
 lifetime after authority and checkpoint preparation. A deadline is expired when the current time reaches it, including
@@ -348,8 +359,8 @@ the exact deadline instant. The reconciler requests cancellation or marks the in
 deadline scan has not reached it; a cancellation request is not proof that the engine stopped. This check is not an atomic fence around the engine start or a multi-replica lease.
 
 The pinned Flow SDK refuses to cancel a restored `PENDING` instance. With one replica the runtime ends such an instance
-itself, and a crash during a cancellation is repaired (9.14). With several replicas this still needs the owner lease
-described below. The earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
+itself, and a crash during a cancellation is repaired (9.14). With several replicas the
+one that holds the workflow does this (9.22). An earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
 writer and consumer, which are off by default and refused outside the `itest` profile. They pass the Kubernetes failover
 scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md). Never start expired work merely to
 make cancellation succeed.
@@ -492,9 +503,9 @@ A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own
 1. **Two nodes may restore one live instance.** A node that restarts restores every instance in the Flow tables, including one another node is still running. The reconciler's locks do not prevent this. The fix is a lease held by the running node, which is WP-109 (failover). Single-node resume is the only case verified.
 2. **Unregistered engine instances are reported, not cancelled.** An engine instance carries no tenant or idempotency key, so cancelling it by its input could cancel another tenant's identical request.
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
-4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
+4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition, only at the end of a `wait` step. If a parallel branch waited for somebody before the `wait` began, the deadline of that branch counts. Flow enforces those of the steps, also after a restart (9.16). For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
-6. **An interrupted start is not always repeated.** With several replicas, and for a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
+6. **An interrupted start is not always repeated.** For a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
 8. **Dev switches.** `agentic.dev.fault.crash-at` and `agentic.dev.lifecycle-probes` exist for tests. They are off by default and must never be set in a deployment.
 9. **A sub-workflow is on its own.** For Flow, the workflow that a `run: workflow` step starts is a workflow like any other. Neither a time limit nor a cancellation of its parent stops it, and nothing enforces a `timeout` at the top of its own definition. The registry does not know it, so it has no owner, authority or deadline here, and its steps cannot ask a person. Do not use it for work that needs any of these.
@@ -519,7 +530,7 @@ Results on the committed tree (`mvn -B verify` exit 0, `BUILD SUCCESS`):
 These are for the owner. The ADRs were not edited.
 
 - ADR 0019, Cancel: "a reconciler moves rows stuck in `CANCEL_REQUESTED`". This is incomplete. When the engine holds no instance and sends no report, CANCELLED and COMPLETED cannot be told apart, and the ADR needs a rule for that outcome. Amendment 4 (2026-10-19) gives the rule for a row with no engine id (`CANCELLED` directly, issue #24). [ADR 0030](adr/0030-record-the-end-of-a-workflow-with-the-deletion-of-its-engine-records.md) proposes the rule for the others and is implemented (9.14); the owner has not confirmed it.
-- ADR 0019, Deadlines: record the request before cancelling the engine; the default rule marks an instance `FAILED` when the engine holds nothing. Multi-replica mode preserves an unconfirmed cancellation for a recorded engine id.
+- ADR 0019, Deadlines: record the request before cancelling the engine; the default rule marks an instance `FAILED` when the engine holds nothing. While another replica holds the workflow, the cancellation is only requested, and that replica carries it out.
 - ADR 0019, Start: records RUNNING after `start()` returns. The engine's report can arrive first, so the registry follows the engine's report when both happen. The ADR should say so.
 - The resume epoch remains diagnostic. WP-108 keys use a persisted logical operation occurrence and remain unchanged across restart (section 9.7).
 - ADR 0019, Retries: states the rule for the OWS retry. It does not say that the Flow default also repeats a 500 response (9.8).
@@ -547,6 +558,8 @@ After a restart:
 
 - No completed step runs again. The step that was running runs again and keeps its number, which is part of the identity of its waits and calls.
 - A loop goes on in its pass, and a retried `try` in its attempt.
+- A `wait` ends when it would have ended without the restart (V77.28, `task.pause`). Its end is recorded before it begins. If it passed meanwhile, the workflow goes on at once. `RecordedWaitExecutor` runs each `wait` for this. A `wait` that began before the upgrade has no record and begins again once.
+- A time limit of more than a minute ends when it would have ended without the restart (V77.29, 9.16).
 - A failure that the workflow handled stays a failure (V77.19, `task.handled_failure`; [ADR 0035](adr/0035-record-a-failure-before-the-workflow-handles-it.md)). It is recorded before the first step of the `catch` starts, and the time of the next attempt before the delay. So the failed step does not run again, the handling goes on where it was, `retry` counts all attempts, and only the rest of the delay is left. `RecordedTryExecutor` runs each `try` for this. It also gives the error the name `error` if `catch.as` is missing, as the DSL says.
 - Parallel branches first return to their places one after another. Only then does the next step run. So a condition around a running step sees the context of its own time.
 - A suspended workflow stays suspended. The metadata of the workflow is kept.
@@ -556,10 +569,9 @@ Limits:
 - A step that failed or timed out leaves no record of its own, so a later attempt can get the number of the failed one. Steps that got a human task or an event from the inbox are the exception: their recorded waits show how often they ran. So an old answer cannot reach a later question, and a step finds the event again that an earlier run took.
 - If the process stops after a failure and before that is recorded, the failed step runs again. Nothing of the handling has happened then.
 - A workflow that an earlier version stopped in a `catch` has no record of the failure. Its failed step runs again. If it fails again, the handling goes on where it was; if not, the workflow goes on as if it had not failed.
-- A `listen` with `foreach` listens again. The steps for events that it had already received are not continued.
 - If the process stopped after a step in a parallel branch had changed the context and before that step was recorded, a change in another branch can have kept that change. The step then makes it again.
 
-A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
+A workflow is left out, and the others are restored, if its records are damaged, name a step that its definition does not have, belong to other content of the definition (9.21), or have repeated steps from a version before V77.13, which did not record the round. The log has an error with the engine's id of the workflow and the reason. Its registry row stays as it is and is reported as `instance.absent`; by default a waiting one fails at its deadline (9.2). There is no other repair. Records from an earlier version without repeated steps are restored as before.
 
 Tests: `StepHistoryTest` crashes in memory after every checkpoint of definitions with loops, retries, functions and parallel branches, and compares the steps and the result with an undisturbed run. `RepeatedStepsRestoreTest` does this against PostgreSQL, with a second crash soon after the first.
 
@@ -577,7 +589,7 @@ Three rules close these gaps ([ADR 0030](adr/0030-record-the-end-of-a-workflow-w
 
 Limits:
 
-- **One replica.** Rules 2 and 3 are off with `agentic.reconciler.multi-replica=true`, because a workflow that this replica has not started can run in another one. This needs the owner lease (WP-109). Rule 1 holds there too, and it also keeps a second replica from going on with a workflow that has ended.
+- **Several replicas.** Rules 2 and 3 hold for the replica that holds or takes the workflow (9.22). Rule 1 holds for each one, and it also keeps a second replica from going on with a workflow that has ended.
 - **Upgrade.** Migration V77.15 marks the workflows that are live at that moment as `UNKNOWN`. If the engine no longer has one of them, its end stays unknown (9.9, item 3). Stop the old version before the new one starts: it does not record ends.
 - **A stopped commit gate.** If a required checkpoint has failed (12.1), the engine's records can no longer be deleted either. The next start restores the workflow, and it goes on or ends then.
 - An overdue wait whose instance could not be restored still becomes `FAILED` (9.2). Its records in the engine stay until they can be read, and are then removed as a leftover.
@@ -606,7 +618,7 @@ If a workflow is `PREPARED`, the engine does not hold it and no end is recorded,
 
 Limits:
 
-- **One replica.** With `agentic.reconciler.multi-replica=true` nothing is started again, because another replica could be about to start it. This needs the owner lease (WP-109).
+- **Several replicas.** Only the replica that holds or takes the workflow starts it again (9.22).
 - **Upgrade.** A version before V77.17 did not record any of this. If it prepared a workflow and the engine does not hold it, the old rules apply (9.2).
 - Definitions that `quarkus.flow.persistence.exclude-workflows` names are never started again: Flow stores nothing of their workflows, so nothing would show that they have begun.
 
@@ -622,7 +634,15 @@ Every step can have a time limit, also a group, that is a step with steps inside
 
 Flow waits for its listeners before it runs a step, and again when the step has ended. `TimeLimitGuard` is among the first of them, and it never answers if the time of the step or of a group around it is over. So a step does not begin, or its end is not recorded, and the other listeners do not hear of it. The answer to a late call is dropped even before `export`. The log names the step and the one whose time is over: with INFO if the step did not begin, and with WARN if its result does not count, because then its effect has probably happened. This also holds for groups inside groups, for the next pass of a loop, for each branch of a `fork`, and for the steps of a `catch` when all attempts together are out of time.
 
-The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time. After a restart all time limits start again.
+The time counts from the start of the step or of the attempt. Flow starts its own timer a little later, when the first steps give their thread back, and this timer ends the step at the same time. If steps keep the thread for longer than the limit, Flow alone would let the group complete. Now it runs out of time.
+
+**After a restart** Flow alone begins each time limit again. With a release every day, "ask again after two days" would never happen. `TimeLimits` therefore gives each running step one end, which the timer of Flow, the guard and the waits for events (12.3) all use:
+
+- A limit of more than a minute keeps its end, for a step or a group (`timeout`) and for all attempts of a `try` together (`retry.limit.duration`). The end is recorded before the step begins (V77.29, `task.time_limit`). The time goes on while the application is down.
+- If it is over by then, or nearly, the step still gets a minute. A call that the restart interrupted is made again, and without time for it each release could make workflows fail.
+- A step that waits for an event or a person does not get this minute, because there is nothing to repeat: the workflow goes on at once as after every time limit, and nobody is asked again for a moment. There is one exception. If a person had rejected in time and the workflow does not know it yet, the step waits for that, so that the rejection stops the workflow.
+- A limit of up to a minute, and that of a single attempt (`retry.limit.attempt.duration`), begin again.
+- A step that began before the upgrade has no record. Its limit begins again once.
 
 After a time limit, and after the delay of a retry, Flow goes on in the only timer thread of the JVM. While a listener worked there, for example on a checkpoint, no other time limit in the process could end. `TimerThreadGuard`, also among the first listeners, lets the workflow go on in a thread of the application. It also gives the timer thread the class loader of the application, because the work that comes from there keeps it. With a wrong one, the first HTTP call of a process could make all later ones fail until a restart.
 
@@ -633,7 +653,7 @@ Limits:
 - **`export` of a late step that is not a call**, such as `listen` or `run`, still changes the context.
 - **Sub-workflows** are not reached (9.9, item 9).
 
-Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
+Tests: `TimeLimitGuardTest` and `TimerThreadGuardTest` have the cases with the real engine. In the application, `GroupTimeLimitTest` checks that a late step has no effect, `LateAnswerTest` lets a service answer too late, `RepeatedStepsRestoreTest.aTimeLimitGoesOnAfterARestart` and `HumanTaskRestartTest` restart workflows during a long limit, and `RepeatedStepsRestoreTest.aStepThatEndsAfterItsTimeLimitDoesNotCount` restarts a workflow after that.
 
 ### 9.17 The time limit of a whole workflow
 
@@ -663,7 +683,7 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | The step runs again after that, because of a restart or a retry | It goes on with the stored answer. Nothing is sent |
 | The service answers with a status in `rejected-statuses`, or cannot be reached at all | It fails with this error. The next attempt has a new key |
 | Anything else: another error, a broken connection, no answer within `time-limit`, a crash | It repeats the call with the same key within `replay-window`, after 1, 2, 4 seconds and so on. The outcome is in `effect.manual_resolution` until it is known |
-| `replay-window` is over, or zero | It waits until somebody has recorded the outcome |
+| `replay-window` is over, or zero | It waits until an [operator has recorded the outcome](#settle-a-call) |
 | Somebody has recorded that the call was done, and the answer is not known | It fails with `urn:open-workflow-agentic:effect-without-answer`, status 409 |
 | Somebody has recorded that it was not done | It fails with `urn:open-workflow-agentic:effect-not-done`, status 409. The next attempt has a new key |
 | The request differs from the one that was made with this key | It fails with `urn:open-workflow-agentic:effect-conflict`, status 409 |
@@ -672,21 +692,57 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | Setting of `agentic.effects.calls.<name>` | Default | |
 |---|---|---|
 | `definition`, `definition-version`, `position` | | The step, for example `do/0/order/try/0/charge` |
+| `undoes` | none | The name of the entry whose call this step takes back, see below |
 | `key-header` | `Idempotency-Key` | The header for the key. The step must not set it itself |
 | `replay-window` | `PT0S` | How long the service recognizes a key, up to 30 days |
 | `rejected-statuses` | none | The error statuses that mean "not done, and it will not be done" |
 | `time-limit` | `PT1M` | How long one call may take, up to an hour |
 | `max-concurrent` | `2` | Calls at the same time in this process, up to 4 |
 
-The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`.
+The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`, unless one of these steps undoes the call.
 
 - **The HTTP client must not repeat requests by itself**, otherwise the application does not start with an approved step. The shipped settings turn that off for the default client. A named client needs `resilience.retry.max-retries=0` too.
 - **Do not list a status that can also mean "not yet known"**, such as 408, 429 of a gateway, 500 or 504.
 - **Expressions in the request must give the same result again.** The address, the query and the body are compared, the headers are not.
 - **Only workflows of the registry can do this.** In a sub-workflow (`run: workflow`) an approved step fails.
 - **A retry by an operator (11.3) starts a new workflow** with other keys. It makes all calls again.
+- **After a backup was restored**, each new call of a workflow from the backup counts as one that may have been made ([backup and restore](backup-and-restore.md)).
 
-Tests: `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
+**Undoing a call** ([ADR 0040](adr/0040-undo-a-call-with-a-step-of-the-workflow.md)). If a workflow cannot go on, a step can take back what an earlier one did:
+
+```yaml
+- order:
+    try:
+      - charge: { call: http, ... }
+      - ship: { call: http, ... }
+    catch:
+      do:
+        - refund: { call: http, ... }
+```
+
+```properties
+agentic.effects.calls.charge.position=do/0/order/try/0/charge
+agentic.effects.calls.refund.position=do/0/order/catch/do/0/refund
+agentic.effects.calls.refund.undoes=charge
+```
+
+| The earlier call | What `refund` does |
+|---|---|
+| Was done | It calls its service. When that has confirmed, the ledger shows the earlier call as `COMPENSATED` |
+| Was rejected, or never made | Nothing. Its input is its output |
+| Has an unknown outcome | It waits until the outcome is known |
+| Is undone already | It goes on with the stored answer. Nothing is sent |
+
+- **The service refuses the undo** (`rejected-statuses`): the step fails, and nothing is tried again. The earlier call still counts as done. It is in the queue for somebody, the metric `agentic_effects_outcomes_total` counts `not_undone`, an [alert](operations-observability.md#effect-not-undone) follows, and the operator view shows it under `unresolvedCalls` (11.1). Once somebody has undone it in another way, they [record that](#settle-a-call).
+- **The outcome of the undo is unknown**: as for each other call. Here a service that cannot be reached counts as unknown too, because a refusal is final.
+- **A later attempt of a `retry`** makes an undone call again, with a new key.
+- **Places:** the undo comes after the earlier step in the same list, also if that one is inside a group or a `try` there, or in the `catch` of the `try` around it. The application does not start if the earlier step is in a loop or a parallel branch without the undo, or if a step in between leads back.
+- **Nothing is undone by itself**, also not when a workflow is cancelled.
+- An undo needs two database connections while it runs.
+
+**Calls that wait for somebody** are listed in the operator view and closed by an operator, also after the workflow has ended: see "Settle a call" in 11.3. A waiting step looks at the ledger every five seconds, also while it pauses before it repeats the call.
+
+Tests: `SettleCallsTest` for the decisions of operators. `UndoCallsTest`, `PurchaseTest` (T13) and `StepPlacesTest` for undoing. `EffectCallsTest` runs workflows whose service loses answers, rejects calls, is slow, stops or does not run. `EffectRestartTest` stops the process before and after the answer. `ApprovedCallsTest` has the approvals.
 
 ### 9.19 Slow services and overload
 
@@ -708,7 +764,9 @@ The engine occupies a thread for each call until the service has answered. `Serv
 
 **JSON answers.** The platform reads them itself. The reader of Quarkus (3.39.5) uses the context of the request, and another thread clears that as soon as the answer has arrived. If that happened at the wrong moment, the step failed with a `NullPointerException` although the service had done its work. It was rare: CI found it once in a test with several hundred calls.
 
-**A process that stops meanwhile.** The next one resumes all workflows at once, and the same limits hold. Only the calls that had no answer are made again.
+**A process that stops meanwhile.** The next one resumes all workflows at once, and the same limits hold. Only the calls whose answer was not recorded are made again.
+
+**A process that cannot record answers** makes no further calls. That is so after a lost checkpoint (12.1), and with several replicas also without a valid lease (9.22). Before, it went through all waiting calls, although another process had to make every one of them again. It notices the loss when a checkpoint fails, at the latest after `agentic.persistence.commit-timeout`. Until then answered calls make place for new ones, so more calls than the limit can have to be repeated.
 
 **The database.** A request that needs it while it cannot be reached gets 503 and can be repeated with the same key. A login may take 10 seconds and an answer 5 minutes (`loginTimeout` and `socketTimeout` of the driver, set in `application.properties`). Without the first limit, one login that a broken network swallowed was the last one of the process, because the pool opens its connections with one thread. Without the second, the outbox could wait for ever. A migration of a very large table can need more than 5 minutes for one statement. What happens to running workflows is in 12.1.
 
@@ -733,6 +791,78 @@ One caller, or one tenant, cannot take all the time of the application ([ADR 003
 - **What to watch:** `agentic.requests.refused` with the tag `limit` (`caller` or `tenant`).
 
 Tests: `RequestLimitsTest`, `RequestLimitsApiTest`.
+
+### 9.21 Releases, rollbacks and changed definitions
+
+A workflow goes on with the definition it began with ([ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md)). This is what a restart with another release does to the running workflows:
+
+| The release has | Running workflows |
+|---|---|
+| Their version with the same content, and maybe newer ones | Go on. Both versions run side by side |
+| Their version no longer, for example after a rollback | Stay as they are, and are reported as `instance.absent`. They go on when a release has the version again. A new start gets 422 |
+| Their version with other content | The same. The log has an error for each of them: `its definition has other content now than when it began, under the same version` |
+
+- **Keep each version in the releases until its last workflow has ended.** `select definition_id, definition_version, count(*) from task.instance where status not in ('COMPLETED', 'FAILED', 'CANCELLED') group by 1, 2` shows which are still needed.
+- **Never change the content of a version that has been released.** Comments and the format may change.
+- A workflow that is held does not run, but its time limits go on. By default one that waits fails at its deadline (9.2). It can be cancelled at any time.
+- `task.definition_content` shows what a version said when a workflow began with it.
+- **Keep the approvals of calls (`agentic.effects.calls`, 9.18) as long as the version.** A workflow whose calls lack an approval that they had when it began, have another `key-header` or undo something else is held as well ([ADR 0048](adr/0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md)). Otherwise an interrupted call would be made again without its key. To withdraw an approval, set `replay-window=PT0S`. New approvals do no harm.
+- Prompts, models, tools, policies and all other settings are not held. A new release changes them for running workflows, too.
+- With several replicas the new release can replace the old one replica by replica. Each workflow is left to a replica that has its version, also if the only one that has it is lost: it then waits for the next one, and a start that was interrupted waits, too. **Start workflows of a new version only when all replicas have it**: one without it answers 422. This holds for replicas of the same build with different definitions. Different builds at the same time are not tested.
+
+Tests: `VersionRolloutTest` (T28) runs five releases one after the other: the first, one with a second version, a rollback, one with changed content, and the correction. `RollingReleaseTest` replaces two replicas one after the other. `DefinitionContentTest` covers what counts as a change. `ApprovalRolloutTest` takes an approval away while a call is open, and changes its header.
+
+### 9.22 Several replicas
+
+Several processes can share the workflows of one database, and each workflow runs in one of them ([ADR 0042](adr/0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md)). Set `agentic.reconciler.multi-replica=true` in all of them.
+
+1. **One lease for each process.** `task.runtime_process` has a row for each process. The process renews its lease every third of `agentic.replicas.lease`, and gives it up when it stops. Only the clock of the database counts.
+2. **One holder for each workflow.** `task.instance.holder` names the process. It is written with the engine's first record.
+3. **Takeover.** If the holder has stopped or its lease has expired, the reconciler of another replica takes the workflow, restores it from the engine's records and goes on with it as after a restart (repair kinds `takeover` and `resume`). With the defaults this takes at most about a minute, and after an orderly stop at most half a minute.
+4. **A process that lost a workflow stores nothing for it.** Every checkpoint checks the holder in its own transaction. This also holds for a process that was paused and does not know of its loss. Its other workflows go on. Its reconciler ends the lost workflow in its memory and logs `another process goes on with the workflow`.
+5. **A short outage of the database takes nothing away.** If nobody took the workflows, the process renews its lease and goes on. During an outage all leases expire. So a process that comes back leaves the others one more lease of time before it takes their workflows.
+6. **A process that may have lost its workflows calls no service for them.** The calls of 9.19 wait while its lease is not valid, and until it has stopped what it lost.
+7. **What a lost process still blocks in the database ends.** All sessions of a process have its name (`application_name` is `open-workflow <id in task.runtime_process>`). The other processes end those that hold a lock, at each pass of the reconciler and each time they renew their lease. The second is needed because the reconciler can wait for such a lock itself. Otherwise a workflow could stay blocked after a broken network until the database server notices it, which takes about two hours with the usual settings of Linux.
+8. **A process that lost a checkpoint (12.1) does not renew its lease.** It needs a restart, and the others do not wait for that.
+
+With one replica (the default) a new process does not wait: when it starts, it declares all others ended. An old one that still runs can then store nothing. It logs `another process has replaced this one`, and it has to be stopped.
+
+Limits:
+
+- A step that was running when its process was lost runs again, with a higher resume epoch (9.7). A paused process can still finish a call that it had begun, but it cannot record the step.
+- A workflow that nobody holds is left alone for `agentic.reconciler.start-stale-after`, because another replica could be about to begin it.
+- With several replicas, a workflow that another one runs as a step is not restored. The step of the outer workflow starts a new one.
+- A replica that cannot restore a workflow, for example without its definition, gives it back and does not try again until it is restarted.
+- Workflows do not move from a busy replica to an idle one.
+- All replicas need the same database user, because only that one, or a role with `pg_signal_backend`, can end their sessions. The [restricted role](../deploy/runtime-role.md) is enough; the tests with several replicas use it.
+
+Point 7 also holds with one replica, for the process that a new one has replaced.
+
+Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
+
+### 9.23 A normal stop
+
+A release stops the old process with SIGTERM. The engine then closes its connections to services before the application learns of the stop. A call that this cut counted as a failed step, and the workflow ended as `FAILED`. A crash did not have this effect.
+
+`OrderlyStop` now comes first, while everything still works:
+
+1. No step asks a service any more, and no event or human decision is handed to a waiting step.
+2. The calls that run get up to `agentic.lifecycle.stop-patience` (10 seconds) for their answers. An answer in this time is recorded. Without running calls the process does not wait.
+3. Then the commit gate (12.1) records nothing more. A call that is cut now changes nothing.
+4. The next process, or another replica, goes on as after a crash. It makes the calls again that had no answer.
+
+Limits:
+
+- **A call without an answer is made twice**, once by each process, as after a crash. For services that recognize repeated requests, use the effect ledger (9.18).
+- **The platform has to wait long enough before it kills.** Kubernetes waits 30 seconds by default. A longer patience needs a longer `terminationGracePeriodSeconds`.
+- New requests are still accepted while the process waits. What they start is recorded or goes on in the next process. Take the process out of the load balancer first.
+- `quarkus.shutdown.delay-enabled=true` is needed when the application is built. Without it nothing of this happens.
+
+**The first upgrade from a version before V77.28.** The old version does not have this yet, and a new one cannot add it. Either stop it when no workflow waits for a service, or kill it (`SIGKILL`) instead of stopping it: then all workflows go on, and calls without an answer are made again. Never let it run beside the new one. It does not know that others can hold workflows, so both would make the same calls, and events could be lost for the workflows of the old one. Nothing detects this.
+
+This was tried once with the packaged application of `c4e1bdb` and this version, on one database, with seven workflows: two waiting for a service, one of them in a loop, and one each for a call through the effect ledger, a person, two events, a `wait` and the delay of a retry. After `SIGKILL` all seven completed. After a normal stop of the old version the two that waited for a service had failed. From this version to itself all seven completed after a normal stop, too.
+
+Tests: `LifecycleRecoveryIT.aNormalStopFailsNoWorkflow` stops the packaged application while two services have not answered, and fails without the build setting. `OrderlyStopTest` checks the order.
 
 ## 10. Outbox and projection (WP-105b)
 
@@ -822,8 +952,24 @@ All routes act on one instance named in the path. The caller comes from `CallerC
 | `POST /operations/instances/{id}/retry` | retry | `oa.operate` | refused, 503 | 202 (a `STARTING` row restarted, or a new linked instance for a `FAILED` row); 200 for a repeat of a retry of a `FAILED` row | required |
 | `POST /operations/instances/{id}/pause` | pause | `oa.operate` or `oa.recover` | allowed with `oa.recover` | 501, see 11.3 | required |
 | `POST /operations/instances/{id}/recover` | recover | `oa.operate` | refused, 503 | 200 | required |
+| `POST /operations/instances/{id}/events/set-aside` | set-aside-event | `oa.recover` | refused, 503 | 200 | required |
+| `POST /operations/instances/{id}/calls/settle` | resolve-effect | `oa.recover`, and a verified token | refused, 503 | 200 | required |
 
-Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times). The content of events is never shown. It writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+Inspect returns the registry row, the full history, the task view row (`taskView`, null until the projector has applied the instance), the outbox summary (`outbox`: unpublished rows, failed rows, the last failure's event type and exception class), the latest 100 repair events (`repairs`), and the received events (`events`: how many came, how many of them no step has used, and the latest 100 of those with their step, type, source, ID and times; `setAside` and `latestSetAside` are the same for events that an operator has set aside, with the operator, the time and the reason). The content of events is never shown. `unresolvedCalls` lists calls through the effect ledger that somebody has to look at, also after the end of the workflow: the latest 100 whose outcome nobody knows, or that the service refused to undo (9.18), each with `step`, `key` (what the service got with the call), `target`, `problem`, `undoneBy` and `since`. After the end of the workflow a call that a process did not finish is listed too. `progress` tells where the workflow is (below). Inspect writes nothing except its audit events. The `instance` of the response carries `retriedFrom`: the id of the FAILED instance this one retries, or null. `retries` lists the ids of the instances created to retry this one, oldest first.
+
+`progress` is null before the engine has begun and after the workflow has ended, because the engine deletes its records then. Otherwise it has:
+
+- `finished`: how many runs of steps are finished, and `latestSteps`: the latest 100 of them, oldest first, each with `step` (its place in the definition), `run` (1 for the first), `finishedAt` and `next`, the step that follows. A group of steps is a step as well.
+- `open`: what has begun and is not decided, at most 100 of each kind:
+
+| `kind` | Fields besides `step` | Meaning |
+|---|---|---|
+| `human task` | `since`, `humanTask`, `status`, `until` | A person has not answered yet |
+| `service call` | `since`, `target`, `unknownSince` | The outcome of a call through the effect ledger is not known. With `unknownSince` it is in the queue for unknown outcomes. After a time limit the workflow can have gone on while the outcome stays open |
+| `next attempt` | `until` | The step has failed and is repeated at that time |
+| `pause` | `until` | A `wait` step ends at that time |
+
+A place longer than 128 characters is a hash (`sp1-…`) in a `service call`. A step that waits for an event, and a call that does not go through the effect ledger, are not in `open`, because only the memory of the process that runs the workflow knows of them. The `next` of the latest finished steps leads to them. What the steps work with is never shown.
 
 Resume from pause is not offered. The state machine has no paused state, so there is nothing to resume.
 
@@ -831,10 +977,10 @@ Resume from pause is not offered. The state machine has no paused state, so ther
 
 Each call builds one `AuthorizationRequest`: the subject is the operator (kind `USER`), the action is `OPERATION`, the resource is `operation:<name>`, and the task id is the instance id. The scopes come from the caller.
 
-- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry and recover go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
+- Cancel and pause go through `Pep.operation`, and `SafeRecovery` names them. Inspect, retry, recover, set-aside-event and resolve-effect go through `Pep.instanceOperation`. `SafeRecovery` is unchanged and does not name them, so when the main decision is ERROR they are refused.
 - The request has no instance field, so the instance id travels in the task id. This is a deviation from the shape in `docs/policy.md`, recorded for the owner (11.9).
 - A DENY from the policy gives 403. An ERROR gives 503. Both leave the instance and its history unchanged.
-- The bundled snapshot is `policy/operations/operations.cedar` (version `2026-10-19.1`). Its rules are listed in that file. Cancel and pause also accept `oa.recover`, so the operator who can recover the runtime can stop work in a normal run.
+- The bundled snapshot is `policy/operations/operations.cedar` (version `2026-12-26.1`). Its rules are listed in that file. Cancel and pause also accept `oa.recover`, so the operator who can recover the runtime can stop work in a normal run.
 - The policy source is a classpath folder named by `agentic.operations.policy-folder`. If it cannot be loaded, no snapshot exists and every decision is ERROR. Only cancel and pause with `oa.recover` are then allowed.
 
 ### 11.3 Semantics
@@ -861,6 +1007,28 @@ Each call builds one `AuthorizationRequest`: the subject is the operator (kind `
 
 **Recover.** Refused with 409 for a terminal instance. Otherwise: a history row with the same status and the reason `operator.recover`, then the reconciler's `recover`, whose counts are returned in the body. A repair that another reconciler holds (`busy`) is a 409, and the same key can be used again.
 
+**Set aside an event.** The body names a received event that no step has used, as inspect shows it, and says why: `{"source": …, "id": …, "reason": …}`, the reason with at most 500 characters. No step takes the event after that, not even one that begins to wait later. The workflow itself does not change, so there is no history row; it can have ended already.
+- 200 with `outcome` `event-set-aside`, or `already-set-aside` if somebody did it before. Their reason stays.
+- 409 `refused-taken` if a step has taken the event, and 404 `event-not-found` if the instance has no such event. If a step begins to wait at the same moment, either the step gets the event or the operator succeeds, never both: both need the lock of the instance.
+- It cannot be undone. The producer can send a correct event with a new ID. A repeat of the same event stays a duplicate.
+- If `agentic.inbox.retention-sweep-cron` is set, the content is redacted soon after, and the record goes with the event after `agentic.inbox.tombstone-retention`. The audit trail keeps the operator, the source and the ID. It does not contain the reason, which can name persons.
+
+<a id="settle-a-call"></a>
+**Settle a call** ([ADR 0047](adr/0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md)). Somebody has asked the service, or has undone by hand what it refused to undo. The body is `{"key": …, "outcome": …, "reason": …}`, with the `key` from `unresolvedCalls`, and a reason with at most 500 characters that says how they know. The workflow can have ended.
+
+| `outcome` | For | What follows |
+|---|---|---|
+| `done` | A call whose outcome is unknown | The ledger shows it as `CONFIRMED`. A step that waits for it fails with `effect-without-answer`, because its answer is not known. If the call was there to undo an earlier one, that one now counts as undone |
+| `not-done` | The same | `FAILED`. A waiting step fails with `effect-not-done`, and the next attempt makes the call again. If it was there to undo an earlier call, that one is listed as "not undone" |
+| `undone` | A call that is "not undone" | `COMPENSATED`. The entry is closed |
+
+- 200 with `outcome` `call-settled`, or `already-settled` if this outcome was known before.
+- 404 `call-not-found` if the instance has made no call with this key. 409 `refused-outcome` if another outcome is known, if the call was never made, or if `undone` does not apply. 409 `busy` while the call is being made.
+- **It is final.** A wrong `not-done` makes the next attempt repeat a call that was done.
+- The token is checked again when the outcome is written, so 401 is possible after a long wait. Development headers are not enough: 403.
+- 503 after the outcome was recorded means that not all of it is in the audit trail yet. Send the same request again.
+- `effect.manual_decision` keeps who decided, and the reason. The audit trail has the decision (`effect.manual-resolution-requested`), but not the reason.
+
 **Concurrency.** Every state change goes through `InstanceStore.replace`, which takes the row lock and checks the version. A call decided on a version that has moved gets 409 `stale`, and nothing is overwritten. The reconciler's advisory lock on the instance makes its own repairs exclusive, so a repair that holds the lock makes retry and recover answer 409, and a cancel is re-sent by the reconciler. The idempotency reservation (11.5) makes two identical requests one operation. `InstanceService.start` does not run an instance whose row changed while the engine was being prepared: the start returns the row as the operator left it.
 
 **Isolation.** An operation changes only the instance named in its path. Another tenant's id is 404, and the audit trail records that refusal without revealing the instance.
@@ -871,24 +1039,24 @@ Errors are RFC 9457 problem documents with `correlationId`. The detail is writte
 
 | Status | When | Changes made |
 |---|---|---|
-| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}` | none; not audited, because it names no operation |
-| 401 | No trusted caller (the default) | none; not audited |
+| 400 | A mutating call without an `Idempotency-Key`, or with a key that does not match `[A-Za-z0-9._:-]{1,128}`; an event to set aside without source, ID or reason; a call to settle without key, outcome or reason | none; not audited, because it names no operation |
+| 401 | No trusted caller (the default); `authority-lost` | none; without a caller not audited |
 | 403 | The policy denied the operation | none |
-| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed) | none |
-| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
+| 404 | No instance with this id in the caller's tenant, or a malformed id (not audited when malformed); `event-not-found`, `call-not-found` | none |
+| 409 | `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-taken`, `refused-outcome`, `nothing-retried`, `illegal-transition` | a history row may exist for a retry or recover that could not act (see 11.3); nothing is created for `refused-live-retry` |
 | 422 | A retry of a FAILED instance whose pinned definition the engine does not hold (`refused-definition`) | none; no row is created |
 | 501 | Pause | none |
 | 503 | The policy decision is ERROR; the audit trail cannot record the attempt; or the registry is unavailable (the same key may be repeated) | none for the first two |
 
 ### 11.5 Idempotency
 
-- A mutating call (cancel, retry, recover and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
-- The key identifies one request: its operation and its instance. The same key with another request is 409 `key-reused`.
+- A mutating call (cancel, retry, recover, set-aside-event, resolve-effect and pause) needs an `Idempotency-Key` header. The key is unique per tenant.
+- The key identifies one request: its operation and its instance, for an event also its source, ID and reason, and for a call its key, outcome and reason. The same key with another request is 409 `key-reused`.
 - The key is reserved in `task.operation_request` before the operation runs. A repeat of a completed request returns the stored status and body, and writes an audit event with outcome `replayed`. A repeat while the first call is still running is 409 `in-progress`.
 - A call that is refused or fails releases its reservation, so the key can be used again. A call that completes stores its response and is never changed again.
 - Pause does not store its response, because 501 is not a success.
 - A retry of a FAILED instance derives the new instance's key from this key (section 11.3), so the start is idempotent in the registry itself, not only in the reservation.
-- A crash after the reservation and before the response is stored leaves the row `PENDING`. The key then answers 409 `in-progress` until an operator removes that row. This is an open point (11.9).
+- A crash after the reservation and before the response is stored leaves the row `PENDING`. The key then answers 409 `in-progress` for five minutes. After that a repeat of the same request takes over the reservation and runs the operation again. This does nothing twice, because each operation acts on the state that it finds: the repeat of a cancel finds the cancellation, and the repeat of a retry of a FAILED instance finds the instance that the first call created. The repeat can therefore have another status and outcome than the first call would have had. If the first call is alive after all, it cannot change the stored response of the repeat.
 
 ### 11.6 Audit
 
@@ -896,9 +1064,9 @@ Every attempt writes events through the trail (WP-111), with the operator as act
 
 1. `policy.decision`: written by the policy enforcement point (through the shared audit sink) for every decision, including the recovery rule's decision when it applies. Its version stamps carry the policy id and the policy-set version.
 2. `operation.attempt`: written before any change, with `oa.outcome` `allowed`, `denied` or `error`, and the same stamps. If it cannot be written, the call is 503 and nothing changes.
-3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
+3. `operation.result`: written after the call, with the outcome label: `inspected`, `cancel-requested`, `cancelled`, `already-requested`, `already-terminal` (recorded as `noop-terminal`), `retry-requested`, `retry-created`, `retry-existing`, `recover-requested`, `replayed`, `not-implemented`, `not-found`, `stale`, `busy`, `key-reused`, `in-progress`, `refused-status`, `refused-terminal`, `refused-live-retry`, `refused-definition`, `event-set-aside`, `already-set-aside`, `event-not-found`, `refused-taken`, `call-settled`, `already-settled`, `call-not-found`, `refused-outcome`, `authority-lost`, `authority-unavailable`, `nothing-retried`, `illegal-transition`, `store-unavailable` or `failed`.
 
-Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
+Attributes of the operation events: `oa.tenant`, `oa.instance`, `oa.operation`, `oa.outcome`, `oa.decided-by`, and `oa.correlation` when the request has one. An event to set aside is named by `event.source` and `event.id`, a call to settle by `call.key` and `call.outcome`. The instance is `audit.event.instance_id`, and the type is `event_type`. A failed result event is logged; the attempt event is the record of intent. A failed attempt event refuses the call.
 
 ### 11.7 Operations writes that the history and outbox record
 
@@ -921,7 +1089,6 @@ The history row and its outbox row are written by `InstanceStore.replace`, in on
 - **Pause and resume.** Need checkpoint states that do not exist (WP-201). Pause answers 501; resume is not offered.
 - **Retry from FAILED (issue #23, implemented).** The failed row is not reopened, so the engine instance rule of section 9.9 (items 1 and 6) does not apply to the new instance. The rule of one live retry per failed instance, and the 409 while one is live, are the implementer's choice for the owner to confirm (11.3). Also to confirm: a chain of retries is not bounded by the start attempt limit (11.3).
 - **Cancel of a row with no engine id (issue #24, implemented).** It goes straight to `CANCELLED` (11.3). A row that was left in `CANCEL_REQUESTED` with no engine id before this change is not finished automatically; the reconciler audits it.
-- **Stale idempotency reservations.** A crash leaves a `PENDING` row. There is no expiry and no operator endpoint for it.
 - **The request shape.** `AuthorizationRequest` has no instance field, so the instance id travels as the task id (11.2). The policy docs should name it.
 - **Outbox requeue** is not exposed through the API.
 - **ADR statements.** ADR 0019 says the cancel API returns 202 and that a reconciler moves stuck `CANCEL_REQUESTED` rows. Its amendments 3 and 4 (2026-10-19) now say what a retry of a `FAILED` row and a cancel of a row with no engine id do; its Decision text does not yet. ADR 0021 does not name instance operations among its enforcement points. The ADRs were not edited beyond the status lines of amendments 3 and 4.
@@ -946,10 +1113,11 @@ They do not cover the following, so **T16 is not annotated** (`@Acceptance` is n
 | `PepInstanceOperationTest` (oa-runtime) | Inspect, retry and recover follow the main decision; ERROR refuses them; cancel and pause keep the recovery path; DENY is final |
 | `PolicyDecisionAuditTest` (oa-runtime) | One audit event per decision, with its outcome, recovery flag and policy stamps; an append failure reaches the PEP |
 | `OperationsApiTest` (app-runtime) | Each endpoint with allow, deny, not found, conflict, bad request; history actor; outbox row in the same transaction; attempt and result audit; replay; key reuse; no change to other instances; terminal no-ops |
+| `EffectCallsTest`, `HumanTaskWorkflowTest` (app-runtime) | `progress` of real workflows: the finished step and the next one, a call without an answer, one whose outcome somebody has to look up, a pause between two attempts, an open human task; none of their data; null after the end |
 | `OperationsDegradedTest` (app-runtime) | With no policy snapshot, cancel and pause with `oa.recover` are allowed and recorded as recovery decisions; the other operations are 503 and change nothing |
 | `OperationsConcurrencyTest` (app-runtime) | Eight cancels with distinct keys apply the cancel once; a cancel racing a retry never undoes an accepted cancel; a cancel during the engine prepare stops the start before it runs |
 | `OperationsCallerDefaultsTest` (app-runtime) | Without the trusted headers, scope claims are not read and every operation is 401 with no audit |
-| `RetryAndDirectCancelTest` (app-runtime) | Direct cancel of a `STARTING` row with no engine id (history, outbox, audit, the prepared instance never started); cancel of a row with an engine id still via `CANCEL_REQUESTED`; retry of a FAILED row creates a linked instance with the same tenant, owner, definition, pinned version and input; the links in both directions in inspect; a repeat of the same call and of the derived key starts nothing; one live retry per failed instance (409), and a new one once the first is terminal; retry of any other status is 409 with no row; the operator is the actor of the new instance's first history row |
+| `RetryAndDirectCancelTest` (app-runtime) | Direct cancel of a `STARTING` row with no engine id (history, outbox, audit, the prepared instance never started); cancel of a row with an engine id still via `CANCEL_REQUESTED`; retry of a FAILED row creates a linked instance with the same tenant, owner, definition, pinned version and input; the links in both directions in inspect; a repeat of the same call and of the derived key starts nothing; a repeat after an interrupted call takes over its key after five minutes, only one of several does, and the interrupted call cannot change its response; one live retry per failed instance (409), and a new one once the first is terminal; retry of any other status is 409 with no row; the operator is the actor of the new instance's first history row |
 | `RetryLinkTest` (oa-runtime) | The derived retry key is deterministic, depends on the call and on the failed instance, and fits the key rule; a retry request has its own fingerprint; the link is carried by new rows and kept by a status change |
 | `StateMachineTest` (oa-runtime) | The edge `STARTING -> CANCELLED` exists only while no engine instance id is recorded; no other edge depends on the engine id |
 | `OperationsConcurrencyTest` (app-runtime) | A cancel during the engine prepare is direct (`CANCELLED`), and the prepared instance is never started |
@@ -1033,6 +1201,8 @@ registry/engine changes. Existing identical idempotency keys still return the
 original result to the same owner; another owner receives a conflict. Cancellation writes may still be attempted independently.
 
 `agentic.persistence.commit-timeout` defaults to PT30S (positive, at most PT5M).
+For up to half of this time a checkpoint waits for a database connection. Until it has one, nothing has been written, so a full
+pool or a short outage of the database loses nothing and does not stop the process (`SharedPoolTest`).
 There is no automatic reset or retry using the mutable in-memory workflow
 context. Restore from durable state in a healthy replacement process after
 storage recovers; an uncertain in-flight commit needs that same recovery path.
@@ -1135,17 +1305,75 @@ time for the same type need different names.
 |---|---|
 | `one` | The first event that matches |
 | `any`, without `until` | The one that was received first |
+| `any`, `until` another event | All that were received before that one, in the order of receipt |
+| `any`, `until` a condition holds | All up to the one with which it holds, in the order of receipt |
 | `all`, with different types | One event for each type, in the order of receipt |
 
 A step that listens in another way fails when it begins to wait, because the platform
 could not keep these promises. That is a step
 
-- with `foreach` or `until`,
-- with `all` and two filters for the same type, or with the same filter twice,
+- with `foreach`, whoever sends its events ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)). Use a loop, see below,
+- with `until` and `all`, or an empty list of events,
+- with `all` and two filters for the same type, or with the same filter twice. For three events of one type use `any` with
+  `until: ${ length == 3 }`. If they differ, use parallel steps with different names,
 - with `correlate` that does not say what it expects (`expect`),
 - that waits for events of approved producers together with other events or people,
 - with more than 128 filters,
 - whose name has more than 96 characters, or others than letters, digits and `. _ : -`.
+
+**Collecting events.** ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md))
+
+```yaml
+- readings:
+    listen:
+      to:
+        any:
+          - with: { type: meter.read }
+        until:
+          one:
+            with: { type: day.closed }
+```
+
+The step takes each `meter.read` as it arrives, and goes on when `day.closed` comes. Its output is the list of the
+readings, without the event that ended it. If only `day.closed` comes, the list is empty. The producer sends all of them to
+`POST /instances/{id}/events/readings` and has to be approved for both types. A restart keeps the collection, and so does
+the next run of the step if a run ends by its time limit. A step can collect up to 128 events. If more come before the
+last one, it does not go on, and the log says so; give it a time limit, so that the workflow notices.
+
+Instead of an event, a condition can end the collection:
+
+```yaml
+        until: ${ (map(.value) | add) >= $workflow.input.limit }
+```
+
+It is evaluated after each event, on the list of all that the step has collected so far. The event with which it holds is the
+last one in the output. The condition can use the events, the input and the context of the workflow, but not the time or
+random numbers, because it is evaluated a second time when the step goes on. If it fails, for example because an
+event has other data than it expects, the step does not go on, and the log says so.
+
+**Handling events one by one.** Put the step into a loop:
+
+```yaml
+- readings:
+    listen:
+      to:
+        any:
+          - with: { type: meter.read }
+          - with: { type: day.closed }
+      read: envelope
+- which:
+    switch:
+      - closed: { when: '${ .[0].type == "day.closed" }', then: summary }
+      - read: { then: handle }
+- handle:
+    # what to do with .[0].data
+    then: readings
+- summary:
+    # after the last event
+```
+
+Each round takes the next event, in the order of receipt, after the steps for the one before. Events that come meanwhile
+wait in the inbox. A crash loses none of them, and repeats at most the step that was running.
 
 **Once.** A step takes an event by recording it in the inbox. From then on the event
 belongs to this step, also after a restart, and does not expire any more. The engine's
@@ -1167,6 +1395,14 @@ inbox until their retention ends:
 - the approval of the producer was withdrawn after the receipt. This also holds for an
   event that a step had taken but not used.
 
+**How long the content is kept.** Nothing is removed unless
+`agentic.inbox.retention-sweep-cron` is set. Then the content of an event that no step has
+used goes soon after its retention has ended, and the event itself after
+`agentic.inbox.tombstone-retention` (90 days) more. The content of a used event goes only if
+`agentic.inbox.used-retention` is set, for example to `P30D`: so long after its workflow
+has ended. Before that a crash can make it necessary again. The rest of a used event stays,
+because the record of the step refers to it, so a repeat is still recognized.
+
 **After a restart** the workflow waits again and goes on with the events that its step
 had taken. If the process died while it delivered one, this takes about half a minute,
 until the lease of that attempt has ended.
@@ -1181,10 +1417,14 @@ not go on, for example because its delegation grant has ended.
 is 24 hours by default, also if the time limit of its step is longer. After that it is
 cancelled. An event that a step has taken has 30 days to reach it.
 
-One thread per process delivers the events, one after the other. In a single
-measurement, with the sender, the application and PostgreSQL on one machine with 4 CPUs,
-it delivered 59 events per second to 400 workflows that each waited for one, and 14 to
-33 per second to one workflow that takes them in a loop.
+Each process serves up to 4 workflows at a time, and one workflow in order. With very many
+waiting steps the regular look is less frequent, so that it takes at most a tenth of the
+time.
+
+Two processes, their service and PostgreSQL on one machine with 4 CPUs delivered 400 events
+to 200 workflows in 13 seconds. Half of the events went to the wrong process, and each
+workflow called a service after each event. The computer was the limit, so measure it in
+your own installation.
 
 ### 12.3 Time limits of waiting steps
 
@@ -1208,7 +1448,8 @@ therefore keeps the end of each limit free:
   telling anyone.
 
 So give a waiting step a limit of several seconds at least, better a minute. With one
-second or less it never gets an event. After a restart the time limit starts again.
+second or less it never gets an event. A limit of more than a minute goes on during a
+restart; a shorter one starts again (9.16).
 
 Steps that wait for people keep the whole `agentic.persistence.commit-timeout` free.
 
@@ -1233,6 +1474,7 @@ these: `event.receive.attempt`, then `event.received`, `event.receive.duplicate`
 |---|---|
 | `ExternalEventWorkflowTest` (app-runtime) | Real workflows over HTTP: early, repeated, late, unreadable and foreign events; `one`, `any` and `all`; loops, parallel branches, a function, steps that gave up; a delegation grant that has ended; events that meet a cancellation or a time limit |
 | `ExternalEventRestartTest` (app-runtime) | The application is stopped at five points between the receipt of an event and the next step, and in the middle of 24 more events and 16 starts by events. The next start continues each workflow once, and each of the 16 events has one workflow |
+| `ReplicaEventTest` (app-runtime) | Two processes, 200 workflows and 400 events that reach any of the two. One process is lost, or its connection to the database, in the middle of it. Each workflow gets its own events, and each event is used once |
 | `EventStartWorkflowTest` (app-runtime) | Events start real workflows over HTTP: repeated, changed, at the same time, not approved; an interrupted start; the event and its workflow are stored together or not at all |
 | `EventStartsTest`, `StartRoutesTest` | Every refusal of a start, also when policy, audit or database are not available or the token expires meanwhile; which approvals are accepted |
 | `TakenEventsTest` (app-runtime) | Taking, taking over and giving back an event, also at the same time, against PostgreSQL |
@@ -1302,12 +1544,9 @@ start then (section 13).
 
 ### 12.7 Not built
 
-- `foreach`, `until`, and `all` with several events of the same type.
 - Starting one workflow with several events, choosing the workflow by the data of the
   event, and changing the data before it becomes the input.
-- Resolving an event by hand, with the scope `oa.recover`.
-- Removing the content of used events: only events that no step took are redacted.
-- The compensation part of T13. The scenario stays `planned`.
+- Giving an event to another step or workflow by hand. An operator can only set it aside (11.3).
 
 ## 13. Starts at fixed times
 
@@ -1350,6 +1589,9 @@ with a new name is a new schedule.
 application runs again. The others are not made up for. The log has a warning, and the
 audit record of the start has their number and the first of them. If the application was
 down for a week, the daily report is written once.
+
+**After a restore** the times that the database has lost start nothing, because they may have
+started their workflows before ([backup and restore](backup-and-restore.md)).
 
 **New and changed entries.** The times of a new entry count from the first start of the
 application with it. If an entry is changed, the times since the last check count by the new

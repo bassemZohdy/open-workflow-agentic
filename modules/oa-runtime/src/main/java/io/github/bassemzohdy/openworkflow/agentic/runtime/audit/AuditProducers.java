@@ -66,7 +66,7 @@ public class AuditProducers {
     @Produces
     @Singleton
     public ChainVerifier chainVerifier(DataSource dataSource) {
-        return new ChainVerifier(dataSource);
+        return new ChainVerifier(dataSource, settings.anchorDirectory().map(AuditAnchors::new).orElse(null));
     }
 
     @Produces

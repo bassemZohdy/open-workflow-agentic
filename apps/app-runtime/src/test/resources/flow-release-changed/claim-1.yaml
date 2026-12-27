@@ -1,0 +1,28 @@
+# A mistake: other content under a version that has running workflows. The steps have the same names, and the last one calls another address.
+document:
+  dsl: '1.0.0'
+  namespace: release-test
+  name: claim
+  version: '1.0.0'
+do:
+  - one:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "one" }
+        body: {}
+  - two:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "two" }
+        body: {}
+  - three:
+      call: http
+      with:
+        method: post
+        endpoint:
+          uri: ${ $workflow.input.service + "other" }
+        body: {}

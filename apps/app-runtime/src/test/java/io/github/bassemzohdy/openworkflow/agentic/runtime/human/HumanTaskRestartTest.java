@@ -1,11 +1,13 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.human;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -67,11 +69,23 @@ class HumanTaskRestartTest {
         }
     }
 
-    /** The database works again, and the time of three questions runs out. */
+    /** The database works again, and the time of six questions runs out. */
     private static void betweenTheProcesses(String database, Properties known) throws Exception {
         try (var connection = connect(database); var statement = connection.createStatement()) {
             statement.execute("drop trigger test_refuse on human.wake_stage");
             statement.execute("drop trigger test_refuse on task.instance");
+            statement.execute("drop trigger test_refuse_these on human.wake_stage");
+            String days = "('" + String.join("', '", known.getProperty("day"), known.getProperty("dayYes"),
+                    known.getProperty("dayNo")) + "')";
+            statement.execute("set session_replication_role = replica"); // Without the triggers that protect these times.
+            for (String time : List.of("inbox.delivery set registered_at = registered_at - interval '1 day', "
+                            + "deadline = deadline - interval '1 day' where instance_id in " + days,
+                    "human.task set created_at = created_at - interval '1 day', due_at = due_at - interval '1 day' where instance_id in " + days,
+                    "task.time_limit set ends_at = ends_at - interval '1 day' where workflow_id in "
+                            + "(select engine_instance_id from task.instance where id in " + days + ")")) {
+                assertEquals(3, statement.executeUpdate("update " + time), time);
+            }
+            statement.execute("set session_replication_role = origin");
             boolean open = true;
             while (open) {
                 TimeUnit.MILLISECONDS.sleep(100);

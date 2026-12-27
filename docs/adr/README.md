@@ -46,5 +46,15 @@ Requirement-level decisions (ADR 0001 to 0007) restate decisions D01 to D07 of t
 | [0036](0036-call-services-from-workflow-steps-through-the-effect-ledger.md) | Call services from workflow steps through the effect ledger | Proposed; implemented for `call: http` |
 | [0037](0037-bound-the-calls-to-each-service-and-let-the-others-wait.md) | Bound the calls to each service, and let the others wait | Proposed; implemented for `call: http` and `call: openapi` |
 | [0038](0038-limit-the-requests-of-each-caller-and-tenant.md) | Limit the requests of each caller and tenant | Proposed; implemented |
+| [0039](0039-continue-a-workflow-only-with-the-definition-it-began-with.md) | Continue a workflow only with the definition it began with | Proposed; implemented |
+| [0040](0040-undo-a-call-with-a-step-of-the-workflow.md) | Undo a call with a step of the workflow | Proposed; implemented for `call: http` |
+| [0041](0041-collect-events-until-another-one-comes.md) | Collect events until another one comes | Proposed; implemented for events that end the collection |
+| [0042](0042-only-the-process-that-holds-a-workflow-goes-on-with-it.md) | Only the process that holds a workflow goes on with it | Proposed; implemented |
+| [0043](0043-handle-events-one-by-one-with-a-loop.md) | Handle events one by one with a loop, not with foreach | Proposed; implemented |
+| [0044](0044-treat-calls-as-uncertain-after-a-restore.md) | Treat calls as uncertain after a restore | Proposed; implemented |
+| [0045](0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md) | Keep the heads of the audit chains outside of the database | Proposed; implemented |
+| [0046](0046-run-the-application-without-the-rights-of-the-owner.md) | Run the application without the rights of the owner | Proposed; implemented |
+| [0047](0047-let-operators-settle-the-calls-that-nobody-knows-the-outcome-of.md) | Let operators settle the calls that nobody knows the outcome of | Proposed; implemented |
+| [0048](0048-continue-a-workflow-only-with-the-approvals-of-its-calls.md) | Continue a workflow only with the approvals of its calls | Proposed; implemented |
 
 New decisions: copy the structure of an existing ADR, take the next number, add a row here.

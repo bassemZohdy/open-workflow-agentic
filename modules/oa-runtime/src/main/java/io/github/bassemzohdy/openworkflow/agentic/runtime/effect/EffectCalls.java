@@ -17,8 +17,12 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.port.EffectTarget;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditAppendOnce;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger.EffectBusyException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.JdbcEffectLedger.EffectConflictException;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.OrderlyStop;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.RunningCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepApprovals;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.StepOccurrences;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.opentelemetry.context.Context;
@@ -72,7 +76,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -88,10 +91,13 @@ import org.jboss.logging.Logger;
  * only the key is added, in a header. If the outcome stays unknown, because the connection broke or the process stopped, the
  * call is repeated with the same key for as long as the service promises to recognize it. After that the step waits until
  * somebody has recorded what happened. It never goes on, and never fails, with an unknown outcome.
+ *
+ * <p>A step can be there to undo the call of an earlier one (ADR 0040). It is made only if that call was done, and the ledger
+ * then shows the earlier call as undone.
  */
 @ApplicationScoped
 @Unremovable
-public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
+public class EffectCalls implements WorkflowApplicationBuilderCustomizer, RunningCalls, StepApprovals {
     private static final Logger LOG = Logger.getLogger(EffectCalls.class);
     private static final ObjectMapper JSON = new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
@@ -117,6 +123,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
     private final EffectReplies replies;
     private final StepOccurrences occurrences;
     private final TimeLimitGuard limits;
+    private final OrderlyStop end;
     private final Map<String, Service> services = new ConcurrentHashMap<>();
     /** The header that belongs to the call of a step. */
     private final Map<TaskContext, Header> headers = Collections.synchronizedMap(new WeakHashMap<>());
@@ -125,13 +132,13 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
     }
 
     /** Each approved step has threads of its own, so that a slow service does not hold up the calls to others. */
-    private record Service(ApprovedCalls.Call call, DurableEffects effects, ExecutorService threads) {
+    private record Service(ApprovedCalls.Call call, DurableEffects effects, ThreadPoolExecutor threads) {
     }
 
     @Inject
     public EffectCalls(EffectCallSettings settings, DataSource dataSource, TransactionManager transactions,
                        EffectTelemetry telemetry, MeterRegistry metrics, EffectReplies replies, StepOccurrences occurrences,
-                       TimeLimitGuard limits) {
+                       TimeLimitGuard limits, OrderlyStop end) {
         this.approved = new ApprovedCalls(settings);
         this.dataSource = dataSource;
         this.telemetry = telemetry;
@@ -139,6 +146,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         this.replies = replies;
         this.occurrences = occurrences;
         this.limits = limits;
+        this.end = end;
         var producer = new EffectAuditProducer();
         this.ledger = new JdbcEffectLedger(dataSource, transactions, producer);
         this.history = new EffectAuditHistory(dataSource, transactions, producer,
@@ -156,6 +164,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         replies = null;
         occurrences = null;
         limits = null;
+        end = null;
     }
 
     void check(@Observes StartupEvent starting, @Any Instance<WorkflowDefinition> definitions, FlowHttpConfig clients) {
@@ -184,8 +193,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         try {
             int most = dataSource.isWrapperFor(AgroalDataSource.class) ? dataSource.unwrap(AgroalDataSource.class)
                     .getConfiguration().connectionPoolConfiguration().maxSize() : Integer.MAX_VALUE;
-            if (approved.maxConcurrent() > most / 2) {
-                throw new IllegalArgumentException("the calls of agentic.effects.calls can hold " + approved.maxConcurrent()
+            if (approved.maxConnections() > most / 2) {
+                throw new IllegalArgumentException("the calls of agentic.effects.calls can hold " + approved.maxConnections()
                         + " database connections, more than half of the " + most + " that there are");
             }
         } catch (SQLException unknown) {
@@ -231,6 +240,11 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         return approved(workflow, step).isPresent();
     }
 
+    @Override
+    public Map<String, String> of(String definition, String version) {
+        return approved.of(definition, version);
+    }
+
     /** How many calls the approved steps make at the same time, all together. */
     public int maxConcurrent() {
         return approved.maxConcurrent();
@@ -256,6 +270,11 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                 });
         threads.allowCoreThreadTimeOut(true);
         return new Service(call, effects, threads);
+    }
+
+    @Override
+    public int running() {
+        return services.values().stream().mapToInt(service -> service.threads().getActiveCount()).sum();
     }
 
     @PreDestroy
@@ -292,9 +311,11 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         private final Context trace = Context.current();
         private final CompletableFuture<WorkflowModel> answer = new CompletableFuture<>();
         private EffectCommand command;
+        private EffectKey original; // The call that this one undoes.
         private Throwable failure; // of the latest request
         private boolean asked; // Whether an earlier request can have reached the service.
         private int unknown; // How often the outcome was not known.
+        private long notBefore = System.nanoTime(); // When the service may be asked again.
         private int troubles; // How often in a row the ledger could not be used.
 
         Call(Service service, CallableTask request, WorkflowContext workflow, TaskContext step, WorkflowModel input) {
@@ -320,9 +341,13 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         }
 
         private void goOn() {
+            if (end.isStopping()) {
+                return; // The next process goes on with the step.
+            }
             try {
                 if (limits.isTooLate(step)) {
-                    LOG.infof("%s: its time is over, so nothing more is sent", where());
+                    WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                            () -> LOG.infof("%s: its time is over, so nothing more is sent", where()));
                     return;
                 }
                 Registered registered = registered(workflow.instanceData().id()).orElseThrow(() -> new IllegalArgumentException(
@@ -336,7 +361,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                         }
                     }
                     case "STARTING" -> again(SOON);
-                    default -> LOG.infof("%s: the workflow is %s, so nothing more is sent", where(), registered.status());
+                    default -> WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                            () -> LOG.infof("%s: the workflow is %s, so nothing more is sent", where(), registered.status()));
                 }
             } catch (EffectBusyException busy) {
                 again(SOON); // An earlier attempt of the step still waits for the service.
@@ -348,18 +374,39 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                 fail(refused);
             } catch (RuntimeException trouble) {
                 Duration pause = pause(troubles++, Duration.ofMinutes(1));
-                LOG.warnf(trouble, "%s: the effect ledger cannot be used now, next try in %s", where(), pause);
+                WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                        () -> LOG.warnf(trouble, "%s: the effect ledger cannot be used now, next try in %s", where(), pause));
                 again(pause);
             }
         }
 
         private void call(EffectScope scope) {
+            boolean undoes = service.call().undoes().isPresent();
             if (command == null) {
-                command = command(scope);
+                command = undoes ? undo(scope).orElse(null) : command(scope);
+                if (command == null) {
+                    return;
+                }
             }
-            boolean left = isLeftToSomebody();
-            Effect effect = left ? ledger.find(command.key()).orElseThrow()
-                    : service.effects().executeScoped(scope, command, this, history);
+            Duration rest = Duration.ofNanos(notBefore - System.nanoTime());
+            if (rest.isPositive() && ledger.find(command.key()).orElseThrow().state() == EffectState.INTENDED
+                    && !(undoes && isUndone())) {
+                again(rest.compareTo(POLL) < 0 ? rest : POLL);
+                return;
+            }
+            boolean left = !(undoes && isUndone()) && isLeftToSomebody();
+            Effect effect;
+            if (left) {
+                effect = ledger.find(command.key()).orElseThrow();
+            } else if (undoes) {
+                Effect undone = service.effects().compensateScoped(scope, original, command, this, history);
+                Optional<Effect> own = ledger.find(command.key());
+                // Else somebody has recorded that it was undone in another way.
+                effect = undone.state() == EffectState.COMPENSATED
+                        ? own.filter(done -> done.state() == EffectState.CONFIRMED).orElse(undone) : own.orElseThrow();
+            } else {
+                effect = service.effects().executeScoped(scope, command, this, history);
+            }
             troubles = 0;
             switch (effect.state()) {
                 case CONFIRMED -> replies.find(command.key()).ifPresentOrElse(this::succeed, () -> fail(error(NO_ANSWER,
@@ -369,9 +416,45 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                         : error(NOT_DONE, "The service has not done what the call asked for", effect.detail()));
                 case INTENDED -> {
                     unknown++;
-                    again(left ? POLL : pause(unknown - 1, longestPause()));
+                    Duration pause = left ? POLL : pause(unknown - 1, longestPause());
+                    notBefore = System.nanoTime() + pause.toNanos();
+                    again(pause.compareTo(POLL) < 0 ? pause : POLL); // Somebody can record the outcome during a long pause.
                 }
             }
+        }
+
+        private boolean isUndone() {
+            return ledger.find(original).orElseThrow().state() == EffectState.COMPENSATED;
+        }
+
+        /**
+         * The call that undoes the latest one of the earlier step. Its key depends only on that one, because nothing can be
+         * undone twice. Empty if there is nothing to undo, so that the step is over, or if that is not known yet.
+         */
+        private Optional<EffectCommand> undo(EffectScope scope) {
+            var earlier = approved.undoneBy(service.call());
+            String occurrence = occurrences.of(workflow, step, earlier);
+            Optional<Effect> latest = Optional.empty();
+            int number = 0;
+            for (Optional<Effect> next; ; number++) {
+                next = ledger.find(scope.command(node(earlier.position()), occurrence + "#" + number, "-", "").key());
+                if (next.isEmpty()) {
+                    break;
+                }
+                latest = next;
+            }
+            if (latest.isEmpty() || latest.get().state() == EffectState.FAILED) {
+                WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                        () -> LOG.infof("%s: there is nothing to undo", where()));
+                succeed(input);
+                return Optional.empty();
+            }
+            if (latest.get().state() == EffectState.INTENDED) {
+                again(unknown++ == 0 ? SOON : POLL);
+                return Optional.empty();
+            }
+            original = latest.get().key();
+            return Optional.of(command(scope, occurrence + "#" + (number - 1)));
         }
 
         /**
@@ -380,7 +463,7 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
          */
         private boolean isLeftToSomebody() {
             try (var connection = dataSource.getConnection(); var select = connection.prepareStatement("""
-                    select l.created_at + make_interval(secs => ?) <= clock_timestamp()
+                    select least(l.created_at + make_interval(secs => ?), coalesce(l.replay_until, l.created_at)) <= clock_timestamp()
                            or (select count(*) from effect.event e where e.thread_name = l.thread_name
                                   and e.node_id = l.node_id and e.idempotency_key = l.idempotency_key) > ?
                       from effect.ledger l join effect.manual_resolution m using (thread_name, node_id, idempotency_key)
@@ -411,26 +494,32 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
         }
 
         /**
-         * The key is the same for each repetition. Only if the service has certainly not done anything with it, the next attempt
-         * has another one, because the ledger never changes a known outcome.
+         * The key is the same for each repetition. Only if the service has certainly not done anything with it, or it was undone
+         * by a step of the workflow, the next attempt has another one, because the ledger never changes a known outcome.
          */
         private EffectCommand command(EffectScope scope) {
             String occurrence = occurrences.of(workflow, step);
-            String position = step.position().jsonPointer();
-            String node = position.length() <= EffectKey.MAX_NODE_ID_LENGTH ? position
+            boolean canBeUndone = approved.canBeUndone(service.call());
+            for (int number = 0; ; number++) {
+                EffectCommand next = command(scope, occurrence + "#" + number);
+                EffectState known = ledger.find(next.key()).map(Effect::state).orElse(EffectState.INTENDED);
+                if (known != EffectState.FAILED && !(known == EffectState.COMPENSATED && canBeUndone)) {
+                    return next;
+                }
+            }
+        }
+
+        private static String node(String position) {
+            return position.length() <= EffectKey.MAX_NODE_ID_LENGTH ? position
                     : "sp1-" + CanonicalEncoder.sha256Hex(new CanonicalEncoder("oa.effect.position.v1").text(position).toBytes());
+        }
+
+        private EffectCommand command(EffectScope scope, String run) {
             HTTPArguments with = ((CallHTTP) step.task()).getWith();
             URI address = workflow.definition().resourceLoader().uriSupplier(with.getEndpoint()).apply(workflow, step, input);
             String method = with.getMethod().toUpperCase(Locale.ROOT);
             String target = method + " " + address.getScheme() + "://" + address.getHost() + ":" + address.getPort();
-            String asks = request(method, address, with);
-            for (int failed = 0; ; failed++) {
-                EffectCommand next = scope.command(node, occurrence + "#" + failed, target, asks);
-                Optional<Effect> known = ledger.find(next.key());
-                if (known.isEmpty() || known.get().state() != EffectState.FAILED) {
-                    return next;
-                }
-            }
+            return scope.command(node(step.position().jsonPointer()), run, target, request(method, address, with));
         }
 
         /** What the call asks for, without its headers, because they can hold credentials. Only a hash of it is stored. */
@@ -510,7 +599,8 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
                     failure = reason;
                     return new Reply(Outcome.FAILED, "status " + status);
                 }
-                if (first && isNeverSent(reason)) {
+                // What is recorded as refused cannot be undone any more, so an undo is only repeated.
+                if (first && isNeverSent(reason) && original == null) {
                     failure = reason;
                     return new Reply(Outcome.FAILED, "not sent");
                 }
@@ -520,8 +610,9 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer {
 
         private Reply unknown(Throwable reason) {
             // The text of an error can hold what the service answered, and that does not belong in a log.
-            LOG.warnf("%s: the outcome of the call is not known: %s", where(),
-                    reason instanceof WorkflowException error ? "status " + error.getWorkflowError().status() : reason.getClass().getName());
+            WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                    () -> LOG.warnf("%s: the outcome of the call is not known: %s", where(),
+                            reason instanceof WorkflowException error ? "status " + error.getWorkflowError().status() : reason.getClass().getName()));
             return new Reply(Outcome.UNKNOWN, null);
         }
 

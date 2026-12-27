@@ -120,4 +120,21 @@ public interface WorkflowEngine {
     default boolean end(DefinitionRef definition, String engineInstanceId) {
         return false;
     }
+
+    /**
+     * Restores an instance from the records of the engine, as at the start of the process, for a workflow that this process
+     * has taken over from another one (WP-109). {@link #startRestored} starts it.
+     *
+     * @return false if the engine holds no definition or no records of it, or cannot go on with them
+     */
+    default boolean restore(DefinitionRef definition, String engineInstanceId) {
+        return false;
+    }
+
+    /**
+     * Stops an instance that another process goes on with now (WP-109). Its steps end here, and nothing is recorded or
+     * reported about it. This takes effect asynchronously.
+     */
+    default void abandon(DefinitionRef definition, String engineInstanceId) {
+    }
 }

@@ -2,12 +2,20 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.api.problem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.bassemzohdy.openworkflow.agentic.contracts.api.ProblemDetail;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import jakarta.ws.rs.NotFoundException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 
 class ProblemDetailMapperTest {
@@ -18,6 +26,39 @@ class ProblemDetailMapperTest {
         assertEquals(404, problem.status());
         assertEquals("Not Found", problem.title());
         assertEquals("no such path", problem.detail());
+    }
+
+    /** Under load there can be hundreds of refused requests in a second. */
+    @Test
+    void whatTheApplicationRefusesOnPurposeIsLoggedInOneLine() {
+        List<LogRecord> lines = new ArrayList<>();
+        var handler = new Handler() {
+            @Override
+            public void publish(LogRecord line) {
+                lines.add(line);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger logger = Logger.getLogger(ProblemDetailMapper.class.getName());
+        logger.addHandler(handler);
+        try {
+            assertEquals(503, new ProblemDetailMapper().toResponse(new ProblemException(503, "too much to do")).getStatus());
+            assertEquals(500, new ProblemDetailMapper().toResponse(new IllegalStateException("a fault")).getStatus());
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(2, lines.size());
+        assertNull(lines.get(0).getThrown());
+        assertEquals(Level.WARNING, lines.get(0).getLevel());
+        assertTrue(lines.get(0).getMessage().contains("too much to do"), lines.get(0).getMessage());
+        assertNotNull(lines.get(1).getThrown(), "a fault needs its stack trace");
     }
 
     @Test

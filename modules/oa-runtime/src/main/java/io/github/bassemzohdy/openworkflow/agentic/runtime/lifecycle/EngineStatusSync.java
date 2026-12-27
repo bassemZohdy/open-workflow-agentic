@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.jboss.logging.Logger;
 
 /**
@@ -46,13 +47,27 @@ public class EngineStatusSync {
     private final RegistryScan scan;
     private final LifecycleSettings settings;
     private final Clock clock;
+    private final Holders holders;
+    private final UUID process;
 
     @Inject
+    public EngineStatusSync(InstanceStore store, RegistryScan scan, LifecycleSettings settings, WorkflowHolders holders) {
+        this(store, scan, settings, Clock.systemUTC(), holders, holders.id());
+    }
+
+    /** Without records of which process holds a workflow. */
     public EngineStatusSync(InstanceStore store, RegistryScan scan, LifecycleSettings settings) {
         this(store, scan, settings, Clock.systemUTC());
     }
 
     public EngineStatusSync(InstanceStore store, RegistryScan scan, LifecycleSettings settings, Clock clock) {
+        this(store, scan, settings, clock, Holders.unrecorded(false), null);
+    }
+
+    private EngineStatusSync(InstanceStore store, RegistryScan scan, LifecycleSettings settings, Clock clock, Holders holders,
+                             UUID process) {
+        this.holders = holders;
+        this.process = process;
         this.store = Objects.requireNonNull(store, "store");
         this.scan = Objects.requireNonNull(scan, "scan");
         this.settings = Objects.requireNonNull(settings, "settings");
@@ -110,6 +125,11 @@ public class EngineStatusSync {
                     && row.status() == InstanceStatus.CANCEL_REQUESTED) {
                 return attempt == 0 ? Result.UNCHANGED : Result.CHANGED;
             }
+            if (!holders.lost(Set.of(engineInstanceId)).isEmpty()) {
+                // What the engine of this process says about it no longer counts.
+                LOG.debugf("another process holds instance %s; engine status %s is not applied", row.id(), status);
+                return Result.UNCHANGED;
+            }
             List<InstanceStatus> steps = steps(row.status(), status);
             if (steps.isEmpty()) {
                 return attempt == 0 ? Result.UNCHANGED : Result.CHANGED;
@@ -126,7 +146,8 @@ public class EngineStatusSync {
             } catch (IllegalTransitionException impossible) {
                 // The plan came from the state machine, so this is a row that changed under us into a state
                 // the report does not reach. The next report or poll decides; nothing is forced.
-                LOG.warnf("engine status %s not applied to %s: %s", status, row.id(), impossible.getMessage());
+                WorkflowLog.about(row.id(), null,
+                        () -> LOG.warnf("engine status %s not applied to %s: %s", status, row.id(), impossible.getMessage()));
                 return Result.UNCHANGED;
             }
         }
@@ -136,11 +157,15 @@ public class EngineStatusSync {
 
     private InstanceRecord advance(InstanceRecord current, InstanceStatus next, EngineStatus engine, String source) {
         Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
-        Instant deadline = next == InstanceStatus.WAITING ? now.plus(settings.waitDeadline) : null;
+        Instant deadline = null;
+        if (next == InstanceStatus.WAITING) { // A "wait" is no wait for somebody. The limit counts from its end.
+            Instant pauseEnd = scan.pauseEnd(current.engineInstanceId()).orElse(now);
+            deadline = (pauseEnd.isAfter(now) ? pauseEnd : now).plus(settings.waitDeadline);
+        }
         InstanceRecord successor = current.successor(now, next, current.engineInstanceId(),
                 current.startAttempts(), current.lastError(), deadline);
         return store.replace(successor, current.version(), "engine." + source + "." + engine.name(),
-                InstanceService.RUNTIME_ACTOR);
+                InstanceService.RUNTIME_ACTOR, process);
     }
 
     private static List<InstanceStatus> toTerminal(InstanceStatus current, InstanceStatus terminal) {

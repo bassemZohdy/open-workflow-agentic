@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
 
 @QuarkusTest
 class JdbcEventInboxTest {
@@ -213,6 +214,28 @@ class JdbcEventInboxTest {
     }
 
     @Test
+    void anEventThatAStepHasUsedKeepsItsContentUntilItsWorkflowHasEndedForLongEnough() {
+        InstanceRecord row = instance(true);
+        InboxMessage used = message(row, "used", "wait:1");
+        InboxMessage unused = message(row, "unused", "wait:2");
+        receive(used);
+        receive(unused);
+        inbox.match(row.tenant(), row.id(), "wait:1", used.type());
+        Duration month = Duration.ofDays(30);
+        later(Duration.ofDays(40)).redactUsed(month, 10_000);
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "used"), "the workflow is still waiting");
+
+        move(move(row, InstanceStatus.RUNNING, null), InstanceStatus.COMPLETED, null);
+        later(Duration.ofDays(29)).redactUsed(month, 10_000);
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "used"), "it has ended 29 days ago");
+        later(Duration.ofDays(31)).redactUsed(month, 10_000);
+        assertEquals(JdbcEventInbox.REDACTED_DATA, payload(row.tenant(), "used"));
+        assertEquals("{\"ok\":true}", payload(row.tenant(), "unused"), "the other rule is for this one");
+        assertFalse(receive(used).created(), "the event is still known");
+        assertEquals(2, messages(row.tenant()));
+    }
+
+    @Test
     void redactionHonoursTheGraceIsBoundedAndIdempotent() {
         InstanceRecord row = instance(true);
         for (int i = 0; i < 4; i++) receive(message(row, "grace-" + i, "wait:" + i));
@@ -404,14 +427,12 @@ class JdbcEventInboxTest {
                 s.setString(1, row.tenant()); s.setString(2, row.id().value()); assertEquals(1, s.executeUpdate());
             }
             String marker = "inbox-race-" + UUID.randomUUID();
-            DataSource tagged = (DataSource) java.lang.reflect.Proxy.newProxyInstance(DataSource.class.getClassLoader(),
-                    new Class<?>[]{DataSource.class}, (proxy, method, args) -> {
-                        try {
-                            Object value = method.invoke(dataSource, args);
-                            if (value instanceof Connection connection) connection.setClientInfo("ApplicationName", marker);
-                            return value;
-                        } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
-                    });
+            // Not from the pool: other tests would get the connection with this name.
+            PGSimpleDataSource tagged = new PGSimpleDataSource();
+            tagged.setUrl(c.getMetaData().getURL());
+            tagged.setUser(System.getenv().getOrDefault("DB_USER", "postgres"));
+            tagged.setPassword(System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
+            tagged.setApplicationName(marker);
             var result = worker.submit(() -> new JdbcEventInbox(tagged).match(row.tenant(), row.id(), "wait:1", event.type()));
             try {
                 // Observe actual PostgreSQL lock contention, not just executor scheduling.
