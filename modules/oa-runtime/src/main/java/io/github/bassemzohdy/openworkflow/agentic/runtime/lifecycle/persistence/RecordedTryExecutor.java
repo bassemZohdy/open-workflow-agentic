@@ -269,9 +269,14 @@ final class RecordedTryExecutor extends RegularTaskExecutor<TryTask> {
     }
 
     private CompletableFuture<WorkflowModel> attemptAt(Instant time, WorkflowContext workflow, TaskContext step) {
-        long delay = Math.max(0, Duration.between(Instant.now(), time).toMillis());
+        long delay = millisUntil(time, Instant.now());
         return CompletableFuture.supplyAsync(() -> attempt(workflow, step, step.rawOutput()),
                 CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, executor(workflow))).thenCompose(end -> end);
+    }
+
+    /** Rounded up, because an attempt must not begin before its time. */
+    static long millisUntil(Instant time, Instant now) {
+        return Math.max(0, Duration.between(now, time).plusNanos(999_999).toMillis());
     }
 
     private CompletableFuture<WorkflowModel> end(TaskContext step) {

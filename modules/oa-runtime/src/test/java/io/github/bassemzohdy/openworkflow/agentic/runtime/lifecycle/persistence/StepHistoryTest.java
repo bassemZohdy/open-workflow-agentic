@@ -1048,6 +1048,13 @@ class StepHistoryTest {
         assertTrue(took < 10_000);
     }
 
+    @ParameterizedTest
+    @CsvSource({"700000000, 700", "699000001, 700", "1, 1", "0, 0", "-1, 0", "-60000000000, 0"})
+    void anAttemptNeverBeginsBeforeItsTime(long nanos, long millis) {
+        Instant now = Instant.parse("2026-01-01T00:00:00.123456789Z");
+        assertEquals(millis, RecordedTryExecutor.millisUntil(now.plusNanos(nanos), now));
+    }
+
     /** With a restart in each delay and in each handling, there are still two attempts. */
     @Test
     void attemptsBeforeARestartCount() throws Exception {
