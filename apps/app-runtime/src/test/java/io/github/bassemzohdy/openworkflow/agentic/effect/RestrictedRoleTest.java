@@ -176,7 +176,7 @@ class RestrictedRoleTest extends EffectSupport {
                                 where schemaname in ('task', 'audit', 'human', 'inbox', 'identity', 'effect', 'public')) tables
                  where not has_table_privilege(t, 'insert') order by t"""), "what the application can only read");
         assertEquals(List.of("audit.payload_blob", "effect.reply", "identity.token_use", "inbox.message", "inbox.signal",
-                "task.handled_failure", "task.operation_request", "task.running_definition", "task.runtime_process", "task.schedule",
+                "task.handled_failure", "task.operation_request", "task.pause", "task.running_definition", "task.runtime_process", "task.schedule",
                 "task.step_place", "task.task_view"), list("""
                 select t from (select schemaname || '.' || tablename t from pg_tables
                                 where schemaname in ('task', 'audit', 'human', 'inbox', 'identity', 'effect')) tables

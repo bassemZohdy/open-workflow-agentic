@@ -91,6 +91,13 @@ public class RegistryScan {
         }, rs -> new StaleRef(rs.getString("id"), rs.getString("tenant"), rs.getTimestamp("updated_at").toInstant()));
     }
 
+    /** When the last {@code wait} step ends that the workflow is in now. */
+    public Optional<Instant> pauseEnd(String engineInstanceId) {
+        return query("select max(ends_at) as ends_at from task.pause where workflow_id = ? having max(ends_at) is not null",
+                statement -> statement.setString(1, engineInstanceId), rs -> rs.getTimestamp("ends_at").toInstant())
+                .stream().findFirst();
+    }
+
     /** Waiting rows whose wait deadline has been reached at {@code now} (ADR 0019, Deadlines). */
     public List<Ref> waitsPastDeadline(Instant now, int limit) {
         return query("""

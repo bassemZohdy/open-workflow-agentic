@@ -157,7 +157,11 @@ public class EngineStatusSync {
 
     private InstanceRecord advance(InstanceRecord current, InstanceStatus next, EngineStatus engine, String source) {
         Instant now = Instant.now(clock).truncatedTo(ChronoUnit.MICROS);
-        Instant deadline = next == InstanceStatus.WAITING ? now.plus(settings.waitDeadline) : null;
+        Instant deadline = null;
+        if (next == InstanceStatus.WAITING) { // A "wait" is no wait for somebody. The limit counts from its end.
+            Instant pauseEnd = scan.pauseEnd(current.engineInstanceId()).orElse(now);
+            deadline = (pauseEnd.isAfter(now) ? pauseEnd : now).plus(settings.waitDeadline);
+        }
         InstanceRecord successor = current.successor(now, next, current.engineInstanceId(),
                 current.startAttempts(), current.lastError(), deadline);
         return store.replace(successor, current.version(), "engine." + source + "." + engine.name(),

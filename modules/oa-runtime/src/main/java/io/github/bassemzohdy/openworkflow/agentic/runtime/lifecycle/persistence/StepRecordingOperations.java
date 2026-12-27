@@ -23,6 +23,7 @@ import io.quarkiverse.flow.persistence.jpa.TaskInfoKey;
 import io.quarkiverse.flow.persistence.jpa.WorkflowInstanceEntity;
 import io.quarkiverse.flow.persistence.jpa.WorkflowInstanceKey;
 import io.quarkus.narayana.jta.QuarkusTransaction;
+import io.serverlessworkflow.api.types.WaitTask;
 import io.serverlessworkflow.impl.TaskContext;
 import io.serverlessworkflow.impl.TaskContextData;
 import io.serverlessworkflow.impl.WorkflowContextData;
@@ -62,7 +63,7 @@ import org.jboss.logging.Logger;
  * {@link StepHistory}.
  *
  * <p>It also records each failure that a workflow handles ({@code task.handled_failure}, V77_19), see
- * {@link RecordedTryExecutor}.
+ * {@link RecordedTryExecutor}, and when each {@code wait} ends ({@code task.pause}, V77_28), see {@link RecordedWaitExecutor}.
  *
  * <p>The pinned module cannot do three things that a workflow with a loop or a retry needs:
  * <ul>
@@ -162,6 +163,9 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         }
         super.writeCompletedTask(workflow, task);
         writePlace(workflow, task);
+        if (task.task() instanceof WaitTask) {
+            deletePause(workflow, task);
+        }
     }
 
     @Override
@@ -170,9 +174,10 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
         try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
                 with failures as (delete from task.handled_failure where application_id = ? and workflow_id = ?),
                      replies as (delete from effect.reply where application_id = ? and workflow_id = ?),
-                     definition as (delete from task.running_definition where application_id = ? and workflow_id = ?)
+                     definition as (delete from task.running_definition where application_id = ? and workflow_id = ?),
+                     pauses as (delete from task.pause where application_id = ? and workflow_id = ?)
                 delete from task.step_place where application_id = ? and workflow_id = ?""")) {
-            for (int i = 0; i < 8; i += 2) {
+            for (int i = 0; i < 10; i += 2) {
                 s.setString(i + 1, workflow.definition().application().id());
                 s.setString(i + 2, workflow.instanceData().id());
             }
@@ -208,6 +213,48 @@ public abstract class StepRecordingOperations extends JpaInstanceOperations {
             throw new StoreUnavailableException("the handled failures of workflows are unavailable", unavailable);
         } catch (JsonProcessingException impossible) {
             throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * The first record of a run stays, because after a restart the same run begins again. A workflow without records, as the
+     * configuration can have it, gets none here either.
+     *
+     * @return when the pause ends
+     */
+    public Instant writePause(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement("""
+                insert into task.pause as known (application_id, workflow_id, position, around, ends_at)
+                select applicationid, instanceid, ?, ?::jsonb, ? from public.workflowinstanceentity
+                 where applicationid = ? and instanceid = ?
+                on conflict (application_id, workflow_id, position) do update set around = excluded.around,
+                   ends_at = case when known.around = excluded.around then known.ends_at else excluded.ends_at end
+                returning ends_at""")) {
+            s.setString(1, pause.position().jsonPointer());
+            s.setString(2, JSON.writeValueAsString(StepHistory.around((TaskContext) pause)));
+            s.setObject(3, end.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+            s.setString(4, workflow.definition().application().id());
+            s.setString(5, workflow.instanceData().id());
+            try (var r = s.executeQuery()) {
+                return r.next() ? r.getObject(1, OffsetDateTime.class).toInstant() : end;
+            }
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the pauses of workflows are unavailable", unavailable);
+        } catch (JsonProcessingException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** The next run of the step, in the same list, begins a new one. */
+    private void deletePause(WorkflowContextData workflow, TaskContextData pause) {
+        try (var c = dataSource.getConnection(); var s = c.prepareStatement(
+                "delete from task.pause where application_id = ? and workflow_id = ? and position = ?")) {
+            s.setString(1, workflow.definition().application().id());
+            s.setString(2, workflow.instanceData().id());
+            s.setString(3, pause.position().jsonPointer());
+            s.executeUpdate();
+        } catch (SQLException unavailable) {
+            throw new StoreUnavailableException("the pauses of workflows are unavailable", unavailable);
         }
     }
 

@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.TimeLimitGuard;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CheckpointingWriter;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.EngineStateWriter;
-import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.FailureRecords;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.EngineRecords;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RecordedTries;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
@@ -27,6 +27,7 @@ import java.lang.reflect.Proxy;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +73,7 @@ class RepeatedStepsRestoreTest {
          */
         Process(String id, Workflow workflow, int crashAfter, String crashAt, boolean guarded) {
             var crashing = (PersistenceInstanceWriter) Proxy.newProxyInstance(getClass().getClassLoader(),
-                    new Class<?>[] {PersistenceInstanceWriter.class, FailureRecords.class}, (proxy, method, arguments) -> {
+                    new Class<?>[] {PersistenceInstanceWriter.class, EngineRecords.class}, (proxy, method, arguments) -> {
                         switch (method.getName()) {
                             case "completed": // The records stay, so that the test can compare them.
                                 return CompletableFuture.completedFuture(null);
@@ -265,6 +266,77 @@ class RepeatedStepsRestoreTest {
             assertEquals(null, process.run(instance));
             assertEquals(1, update("update task.handled_failure set attempt = attempt where workflow_id = ? and attempt = 0 "
                     + "and next_attempt_at is not null", instance.id()));
+        }
+    }
+
+    /**
+     * Each pause takes an hour, and the hour passes while no process runs. The next process does not begin it again, but the
+     * next run of the same step takes its full time.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "- each: { for: { each: item, in: '${ [1, 2] }' }, do: [ pause: { wait: PT1H }, note: { set: { path: '${ .path + \"n\" }' } } ] }",
+            """
+              - pause: { wait: PT1H }
+                - note: { set: { path: '${ .path + "n" }' } }
+                - decide: { switch: [ again: { when: '${ .path == "n" }', then: pause }, done: { then: end } ] }""",
+            "- both: { fork: { branches: [ one: { do: [ pause: { wait: PT1H }, again: { wait: PT1H } ] }, two: { set: { a: 1 } } ] } }\n"
+                    + "  - note: { set: { path: nn } }"})
+    void aPauseGoesOnAfterARestart(String steps) throws Exception {
+        Workflow workflow = WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: pausing, version: '1.0.0' }
+                do:
+                  %s
+                """.formatted(steps.strip().replaceAll("\n +", "\n  ")), WorkflowFormat.YAML);
+        String application = newApplication();
+        String id = null;
+        for (int pause = 0; pause <= 2; pause++) {
+            try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+                var instance = id == null ? process.definition.instance(Map.of("path", ""))
+                        : reader.find(process.definition, id).orElseThrow();
+                id = instance.id();
+                if (pause == 2) {
+                    assertEquals("nn", process.run(instance));
+                    break;
+                }
+                instance.start();
+                untilPaused(id, Instant.now().plus(Duration.ofMinutes(59)));
+            }
+            // A stop during the same pause does not change its end.
+            assertEquals(1, update("update task.pause set ends_at = ends_at - interval '30 minutes' where workflow_id = ?", id));
+            try (var process = new Process(application, workflow, Integer.MAX_VALUE, null, true)) {
+                reader.find(process.definition, id).orElseThrow().start();
+                Thread.sleep(500);
+            }
+            assertEquals(1, update("update task.pause set ends_at = ends_at - interval '30 minutes' where workflow_id = ? "
+                    + "and ends_at < clock_timestamp() + interval '31 minutes'", id));
+        }
+        assertEquals(0, update("update task.pause set ends_at = ends_at where workflow_id = ?", id));
+    }
+
+    private void untilPaused(String workflow, Instant after) throws Exception {
+        for (long end = System.nanoTime() + 10_000_000_000L; update("update task.pause set ends_at = ends_at "
+                + "where workflow_id = ? and ends_at > ?::timestamptz", workflow, after.toString()) == 0; Thread.sleep(20)) {
+            assertTrue(System.nanoTime() < end, "no pause that ends after " + after);
+        }
+    }
+
+    /** The first attempt left its record, because it did not complete. */
+    @Test
+    void theNextAttemptBeginsItsOwnPause() throws Exception {
+        Workflow workflow = WorkflowReader.readWorkflowFromString("""
+                document: { dsl: '1.0.0', namespace: agentic-test, name: impatient, version: '1.0.0' }
+                do:
+                  - ask:
+                      try: [ group: { do: [ pause: { wait: PT1H } ], timeout: { after: { milliseconds: 1500 } } } ]
+                      catch: { retry: { delay: { milliseconds: 1 }, limit: { attempt: { count: 5 } } } }
+                """, WorkflowFormat.YAML);
+        try (var process = new Process(newApplication(), workflow, Integer.MAX_VALUE, null, true)) {
+            var instance = process.definition.instance(Map.of());
+            instance.start();
+            untilPaused(instance.id(), Instant.now());
+            untilPaused(instance.id(), Instant.now().plus(Duration.ofHours(1))); // Later than the first one can end.
+            instance.cancel();
         }
     }
 

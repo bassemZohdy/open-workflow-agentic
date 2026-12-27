@@ -316,6 +316,7 @@ public class InstanceInspection {
             humanTasks(connection, tenant, instanceId, open);
             serviceCalls(connection, tenant, instanceId, open);
             nextAttempts(connection, engineInstanceId, open);
+            pauses(connection, engineInstanceId, open);
             out.put("open", open);
             return out;
         });
@@ -366,6 +367,25 @@ public class InstanceInspection {
                     Map<String, Object> item = open("service call", rs.getString("node_id"), rs.getTimestamp("created_at"));
                     item.put("target", rs.getString("target"));
                     item.put("unknownSince", text(instant(rs.getTimestamp("first_seen"))));
+                    open.add(item);
+                }
+            }
+        }
+    }
+
+    /** Steps that wait for a time. */
+    private static void pauses(Connection connection, String engineInstanceId, List<Map<String, Object>> open)
+            throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement("""
+                select position, ends_at from task.pause where workflow_id = ? and ends_at > clock_timestamp()
+                 order by 2, 1 limit ?
+                """)) {
+            select.setString(1, engineInstanceId);
+            select.setInt(2, MAX_STEPS);
+            try (ResultSet rs = select.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> item = open("pause", rs.getString("position"), null);
+                    item.put("until", text(instant(rs.getTimestamp("ends_at"))));
                     open.add(item);
                 }
             }

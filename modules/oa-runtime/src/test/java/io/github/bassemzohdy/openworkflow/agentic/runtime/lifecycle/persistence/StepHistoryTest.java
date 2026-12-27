@@ -693,7 +693,7 @@ class StepHistoryTest {
     }
 
     /** Records steps as the JPA writer does, and stops answering after a number of checkpoints, as a dead process does. */
-    private static final class Recorder implements PersistenceInstanceWriter, FailureRecords {
+    private static final class Recorder implements PersistenceInstanceWriter, EngineRecords {
         private final List<Step> steps;
         private final List<Failure> failures;
         private final boolean older; // An earlier version did not record failures.
@@ -737,6 +737,12 @@ class StepHistoryTest {
             failures.add(new Failure(position, task.iteration(), attempt, StepHistory.around(task), error, next,
                     known == null ? ++order : known.order()));
             return done();
+        }
+
+        /** RepeatedStepsRestoreTest checks the records of pauses. */
+        @Override
+        public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+            return CompletableFuture.completedFuture(end);
         }
 
         private synchronized Records left() {

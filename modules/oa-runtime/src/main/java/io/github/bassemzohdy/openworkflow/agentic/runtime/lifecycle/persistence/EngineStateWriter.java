@@ -20,6 +20,7 @@ import jakarta.transaction.Transactional;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.jboss.logging.Logger;
@@ -34,7 +35,7 @@ import org.jboss.logging.Logger;
  */
 @ApplicationScoped
 @Typed(EngineStateWriter.class)
-public class EngineStateWriter extends JpaInstanceWriter implements FailureRecords {
+public class EngineStateWriter extends JpaInstanceWriter implements EngineRecords {
 
     private static final Logger LOG = Logger.getLogger(EngineStateWriter.class);
 
@@ -108,6 +109,13 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
     public CompletableFuture<Void> failureHandled(WorkflowContextData workflow, TaskContextData attempted, int attempt,
                                                   WorkflowError error, Instant nextAttempt) {
         return doTransaction(__ -> records.writeHandledFailure(workflow, attempted, attempt, error, nextAttempt), workflow);
+    }
+
+    @Override
+    public CompletableFuture<Instant> pauseBegins(WorkflowContextData workflow, TaskContextData pause, Instant end) {
+        var recorded = new AtomicReference<Instant>();
+        return doTransaction(__ -> recorded.set(records.writePause(workflow, pause, end)), workflow)
+                .thenApply(__ -> recorded.get());
     }
 
     /** The data source hands out the connection of the transaction in progress. */

@@ -304,7 +304,7 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.start-max-attempts` | `3` | Engine start attempts before `FAILED`. Every repeated start after a crash counts, too |
 | `agentic.reconciler.start-backoff` | `PT5S` | Wait after the first failed attempt; doubles per attempt |
 | `agentic.reconciler.cancel-reissue-after` | `PT30S` | A `CANCEL_REQUESTED` row is sent to the engine again after this time |
-| `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it |
+| `agentic.reconciler.wait-deadline` | `PT24H` | Wait given to a `WAITING` instance when the observer records it. During a `wait` step it counts from the end of that step |
 | `agentic.reconciler.max-lifetime` | unset (no limit) | If a definition limits the whole workflow, the shorter limit counts (9.17). Maximum age from creation for `RUNNING` or `WAITING` instances; minimum one microsecond. New instances started with a limit retain an immutable absolute deadline, rounded down to database precision. A later tighter setting applies too, but a larger or removed setting cannot extend that original deadline. After the effective deadline, the reconciler requests cancellation or applies the missing-engine rule below (repair kind `lifetime`). |
 | `agentic.reconciler.starting-lifetime-enabled` | `false` | Enable lifetime expiry for `STARTING` only after every start writer is upgraded to use the same instance advisory lock. An expired start with no engine id is cancelled; with an engine id, cancellation is requested even if this replica cannot see it. |
 | `agentic.reconciler.multi-replica` | `false` | Whether several processes run at the same time on this database (9.22). Set it in all of them. Without it, a process that starts replaces all others |
@@ -503,7 +503,7 @@ A named client (`quarkus.flow.http.client.named.<name>`) has settings of its own
 1. **Two nodes may restore one live instance.** A node that restarts restores every instance in the Flow tables, including one another node is still running. The reconciler's locks do not prevent this. The fix is a lease held by the running node, which is WP-109 (failover). Single-node resume is the only case verified.
 2. **Unregistered engine instances are reported, not cancelled.** An engine instance carries no tenant or idempotency key, so cancelling it by its input could cancel another tenant's identical request.
 3. **The end of a workflow of an earlier version can stay unknown.** A version before V77.15 did not record how the engine ended a workflow. If it started the workflow and the engine no longer holds it, the registry keeps the row and audits it. So does a waiting or running workflow that the engine could not restore (9.13), until its deadline or a cancellation.
-4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
+4. **Deadlines use the platform default.** `agentic.reconciler.wait-deadline` is recorded when the observer sees WAITING. It does not look at the time limits in the definition, only at the end of a `wait` step. If a parallel branch waited for somebody before the `wait` began, the deadline of that branch counts. Flow enforces those of the steps, counted anew after a restart. For the one of the whole workflow see 9.17. The default missing-engine rule sets the row `FAILED` if the engine recorded no other end. For a workflow of a version before V77.15 it assumes that the instance did not complete unobserved. Multi-replica mode preserves an unconfirmed cancellation instead.
 5. **Agent runs are decided, not restarted.** `AgentRunPolicy` is the rule. There is no `agent_task` insert path, no lease writer and no restarter yet (WP-201). The rule is not exercised against rows.
 6. **An interrupted start is not always repeated.** For a workflow that a version before V77.17 prepared, a crash between the engine id and the first record still ends the workflow or leaves its row `RUNNING` (9.15).
 7. **The unregistered-instance report can name an instance that was just prepared** and is not yet recorded. It is an audit row, not an action.
@@ -558,6 +558,7 @@ After a restart:
 
 - No completed step runs again. The step that was running runs again and keeps its number, which is part of the identity of its waits and calls.
 - A loop goes on in its pass, and a retried `try` in its attempt.
+- A `wait` ends when it would have ended without the restart (V77.28, `task.pause`). Its end is recorded before it begins. If it passed meanwhile, the workflow goes on at once. `RecordedWaitExecutor` runs each `wait` for this. A `wait` that began before the upgrade has no record and begins again once.
 - A failure that the workflow handled stays a failure (V77.19, `task.handled_failure`; [ADR 0035](adr/0035-record-a-failure-before-the-workflow-handles-it.md)). It is recorded before the first step of the `catch` starts, and the time of the next attempt before the delay. So the failed step does not run again, the handling goes on where it was, `retry` counts all attempts, and only the rest of the delay is left. `RecordedTryExecutor` runs each `try` for this. It also gives the error the name `error` if `catch.as` is missing, as the DSL says.
 - Parallel branches first return to their places one after another. Only then does the next step run. So a condition around a running step sees the context of its own time.
 - A suspended workflow stays suspended. The metadata of the workflow is kept.
@@ -847,6 +848,10 @@ Limits:
 - New requests are still accepted while the process waits. What they start is recorded or goes on in the next process. Take the process out of the load balancer first.
 - `quarkus.shutdown.delay-enabled=true` is needed when the application is built. Without it nothing of this happens.
 
+**The first upgrade from a version before V77.28.** The old version does not have this yet, and a new one cannot add it. Either stop it when no workflow waits for a service, or kill it (`SIGKILL`) instead of stopping it: then all workflows go on, and calls without an answer are made again. Never let it run beside the new one. It does not know that others can hold workflows, so both would make the same calls, and events could be lost for the workflows of the old one. Nothing detects this.
+
+This was tried once with the packaged application of `c4e1bdb` and this version, on one database, with seven workflows: two waiting for a service, one of them in a loop, and one each for a call through the effect ledger, a person, two events, a `wait` and the delay of a retry. After `SIGKILL` all seven completed. After a normal stop of the old version the two that waited for a service had failed. From this version to itself all seven completed after a normal stop, too.
+
 Tests: `LifecycleRecoveryIT.aNormalStopFailsNoWorkflow` stops the packaged application while two services have not answered, and fails without the build setting. `OrderlyStopTest` checks the order.
 
 ## 10. Outbox and projection (WP-105b)
@@ -952,6 +957,7 @@ Inspect returns the registry row, the full history, the task view row (`taskView
 | `human task` | `since`, `humanTask`, `status`, `until` | A person has not answered yet |
 | `service call` | `since`, `target`, `unknownSince` | The outcome of a call through the effect ledger is not known. With `unknownSince` it is in the queue for unknown outcomes. After a time limit the workflow can have gone on while the outcome stays open |
 | `next attempt` | `until` | The step has failed and is repeated at that time |
+| `pause` | `until` | A `wait` step ends at that time |
 
 A place longer than 128 characters is a hash (`sp1-…`) in a `service call`. A step that waits for an event, and a call that does not go through the effect ledger, are not in `open`, because only the memory of the process that runs the workflow knows of them. The `next` of the latest finished steps leads to them. What the steps work with is never shown.
 

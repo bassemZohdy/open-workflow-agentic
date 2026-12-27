@@ -10,7 +10,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.ServiceLoader;
 
-/** Lets the engine record each failure that a workflow handles (docs/lifecycle.md, section 9.13). */
+/** Lets the engine record each failure that a workflow handles, and the end of each wait (docs/lifecycle.md, section 9.13). */
 @ApplicationScoped
 @Unremovable
 public class RecordedTries implements WorkflowApplicationBuilderCustomizer {
@@ -20,15 +20,21 @@ public class RecordedTries implements WorkflowApplicationBuilderCustomizer {
 
     @Override
     public void customize(WorkflowApplication.Builder builder) {
-        builder.withTaskExecutorFactory(factory((FailureRecords) handlers.writer()));
+        var writer = (EngineRecords) handlers.writer();
+        builder.withTaskExecutorFactory(factory(writer));
     }
 
-    /** Runs each {@code try} with {@link RecordedTryExecutor}, and all other steps as before. */
-    public static TaskExecutorFactory factory(FailureRecords records) {
+    /** Runs each {@code try} and each {@code wait} with an executor of its own, and all other steps as before. */
+    public static TaskExecutorFactory factory(EngineRecords records) {
         TaskExecutorFactory others = ServiceLoader.load(TaskExecutorFactory.class).findFirst()
                 .orElseGet(DefaultTaskExecutorFactory::get);
-        return (position, task, definition) -> task.getTryTask() == null
-                ? others.getTaskExecutor(position, task, definition)
-                : new RecordedTryExecutor.Builder(position, task.getTryTask(), definition, records);
+        return (position, task, definition) -> {
+            if (task.getTryTask() != null) {
+                return new RecordedTryExecutor.Builder(position, task.getTryTask(), definition, records);
+            }
+            return task.getWaitTask() != null
+                    ? new RecordedWaitExecutor.Builder(position, task.getWaitTask(), definition, records)
+                    : others.getTaskExecutor(position, task, definition);
+        };
     }
 }

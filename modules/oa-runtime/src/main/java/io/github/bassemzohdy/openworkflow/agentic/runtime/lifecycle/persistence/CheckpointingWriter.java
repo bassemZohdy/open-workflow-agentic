@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 import static io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate.Operation.*;
 
 /** Wraps the actual JPA writer future, preserving SDK persistence/exclusion behavior in the existing customizer. */
-public final class CheckpointingWriter implements PersistenceInstanceWriter, FailureRecords {
+public final class CheckpointingWriter implements PersistenceInstanceWriter, EngineRecords {
     private final PersistenceInstanceWriter delegate;
     private final PersistenceCommitGate gate;
     private final CheckpointCommitObserver observer;
@@ -61,6 +61,11 @@ public final class CheckpointingWriter implements PersistenceInstanceWriter, Fai
     /** A writer that does not know failures, such as the one for pending cancellations, never gets one. */
     @Override public CompletableFuture<Void> failureHandled(WorkflowContextData w, TaskContextData t, int attempt, WorkflowError error, Instant next) {
         return write(FAILURE_HANDLED, w, t, () -> ((FailureRecords) delegate).failureHandled(w, t, attempt, error, next));
+    }
+    @Override public CompletableFuture<Instant> pauseBegins(WorkflowContextData w, TaskContextData t, Instant end) {
+        var recorded = new java.util.concurrent.atomic.AtomicReference<Instant>();
+        return write(PAUSE_BEGUN, w, t, () -> ((PauseRecords) delegate).pauseBegins(w, t, end).thenAccept(recorded::set))
+                .thenApply(__ -> recorded.get());
     }
     public void close() throws Exception { delegate.close(); }
 }

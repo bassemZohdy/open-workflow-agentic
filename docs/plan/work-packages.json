@@ -1275,7 +1275,8 @@
           "Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.",
           "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).",
           "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest).",
-          "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on."
+          "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on.",
+          "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
@@ -1356,7 +1357,9 @@
           "docs/handoffs/claude/WP-109-handled-failures.md",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java",
           "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java",
-          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java"
+          "modules/oa-runtime/src/main/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/OrderlyStop.java",
+          "modules/oa-runtime/src/main/resources/db/migration/V77_28__pause.sql",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/lifecycle/LongPauseTest.java"
         ]
       }
     },
@@ -2033,7 +2036,8 @@
         "implemented": [
           "Lifecycle records pin workflow definition identity/version and validate ownership on lifecycle operations.",
           "Each running workflow keeps what its definition said when it began. A release with other content under the same version holds it instead of continuing with other steps, and a release without its version leaves it as it is. T28 passes with five releases one after the other, each a new process on the same database, with one replica.",
-          "Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted."
+          "Rolling release of definitions (RollingReleaseTest): a workflow is left to a replica that has its version, also if the only one is lost or the start was interrupted.",
+          "Upgrade with running workflows, tried once by hand from c4e1bdb to the present version with the packaged application (docs/lifecycle.md, 9.23): all seven go on after a kill of the old version. No automated test covers it."
         ],
         "completed_deliverables": [
           "Every lookup, resume, cancel and recovery validates the instance's pinned definition id/version",
