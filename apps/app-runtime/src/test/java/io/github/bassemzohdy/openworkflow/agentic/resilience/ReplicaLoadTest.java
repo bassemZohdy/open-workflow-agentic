@@ -33,6 +33,8 @@ class ReplicaLoadTest extends ReplicaSupport {
         assertEquals(2 * WORKFLOWS, count("task.instance"));
         long left = count("task.instance where status = 'RUNNING'");
         assertTrue(left > WORKFLOWS, "waiting: " + left);
+        // A start is answered when the engine has accepted the workflow. The first record of it, with the holder, comes later.
+        until("a holder for each", () -> count("task.instance where status = 'RUNNING' and holder is null") == 0);
         assertEquals(2, count("(select distinct holder from task.instance where status = 'RUNNING') holders"));
         return both;
     }
