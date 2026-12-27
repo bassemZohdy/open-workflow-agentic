@@ -143,7 +143,7 @@ The WP-006 spike measured Cedar at 387 to 525 µs p50 and 4.5 to 6 ms p99 in thr
 **For WP-204 (tool gateway and MCP):**
 - The tool gateway must call `Pep.toolCall` before every invocation, and must use `Pep.guard` (or check `allows()`) before calling the tool. Nothing yet enforces this.
 - Non-bypass: an ArchUnit rule that tool and model implementations are reachable only through the PEP, plus a runtime check. Open (WP-006 open question 7).
-- Default deny for uncovered HTTP paths (WP-006 Q16) is still unverified.
+- Default deny for uncovered HTTP paths (WP-006 Q16) is enforced for callers: no resource runs without one ([identity](identity.md), section 2). Whether a resource asks for a decision is only tested, route by route (`HttpRouteWithoutRightsTest`).
 
 **For WP-111 (audit):**
 - The PEP and other runtime components share one `runtime.audit.AuditSink` port. WP-111 supplies the hash-chained durable implementation; a local logging sink remains available for development and is neither durable nor tamper-evident.

@@ -38,6 +38,18 @@ The **development header seam** (`agentic.dev.trust-caller-headers=true`) is hon
 `agentic.dev.header-seam-profiles` (default `dev,test`). In any other profile the application refuses to start with the flag
 set. `HeaderSeamProductionIT` runs the packaged jar to show it. Without issuer settings, every bearer token is refused.
 
+**No resource runs without a caller.** `CallerGate` establishes the caller of each request before the body is read, also for a
+resource that forgets to ask or that a library brings along. The resource then gets the same caller, so its token is verified and
+its request is counted once. Only a class with `@NoCallerGate` is left out: the agent resource, which also accepts the tokens of
+workflow steps and checks them itself, and the probes for process tests. What the caller may do is still decided in each resource.
+`HttpRouteDefaultDenyTest` and `HttpRouteWithoutRightsTest` find all routes of the product by themselves: without a caller each
+answers 401, and with a valid token but no rights 403 (404 for a change of a human task).
+
+**Health and metrics need no caller.** `/q/health` and `/q/metrics` answer everybody who reaches the port, because platforms and
+Prometheus ask without a token. They show the names and versions of workflows, their steps and how much there is to do,
+and can show the hosts of services, but no tenant, caller or content. Let only the platform reach `/q`, for example with a rule of the ingress. The test fails if an extension opens
+another path.
+
 ## 3. Delegation grants
 
 A root grant is given by the user to one agent: tenant, user, agent, a set of scopes, and an expiry (at most
