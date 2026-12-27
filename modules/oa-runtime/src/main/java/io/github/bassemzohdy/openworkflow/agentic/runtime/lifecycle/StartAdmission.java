@@ -4,7 +4,9 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import io.agroal.api.AgroalDataSource;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
@@ -42,5 +44,16 @@ public class StartAdmission {
     int capacity() { return capacity; }
 
     boolean tryAcquire() { return slots.tryAcquire(); }
+
+    /** Waits for a place. New workflows do not wait, so they take one that is free at that moment. */
+    boolean tryAcquire(Duration most) {
+        try {
+            return slots.tryAcquire(most.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     void release() { slots.release(); }
 }

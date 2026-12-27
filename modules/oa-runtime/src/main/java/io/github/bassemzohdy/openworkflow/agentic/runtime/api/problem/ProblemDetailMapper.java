@@ -34,7 +34,11 @@ public class ProblemDetailMapper implements ExceptionMapper<Throwable> {
         Object raw = MDC.get(CorrelationIdFilter.MDC_KEY);
         String correlationId = raw instanceof String s ? s : null;
         ProblemDetail problem = toProblem(error);
-        if (problem.status() >= 500) {
+        if (problem.status() >= 500 && error instanceof ProblemException) {
+            // The application refused it on purpose, for example because it has too much to do. The stack trace says nothing more,
+            // and with many refused requests it would be all that the log has.
+            LOG.warnf("Request refused with status %d (correlationId=%s): %s", problem.status(), correlationId, problem.detail());
+        } else if (problem.status() >= 500) {
             LOG.errorf(error, "Request failed with status %d (correlationId=%s)", problem.status(), correlationId);
         } else {
             LOG.debugf("Request rejected with status %d (correlationId=%s): %s",

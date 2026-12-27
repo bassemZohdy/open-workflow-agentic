@@ -54,6 +54,15 @@ public class WorkflowHolders implements Holders {
 
     private enum Renewal { IN_TIME, LATE, REFUSED }
 
+    /**
+     * How long the start waits until the engine has restored the workflows. The application does not answer before that, not even
+     * to a check whether it is alive.
+     */
+    @ConfigProperty(name = "agentic.reconciler.restore-before-start", defaultValue = "PT10S")
+    Duration restoreBeforeStart = Duration.ofSeconds(10);
+    /** When the engine asked for the first workflow, by the clock of this process. */
+    private volatile Long restoring;
+
     private final DataSource dataSource;
     private final LifecycleSettings settings;
     private final Duration lease;
@@ -315,10 +324,18 @@ public class WorkflowHolders implements Holders {
         });
     }
 
-    /** For the start of the process, by the id of the engine. The registry does not know a workflow that another one runs as a step. */
+    /**
+     * For the start of the process, by the id of the engine. The registry does not know a workflow that another one runs as a step.
+     *
+     * <p>After {@link #restoreBeforeStart} the answer is no. Nobody holds the workflow then, and the reconciler restores it like
+     * one of a lost process, while the application answers.
+     */
     @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public boolean mayRestore(String applicationId, String engineInstanceId) {
-        return registered(engineInstanceId).map(instance -> claim(() -> applicationId, instance) != Claim.ELSEWHERE)
+        if (restoring == null) restoring = System.nanoTime();
+        boolean isLate = settings.reconcilerEnabled && System.nanoTime() - restoring >= restoreBeforeStart.toNanos();
+        if (isLate && settings.multiReplica) return false;
+        return registered(engineInstanceId).map(instance -> !isLate && claim(() -> applicationId, instance) != Claim.ELSEWHERE)
                 .orElse(!settings.multiReplica);
     }
 

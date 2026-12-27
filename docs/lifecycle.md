@@ -272,11 +272,14 @@ execution atomic or fence in-flight effects. How an event starts a workflow is i
 
 Every repair writes a row in `task.repair_event` (actor `agentic-runtime`). Conditions that repeat without change are audited once per hour per subject, not on every pass.
 
+**What needs no repair costs nothing.** Most workflows wait for days, and each pass looks at all of them. The pass reads them in pages and compares them with the engine in memory. It takes the lock and asks the database about a single workflow only if the two differ, or if the engine has to go on with it (`ReconcilerManyWorkflowsTest`). Before, a pass opened about five transactions for each workflow and took 11 seconds for 6,500 that all waited.
+
 A repair that fails does not keep the others from being done. It is logged, counted as `failed` in the report of the pass, and tried again by the next one (`ReconcilerRepairTest.aRepairThatFailsDoesNotStopTheOthers`). A database that does not answer ends the pass. An operator who asks for a single repair still gets the error.
 
 ### 9.3 Locking and concurrency
 
 - Each repair runs under a session advisory lock on the key of the registry row (first eight bytes of SHA-256 of `instance:<id>`). The lock is taken on a connection of its own and released after the repair. A reconciler that cannot take it counts `busy` and skips the row.
+- After a restart, a pass resumes three workflows at the same time (`agentic.reconciler.parallel-repairs`). They use the places of the starts (`agentic.lifecycle.max-concurrent-starts`), and one of them is always left for new workflows. If no place is free, the pass waits for one, up to five seconds, but does so only once if that is in vain. Before, it skipped the workflow until the next pass, and clients that kept starting workflows kept the old ones from going on for minutes.
 - The engine is never called while a row lock is held, and the lock never blocks the observer: the observer writes with the optimistic version check of `InstanceStore.replace`. On a stale version it reads the row again and plans again (`EngineStatusSync`).
 - `InstanceService` keeps the state the observer recorded when `start()` returns late, and does not overwrite it (it returns the state it accepted).
 - Test: `ReconcilerRepairTest.twoReconcilersNeverActOnTheSameRowAtOnce` holds one start in progress and runs a second reconciler: the second skips the row and no second engine instance is made.
@@ -286,7 +289,9 @@ A repair that fails does not keep the others from being done. It is logged, coun
 
 **The application starts only if it can use each of its workflow definitions.** Before anything else, `DefinitionCheck` loads them all. If one cannot be loaded, the application does not start, and the message names every such definition and the reason. Flow alone only logs a warning and serves the others. Then a start of this workflow gets 422, and its running workflows are not restored. If loading a definition needs something from the network, the application does not start until that is there. A definition with its own `schedule` is refused as well (section 13).
 
-No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
+No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs until it comes. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
+
+**The start does not wait for thousands of workflows.** Flow restores them before the application opens its port, about 200 in a second, and until then even a check whether the process is alive gets no answer. So a platform could end the process again and again. After `agentic.reconciler.restore-before-start` the rest is left out, and the reconciler restores it like the workflows of a lost process (9.22, point 3) while the application answers. A request to cancel such a workflow is accepted, an event for it is stored, and both take effect when it goes on. Without the reconciler the start restores all of them (`OverloadRestartTest`).
 
 ### 9.5 Settings
 
@@ -305,7 +310,9 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.multi-replica` | `false` | Whether several processes run at the same time on this database (9.22). Set it in all of them. Without it, a process that starts replaces all others |
 | `agentic.replicas.lease` | `PT30S` | How long a process keeps its workflows without renewing its lease, from one second to ten minutes. It renews the lease every third of this time (9.22) |
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
-| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most its maximum pool size minus one; a one-connection pool is rejected. When full, a new start key is rejected with 503 before insertion and a repair reports busy; a matching existing key remains readable. |
+| `agentic.reconciler.restore-before-start` | `PT10S` | How long the start waits for the workflows that the engine restores (9.4). The reconciler goes on with the rest |
+| `agentic.reconciler.parallel-repairs` | `3` | How many workflows a pass resumes or repairs at the same time. The effective number is at most `max-concurrent-starts` minus one, and at least one |
+| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most its maximum pool size minus one; a one-connection pool is rejected. When full, a new start key is rejected with 503 before insertion and a repair waits up to five seconds; a matching existing key remains readable. |
 | `agentic.dev.fault.crash-at` | unset | Dev only: halt the process (`137`) at `after-insert`, `after-prepare`, `before-first-record` or `before-accept` |
 | `agentic.dev.lifecycle-probes` | `false` | Dev only: expose `/dev/lifecycle/*` (probe effect, event injection). Never in a deployment. |
 

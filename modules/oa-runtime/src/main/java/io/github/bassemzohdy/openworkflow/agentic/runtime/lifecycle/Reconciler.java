@@ -33,10 +33,13 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -66,6 +69,8 @@ public class Reconciler {
     private static final Logger LOG = Logger.getLogger(Reconciler.class);
     private static final Duration AUDIT_WINDOW = Duration.ofHours(1);
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(10);
+    /** How long a pass waits for a place next to the starts of new workflows. */
+    private static final Duration PLACE_TIMEOUT = Duration.ofSeconds(5);
     /** What the engine reports of a workflow that goes on no more. */
     private static final Set<EngineStatus> ENDED =
             Set.of(EngineStatus.COMPLETED, EngineStatus.FAULTED, EngineStatus.CANCELLED);
@@ -88,13 +93,15 @@ public class Reconciler {
     /** The counts of one pass. */
     public static final class ReconcileReport {
         private final Map<String, Integer> counts = new TreeMap<>();
+        /** After the first wait without success the pass does not wait again, so that deadlines are not late, too. */
+        private volatile boolean noPlaces;
 
-        void bump(String key) {
+        synchronized void bump(String key) {
             counts.merge(key, 1, Integer::sum);
         }
 
         /** How many times a condition was seen or a repair made in the pass. */
-        public int count(String key) {
+        public synchronized int count(String key) {
             return counts.getOrDefault(key, 0);
         }
 
@@ -119,6 +126,9 @@ public class Reconciler {
     boolean receiptRecoveryEnabled;
     @ConfigProperty(name = "quarkus.profile", defaultValue = "prod")
     String profile;
+    /** How many workflows a pass resumes or repairs at the same time. */
+    @ConfigProperty(name = "agentic.reconciler.parallel-repairs", defaultValue = "3")
+    int parallelRepairs = 1;
 
     private final InstanceStore store;
     private final WorkflowEngine engine;
@@ -143,6 +153,8 @@ public class Reconciler {
     private final ResumeGate gate;
     private final RestoreCheckpointGate checkpoints;
     private final ScheduledExecutorService executor;
+    /** Null if one workflow is repaired after the other. */
+    private ExecutorService repairers;
     private final AtomicBoolean warmedUp = new AtomicBoolean();
     private volatile State state;
     private volatile OptionalInt absent = OptionalInt.empty();
@@ -229,6 +241,19 @@ public class Reconciler {
     void armWatchdog() {
         if (receiptRecoveryEnabled && !"itest".equals(profile))
             throw new IllegalStateException("pending cancellation receipt recovery requires the itest profile");
+        if (parallelRepairs < 1) {
+            throw new IllegalArgumentException("agentic.reconciler.parallel-repairs must be at least 1");
+        }
+        // At least one place is left for new workflows, unless there is only one.
+        int most = coordinationBudget == null ? parallelRepairs
+                : Math.min(parallelRepairs, coordinationBudget.capacity() - 1);
+        if (most > 1) {
+            repairers = Executors.newFixedThreadPool(most, runnable -> {
+                Thread thread = new Thread(runnable, "agentic-repair");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
         if (state == State.AWAITING_WARMUP) {
             executor.schedule(this::warmupWatchdog, settings.warmupTimeout.toMillis(), TimeUnit.MILLISECONDS);
         }
@@ -237,6 +262,7 @@ public class Reconciler {
     @PreDestroy
     void stop() {
         executor.shutdownNow();
+        if (repairers != null) repairers.shutdownNow();
     }
 
     /** Where the reconciler is in its life. */
@@ -711,17 +737,63 @@ public class Reconciler {
             if (page.isEmpty()) {
                 return;
             }
-            Set<String> elsewhere = holders.runElsewhere(page.stream().map(RegistryScan.Ref::id).toList());
-            for (RegistryScan.Ref ref : page) {
+            Set<String> elsewhere = holders.runElsewhere(page.stream().map(row -> row.ref().id()).toList());
+            List<Runnable> work = new ArrayList<>();
+            for (RegistryScan.OpenRow row : page) {
+                RegistryScan.Ref ref = row.ref();
                 cursor = ref.id();
                 if (!tenantScope.test(ref.tenant()) || elsewhere.contains(ref.id())) {
                     continue;
                 }
-                examine(report, ref.id(), "running.examined", () -> repairRegistryRow(report, ref, now, false));
+                if (isAsInEngine(row)) {
+                    report.bump("running.examined");
+                    continue;
+                }
+                work.add(() -> examine(report, ref.id(), "running.examined", () -> repairRegistryRow(report, ref, now, false)));
             }
+            doAll(work);
             if (page.size() < settings.batchSize) {
                 return;
             }
+        }
+    }
+
+    /** After a restart every workflow has to be resumed, and most of that time is spent waiting for the database. */
+    private void doAll(List<Runnable> work) {
+        if (repairers == null || work.size() < 2) {
+            work.forEach(Runnable::run);
+            return;
+        }
+        RuntimeException failure = null;
+        try {
+            for (var done : repairers.invokeAll(work.stream().map(Executors::callable).toList())) {
+                try {
+                    done.get();
+                } catch (ExecutionException failed) {
+                    if (!(failed.getCause() instanceof RuntimeException cause)) throw new IllegalStateException(failed.getCause());
+                    if (failure == null) failure = cause; else failure.addSuppressed(cause);
+                }
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("the process stops", stopped);
+        }
+        if (failure != null) throw failure;
+    }
+
+    /**
+     * Whether the engine here goes on with the workflow and the registry says the same, so that there is nothing to repair. This
+     * asks no database: most workflows wait for a long time, and each pass sees all of them.
+     */
+    private boolean isAsInEngine(RegistryScan.OpenRow row) {
+        if (row.engineInstanceId() == null || lost.contains(row.engineInstanceId())) return false;
+        try {
+            return engine.activeInstance(new DefinitionRef(row.definitionId(), row.definitionVersion()), row.engineInstanceId())
+                    .filter(view -> view.status() != EngineStatus.PENDING
+                            && EngineStatusSync.steps(row.status(), view.status()).isEmpty())
+                    .isPresent();
+        } catch (RuntimeException failed) {
+            return false; // The repair meets the same failure and reports it.
         }
     }
 
@@ -894,8 +966,12 @@ public class Reconciler {
 
     private void unregisteredEngineInstances(ReconcileReport report, Instant now) {
         for (DefinitionRef definition : engine.definitions()) {
-            for (String engineId : engine.activeInstanceIds(definition)) {
-                Optional<RegistryScan.Ref> ref = scan.byEngineInstanceId(engineId);
+            List<String> held = engine.activeInstanceIds(definition);
+            Map<String, RegistryScan.Ref> registered = scan.byEngineInstanceIds(held);
+            for (String engineId : held) {
+                // One that begins right now can have got its row since the first look.
+                Optional<RegistryScan.Ref> ref = Optional.ofNullable(registered.get(engineId))
+                        .or(() -> scan.byEngineInstanceId(engineId));
                 if (ref.isPresent()) {
                     attempt(report, ref.get().id(), () -> removeLeftover(report, ref.get(), definition, engineId));
                     continue;
@@ -1095,7 +1171,18 @@ public class Reconciler {
 
     /** One repair of a pass. If the database does not answer, already the lock fails, and that ends the pass. */
     private void examine(ReconcileReport report, String instanceId, String examined, Runnable repair) {
-        report.bump(withInstance(instanceId, () -> attempt(report, instanceId, repair)) ? examined : "busy");
+        report.bump(withInstance(instanceId, () -> hasPlace(report), () -> attempt(report, instanceId, repair)) ? examined : "busy");
+    }
+
+    /**
+     * Takes a place and waits for it. Otherwise clients that keep starting workflows would keep those from going on that the last
+     * process left behind.
+     */
+    private boolean hasPlace(ReconcileReport report) {
+        if (report.noPlaces) return coordinationBudget.tryAcquire();
+        boolean taken = coordinationBudget.tryAcquire(PLACE_TIMEOUT);
+        if (!taken) report.noPlaces = true;
+        return taken;
     }
 
     /** A workflow whose repair fails must not keep all others from being repaired. The next pass tries it again. */
@@ -1114,7 +1201,11 @@ public class Reconciler {
      * lock lives on its own connection; the work takes its own connections, so the lock never blocks the work.
      */
     private boolean withInstance(String instanceId, Runnable work) {
-        if (coordinationBudget != null && !coordinationBudget.tryAcquire()) return false;
+        return withInstance(instanceId, () -> coordinationBudget.tryAcquire(), work);
+    }
+
+    private boolean withInstance(String instanceId, BooleanSupplier place, Runnable work) {
+        if (coordinationBudget != null && !place.getAsBoolean()) return false;
         try {
             Optional<AdvisoryLock> lock;
             try {

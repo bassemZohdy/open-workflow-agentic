@@ -10,7 +10,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -27,6 +29,10 @@ public class RegistryScan {
 
     /** A registry row, located by id, with its tenant (the tenant is needed to load it). */
     public record Ref(String id, String tenant) {
+    }
+
+    /** What a pass compares with the engine. {@code engineInstanceId} is null if the engine has not got the workflow yet. */
+    record OpenRow(Ref ref, InstanceStatus status, String engineInstanceId, String definitionId, String definitionVersion) {
     }
 
     /** A stable position in a deadline-ordered scan. */
@@ -50,14 +56,16 @@ public class RegistryScan {
     }
 
     /** Rows in the given statuses with an id after the cursor, in id order. Pass an empty cursor to start. */
-    public List<Ref> page(Set<InstanceStatus> statuses, String afterId, int limit) {
-        String sql = "select id, tenant from task.instance where status in (" + marks(statuses.size())
+    List<OpenRow> page(Set<InstanceStatus> statuses, String afterId, int limit) {
+        String sql = "select id, tenant, status, engine_instance_id, definition_id, definition_version from task.instance"
+                + " where status in (" + marks(statuses.size())
                 + ") and id > ? order by id limit ?";
         return query(sql, statement -> {
             int next = bindNames(statement, statuses, 1);
             statement.setString(next, afterId);
             statement.setInt(next + 1, limit);
-        }, rs -> new Ref(rs.getString("id"), rs.getString("tenant")));
+        }, rs -> new OpenRow(new Ref(rs.getString("id"), rs.getString("tenant")), InstanceStatus.valueOf(rs.getString("status")),
+                rs.getString("engine_instance_id"), rs.getString("definition_id"), rs.getString("definition_version")));
     }
 
     /** Rows in the given statuses that have not changed since {@code updatedBefore}, oldest first. */
@@ -211,6 +219,14 @@ public class RegistryScan {
         List<Ref> rows = query("select id, tenant from task.instance where engine_instance_id = ?", statement ->
                 statement.setString(1, engineInstanceId), rs -> new Ref(rs.getString("id"), rs.getString("tenant")));
         return rows.stream().findFirst();
+    }
+
+    /** As above for many of them, by the id of the engine. Those without a row are missing. */
+    Map<String, Ref> byEngineInstanceIds(Collection<String> engineInstanceIds) {
+        return query("select engine_instance_id, id, tenant from task.instance where engine_instance_id = any (?)", statement ->
+                        statement.setArray(1, statement.getConnection().createArrayOf("text", engineInstanceIds.toArray())),
+                rs -> Map.entry(rs.getString(1), new Ref(rs.getString(2), rs.getString(3)))).stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     /** The resume epoch of a registry row, by registry id (ADR 0019; WP-105c). Empty when no row has this id. */

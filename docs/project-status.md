@@ -5,7 +5,7 @@ The project remains in active implementation. This check started from
 
 | Tracking source | Current result |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 18 partial, 24 not started |
+| Work packages | 53 total: 11 completed, 19 partial, 23 not started |
 | Acceptance scenarios | 7 of 39 automated: T01, T02, T03, T07, T13, T17 and T28 |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Open pull requests | Two drafts: #151 with the changes of this check, and #149 (operator API for unknown effects), which is not part of it |
@@ -188,6 +188,13 @@ a separate step migrates as the owner ([guide](../deploy/runtime-role.md),
 with it. By default the application still accepts to be the owner, and warns. Open: roles for authors, approvers and operators, approved-state
 snapshots, and the drill without the administration.
 
+## Many waiting workflows (WP-405)
+
+One process was measured with 10,000 waiting workflows. The measurement found four faults, which are corrected: each pass of the reconciler
+asked the database about every waiting workflow, workflows went on one after the other after a restart, clients that kept starting new ones
+kept them from going on, and a new process answered nobody until the engine had restored all. Open: separate machines, realistic payloads, a
+soak test and agreed target numbers. See [capacity and tuning](capacity.md).
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found six faults in the checkpoint path. Each could stop every workflow of a process, and
@@ -244,7 +251,7 @@ and remaining verification limits are recorded separately.
 
 | Tracking source | Result on 2026-11-19 |
 | --- | --- |
-| Work packages | 53 total: 11 completed, 18 partial, 24 not started |
+| Work packages | 53 total: 11 completed, 19 partial, 23 not started |
 | Acceptance scenarios | 3 of 39 automated; no status promoted in this change |
 | Applications | `app-runtime` runnable; `app-control` remains a skeleton |
 | Pull requests at the start of the check | None open; PR #99 is merged |
