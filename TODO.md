@@ -673,11 +673,11 @@ Implemented scope:
 - Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. Operators record it with POST /operations/instances/{id}/calls/settle.
 - A step of a workflow can undo the call of an earlier approved step (agentic.effects.calls.<name>.undoes, ADR 0040). It is sent only if that call was done, with one key for each call. A refused undo leaves the original confirmed, in effect.manual_resolution, with a metric, an alert and unresolvedCalls in the operator view. UndoCallsTest, EffectRestartTest and StepPlacesTest cover it.
 - Operators settle calls with an unknown outcome, and calls that were not undone, also after the workflow has ended (ADR 0047, V77.27, EffectSettlement). The resolver checks the token and the policy again and has the decision in the audit trail before the ledger takes the outcome. A settled undo also settles the call it was to undo. SettleCallsTest covers this over HTTP, RestrictedRoleTest with the restricted role. This is author evidence, not independent review.
+- A service call that is repeated after a restart belongs to the trace of its workflow (TracingRestartTest).
 
 Additional closure/integration tasks:
 
 - [ ] Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary.
-- [ ] Trace links between effects and a restarted Flow. The effect boundary already emits execution, compensation, dispatch and lookup spans.
 
 Acceptance gates:
 
@@ -810,11 +810,12 @@ Implemented scope:
 - Workflows have traces: the start, each step and the whole run, with the instance and the correlation ID and without data of the workflow. The trace goes on in the next process after a crash (V77_21). Effect, model and agent spans inside a step are its children, and named services can continue the trace. WorkflowTracingTest and TracingRestartTest cover it. Tracing stays off by default.
 - The start and the end of each workflow and its failed steps are logged with the instance, the step, the kind of error, the correlation ID and the trace, without data of the workflow. JSON lines are available and off by default. WorkflowLogTest covers it with the settings for production. The other lines about one workflow have its ID, or the engine's, and the step as fields too.
 - Alerts and a dashboard for workflows as code: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, unreadable events, and workflows that are not in the engine (agentic_workflows_absent, with one replica only). Twelve scenarios run in promtool, and WorkflowMetricsTest proves that the application exports each metric and outcome in use from its start. The dashboard has not been opened in Grafana.
+- The packaged application was tried by hand with the OpenTelemetry Collector, Prometheus and Grafana (docs/operations-observability.md).
 
 Additional closure/integration tasks:
 
-- [ ] Prove one trace from a workflow through the agent interface to the model and tools, and try it with a real collector.
-- [ ] Open the dashboard in Grafana, and let the deployment owner approve thresholds and receivers of the alerts.
+- [ ] Prove one trace from a workflow through the agent interface to the model and tools.
+- [ ] Let the deployment owner approve thresholds and receivers of the alerts.
 
 Evidence: [README.md](README.md), [docs/lifecycle.md](docs/lifecycle.md), [docs/handoffs/gpt/WP-108-tracing.md](docs/handoffs/gpt/WP-108-tracing.md), [docs/operations-observability.md](docs/operations-observability.md), [deploy/observability/outbox-rules.json](deploy/observability/outbox-rules.json), [docs/handoffs/gpt/WP-112-model-tracing.md](docs/handoffs/gpt/WP-112-model-tracing.md), [docs/handoffs/gpt/WP-112-http-trace-context.md](docs/handoffs/gpt/WP-112-http-trace-context.md), [docs/handoffs/gpt/WP-112-tool-tracing.md](docs/handoffs/gpt/WP-112-tool-tracing.md), [docs/handoffs/gpt/WP-112-graph-node-tracing.md](docs/handoffs/gpt/WP-112-graph-node-tracing.md), [docs/handoffs/gpt/WP-112-agent-entry-tracing.md](docs/handoffs/gpt/WP-112-agent-entry-tracing.md), [docs/handoffs/claude/WP-112-workflow-tracing.md](docs/handoffs/claude/WP-112-workflow-tracing.md), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowTracingTest.java](apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowTracingTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/TracingRestartTest.java](apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/TracingRestartTest.java), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowLogTest.java](apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowLogTest.java), [deploy/observability/workflow-rules.json](deploy/observability/workflow-rules.json), [deploy/observability/workflow-dashboard.json](deploy/observability/workflow-dashboard.json), [apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowMetricsTest.java](apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/WorkflowMetricsTest.java)
 

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
 import io.github.bassemzohdy.openworkflow.agentic.lifecycle.WorkflowApiSupport;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
+import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.SpanId;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.trace.data.SpanData;
@@ -18,6 +19,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
 import java.net.ServerSocket;
+import jakarta.inject.Inject;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +54,9 @@ class WorkflowTracingTest extends WorkflowApiSupport {
     }
 
     private final String tenant = "traced-" + id();
+
+    @Inject
+    OpenTelemetry telemetry;
 
     private static int freePort() {
         String known = System.getProperty("test.traced.port"); // The profile and the test are loaded by different class loaders.
@@ -145,6 +150,14 @@ class WorkflowTracingTest extends WorkflowApiSupport {
             assertEquals(step(spans, "do/2/three").getSpanId(), execute.getParentSpanId());
             assertEquals(execute.getSpanId(), named(spans, "oa.effect.dispatch").getParentSpanId());
         }
+    }
+
+    /** Such a reader makes each stop of the process wait for five seconds, even if it has nothing to send. */
+    @Test
+    void openTelemetryDoesNotPrepareToSendMetrics() {
+        String metrics = telemetry.toString().replaceAll("(?s).*meterProvider=", "");
+        assertTrue(metrics.startsWith("SdkMeterProvider{"), metrics);
+        assertFalse(metrics.contains("PeriodicMetricReader"), metrics);
     }
 
     private String stored(String instance) throws Exception {

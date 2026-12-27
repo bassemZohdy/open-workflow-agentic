@@ -128,6 +128,10 @@ The counters belong to one process each, so the panels add them up. They exist w
 Otherwise Prometheus would first see a counter with the value 1 and not notice the first event, which can be the only one.
 The labels contain fixed words only. The log names the workflow or the service, see [Logs of workflows](#logs-of-workflows).
 
+On 2026-12-27 both dashboards were imported into Grafana 12.3.0, with Prometheus 3.7.3 and `prometheus.example.json` (other targets,
+and a scrape each second). Prometheus read two processes of the packaged application, one after the other. It accepted all 14 alert
+rules, and all panels showed data. That does not replace the approval of the thresholds.
+
 <a id="starts-refused"></a>
 ### New workflows are refused
 
@@ -274,7 +278,15 @@ later processes do with the workflow belongs to it too, because the start is sto
   `agentic.observability.accept-agent-traceparent` is on.
 - **Cost:** with tracing on, one row for each sampled workflow, and one database query for each workflow in each process that runs it.
 
-Tests: `WorkflowTracingTest`, `TracingRestartTest`. A real collector has not been tried.
+- **Where they go:** set `quarkus.otel.exporter.otlp.endpoint` (default `http://localhost:4317`, gRPC). For HTTP also set
+  `quarkus.otel.exporter.otlp.protocol=http/protobuf` and use port 4318. By default one of ten workflows is traced
+  (`quarkus.otel.traces.sampler.arg`).
+- **If the collector is away,** workflows go on as usual, and the log has a warning `Failed to export`. The spans of that time are
+  lost, and later ones arrive again. Run a collector close to the application if that matters. A normal stop sends the last spans.
+
+Tests: `WorkflowTracingTest`, `TracingRestartTest`. On 2026-12-27 the packaged application was also tried by hand with the
+OpenTelemetry Collector 0.139.0, over gRPC and HTTP: seven workflows across a crash, a collector that went away and came back, and a
+normal stop. Every workflow kept its one trace. Not tried: TLS and authentication to the collector.
 
 ## Logs of workflows
 

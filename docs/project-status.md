@@ -151,13 +151,13 @@ be replaced. Its liveness check asks for that as soon as the database works agai
 
 If a deployment turns tracing on, each sampled workflow has one trace with its start, its steps and its end, also if another process goes
 on with it. The spans contain no data of the workflow. Services that the deployment names can continue the trace. Tracing stays off by
-default, and nobody has tried a real collector yet.
+default. It was tried by hand with a real collector.
 
 The log names the instance, the step and the kind of error when a workflow starts, ends or fails, also as JSON if a deployment asks for
 it. The text of an error can contain data, so it appears only at the level DEBUG.
 
-Six alerts for workflows and a dashboard for Prometheus and Grafana are ready as files. Nobody has approved their thresholds or opened the dashboard
-in Grafana yet. See [observability](operations-observability.md) and the
+Nine alerts for workflows and a dashboard for Prometheus and Grafana are ready as files, and were tried with both. Nobody has
+approved the thresholds yet. See [observability](operations-observability.md) and the
 [handoff](handoffs/claude/WP-112-workflow-tracing.md).
 
 All other log lines about one workflow now have its ID and step as fields, too.
