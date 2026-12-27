@@ -48,8 +48,8 @@ class CheckpointingWriterTest {
         var task = fixture(TaskContextData.class, Map.of("position", position, "iteration", (java.util.function.Supplier<Integer>) iteration::get));
         List<String> called = new ArrayList<>(); List<Object[]> arguments = new ArrayList<>();
         var pending = new CompletableFuture<?>[1];
-        var delegate = (PersistenceInstanceWriter) Proxy.newProxyInstance(FailureRecords.class.getClassLoader(),
-                new Class<?>[]{PersistenceInstanceWriter.class, FailureRecords.class}, (proxy, method, args) -> {
+        var delegate = (PersistenceInstanceWriter) Proxy.newProxyInstance(EngineRecords.class.getClassLoader(),
+                new Class<?>[]{PersistenceInstanceWriter.class, EngineRecords.class}, (proxy, method, args) -> {
                     called.add(method.getName()); arguments.add(args);
                     return method.getName().equals("close") ? null : pending[0];
                 });
@@ -59,11 +59,13 @@ class CheckpointingWriterTest {
             var writer = new CheckpointingWriter(delegate, gate, (op, checkpoint) -> { operations.add(op); observed.add(checkpoint); });
             RuntimeException failure = new RuntimeException("workflow failure");
             var methods = new ArrayList<>(List.of(PersistenceInstanceWriter.class.getMethods()));
-            methods.addAll(List.of(FailureRecords.class.getMethods()));
+            methods.addAll(List.of(EngineRecords.class.getMethods()));
             for (var method : methods) {
                 if (method.getName().equals("close")) continue;
                 Object[] args = method.getDeclaringClass() == FailureRecords.class
-                        ? new Object[]{workflow, task, 0, WorkflowError.error("https://example.com/test", 503).build(), null} : method.getParameterCount() == 1 ? new Object[]{workflow}
+                        ? new Object[]{workflow, task, 0, WorkflowError.error("https://example.com/test", 503).build(), null}
+                        : method.getDeclaringClass() == PauseRecords.class ? new Object[]{workflow, task, java.time.Instant.now()}
+                        : method.getParameterCount() == 1 ? new Object[]{workflow}
                         : new Object[]{workflow, method.getParameterTypes()[1] == Throwable.class ? failure : task};
                 iteration.set(7); var actual = new CompletableFuture<Void>(); pending[0] = actual;
                 int before = observed.size();
@@ -84,7 +86,7 @@ class CheckpointingWriterTest {
                 assertEquals(taskOperation ? 7 : 0, checkpoint.iteration());
             }
             assertEquals(EnumSet.allOf(PersistenceCommitGate.Operation.class), EnumSet.copyOf(operations));
-            assertEquals(10, operations.size());
+            assertEquals(11, operations.size());
             writer.close(); assertEquals("close", called.getLast());
         }
     }
