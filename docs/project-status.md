@@ -170,7 +170,7 @@ service call with an unknown outcome. See [lifecycle, 11.1](lifecycle.md).
 A workflow goes on with the definition it began with. If a release has other content under the same version, the running workflows of
 this version are held and reported, and go on when the former content is deployed again. Until now they went on with the new steps. T28
 shows this, a rollout and a rollback with five releases one after the other. A new release can also replace the
-old one replica by replica. Different builds at the same time are not covered, and models, prompts and settings are not pinned. See [lifecycle, 9.21](lifecycle.md),
+old one replica by replica. Replicas of two versions can run at the same time (`tools/try_rolling_release.py`). Models, prompts and settings are not pinned. See [lifecycle, 9.21](lifecycle.md),
 [ADR 0039](adr/0039-continue-a-workflow-only-with-the-definition-it-began-with.md) and the
 [handoff](handoffs/claude/WP-302-definition-content.md).
 

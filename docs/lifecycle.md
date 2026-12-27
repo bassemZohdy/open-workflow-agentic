@@ -838,6 +838,14 @@ Limits:
 
 Point 7 also holds with one replica, for the process that a new one has replaced.
 
+**Replicas of two versions.** During a release, replicas of the earlier version run beside those of the next one, on a database that the next one has already migrated. So a migration must leave everything as the earlier version needs it: add, and remove only in a later release. Try each release first, with an empty database:
+
+```bash
+python3 tools/try_rolling_release.py <earlier git ref> [--kill]
+```
+
+It builds both versions and replaces two replicas one after the other, while 21 workflows wait for a service, a person, events, a `wait`, or the delay of a retry. It fails if one of them does not complete, if a call that had its answer is made again, or if a repeated approved call has another key. The CI does not run it. A version from before V77.24 does not know that others can hold workflows and must not run beside a later one (9.23): with such a version the check fails.
+
 Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
 
 ### 9.23 A normal stop

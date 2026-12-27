@@ -1,0 +1,18 @@
+document: { dsl: '1.0.0', namespace: upgrade, name: retry, version: '1.0.0' }
+do:
+  - attempt:
+      try:
+        - ask:
+            call: http
+            with: { method: post, endpoint: { uri: '${ $workflow.input.service + "fails-once" }' }, body: {} }
+      catch:
+        do:
+          - tell:
+              call: http
+              with: { method: post, endpoint: { uri: '${ $workflow.input.service + "tell" }' }, body: {} }
+        retry:
+          delay: { seconds: 40 }
+          limit: { attempt: { count: 3 } }
+  - last:
+      call: http
+      with: { method: post, endpoint: { uri: '${ $workflow.input.service + "last" }' }, body: {} }
