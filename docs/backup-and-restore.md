@@ -27,7 +27,7 @@ Use `pg_dump` and `pg_restore` of the server's version. `pg_restore` 17 or newer
 ## 3. Restore
 
 1. **Stop all processes of the application**, also those that still use the old database, and make sure that nothing starts them again. An old process that goes on makes calls that the new database does not know.
-2. **Restore the database**, for example with the last base backup, `restore_command` and `recovery.signal`, or with `pg_restore` in an empty database.
+2. **Restore the database**, for example with the last base backup, `restore_command` and `recovery.signal`, or with `pg_restore` in an empty database. A dump does not contain roles: on another server, create the [role of the application](../deploy/runtime-role.md) first, and apply its script again afterwards.
 3. **Find out which time is lost.** `lost_from` is the moment that was restored: `recovery_target_time`, the time of the last transaction (`pg_last_xact_replay_timestamp()` before the end of the recovery, or in the log of the server), or the *begin* of the `pg_dump`. `lost_until` is when the last process stopped. If in doubt, take an earlier `lost_from` and a later `lost_until`.
 4. **Record it, before the application starts:**
 

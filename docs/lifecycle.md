@@ -813,7 +813,7 @@ Limits:
 - With several replicas, a workflow that another one runs as a step is not restored. The step of the outer workflow starts a new one.
 - A replica that cannot restore a workflow, for example without its definition, gives it back and does not try again until it is restarted.
 - Workflows do not move from a busy replica to an idle one.
-- All replicas need the same database user, because only that one, or a role with `pg_signal_backend`, can end their sessions.
+- All replicas need the same database user, because only that one, or a role with `pg_signal_backend`, can end their sessions. The [restricted role](../deploy/runtime-role.md) is enough; the tests with several replicas use it.
 
 Point 7 also holds with one replica, for the process that a new one has replaced.
 

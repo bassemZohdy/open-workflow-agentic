@@ -58,6 +58,13 @@ public class RememberingService {
     static synchronized void prepare(DataSource dataSource) throws SQLException {
         if (!prepared) {
             try (var c = dataSource.getConnection(); var s = c.createStatement()) {
+                try (var there = s.executeQuery("select to_regclass('service_test.done')")) {
+                    there.next();
+                    prepared = there.getString(1) != null;
+                }
+                if (prepared) {
+                    return;
+                }
                 s.execute("""
                         create schema if not exists service_test;
                         create table if not exists service_test.request (number bigint generated always as identity,

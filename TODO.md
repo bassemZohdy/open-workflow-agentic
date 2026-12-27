@@ -726,7 +726,7 @@ Implemented scope:
 
 Additional closure/integration tasks:
 
-- [ ] Complete deployed role grants and verify mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow.
+- [ ] Verify a mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow. The rights of the role of a deployment are in deploy/runtime-role.md.
 - [ ] Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.
 - [ ] Verify the capacity of the shared connection pool and of a cluster under load.
 - [ ] Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md.
@@ -1092,10 +1092,11 @@ Implementation owner: **Claude**; reviewer: **GPT**; backlog: Claude-13. Shared 
 Implemented scope:
 
 - Build boundaries separate execution from control; policy ERROR allows only narrow operator recovery actions.
+- The application runs with a restricted database role, apart from the owner that migrates (ADR 0046, V77.26, deploy/runtime-role.md, RestrictedRoleTest and all tests with several replicas).
 
 Additional closure/integration tasks:
 
-- [ ] Wire author/approver/operator/runtime database roles and a separate audit writer data source into deployment configuration.
+- [ ] Add database roles for authors, approvers and operators with the parts of the application that they use. There is no separate connection for the audit writer (ADR 0046).
 - [ ] Publish and consume approved-state snapshots with bounded freshness, including expiry and emergency-revocation behavior.
 - [ ] Prove runtime operation during administration outage and automate T22 and T32.
 
@@ -1104,7 +1105,7 @@ Acceptance gates:
 - [ ] T22: implement, run in CI and record passing evidence
 - [ ] T32: implement, run in CI and record passing evidence
 
-Evidence: [docs/policy.md](docs/policy.md), [docs/audit.md](docs/audit.md), [docs/repository-structure.md](docs/repository-structure.md)
+Evidence: [docs/policy.md](docs/policy.md), [docs/audit.md](docs/audit.md), [docs/repository-structure.md](docs/repository-structure.md), [deploy/runtime-role.md](deploy/runtime-role.md)
 
 ### WP-305 Emergency containment and AI incidents — not-started
 

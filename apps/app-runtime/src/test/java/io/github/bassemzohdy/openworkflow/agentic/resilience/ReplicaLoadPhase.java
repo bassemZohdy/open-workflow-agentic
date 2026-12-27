@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 class ReplicaLoadPhase extends WorkflowApiSupport {
 
     static final String NAME = "REPLICA_NAME";
+    /** Before the name of each further setting. */
+    static final String SETTING = "REPLICA_SETTING_";
     static final String DATABASE = "REPLICA_DATABASE";
     static final String PORT = "REPLICA_PORT";
     static final String IDP_PORT = "REPLICA_IDP_PORT";
@@ -35,7 +37,13 @@ class ReplicaLoadPhase extends WorkflowApiSupport {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            var settings = new HashMap<>(Map.ofEntries(Map.entry("quarkus.datasource.jdbc.url", System.getenv(DATABASE)),
+            var settings = new HashMap<String, String>();
+            System.getenv().forEach((key, value) -> {
+                if (key.startsWith(SETTING)) {
+                    settings.put(key.substring(SETTING.length()), value);
+                }
+            });
+            settings.putAll(Map.ofEntries(Map.entry("quarkus.datasource.jdbc.url", System.getenv(DATABASE)),
                     Map.entry("quarkus.http.test-port", System.getenv(PORT)),
                     Map.entry("agentic.reconciler.enabled", "true"), Map.entry("agentic.reconciler.interval", "PT1S"),
                     Map.entry("agentic.reconciler.multi-replica", "true"), Map.entry("agentic.replicas.lease", "PT5S"),

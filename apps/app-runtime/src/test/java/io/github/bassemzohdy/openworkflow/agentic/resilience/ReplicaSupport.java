@@ -1,5 +1,6 @@
 package io.github.bassemzohdy.openworkflow.agentic.resilience;
 
+import io.github.bassemzohdy.openworkflow.agentic.lifecycle.RestrictedDatabase;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.human.HumanQuarkusProcessRunner;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -10,20 +11,19 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.Callable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 /**
  * For tests with several replicas on one database. Each is a process of its own ({@link ReplicaLoadPhase}); the service and the
- * connections to the database belong to the test, which can cut them.
+ * connections to the database belong to the test, which can cut them. The replicas have only the rights of deploy/runtime-role.md.
  */
 abstract class ReplicaSupport {
 
@@ -43,14 +43,16 @@ abstract class ReplicaSupport {
         Replica(String name, String release, String definition, String version, int workflows) throws Exception {
             this.name = name;
             cable = new Cable(url);
-            process = HumanQuarkusProcessRunner.start(ReplicaLoadPhase.class.getName() + "#run", Map.ofEntries(
+            Map<String, String> environment = new HashMap<>(Map.ofEntries(
                     Map.entry(ReplicaLoadPhase.NAME, name), Map.entry(ReplicaLoadPhase.DATABASE, cable.url()),
                     Map.entry(ReplicaLoadPhase.PORT, Integer.toString(port)),
                     Map.entry(ReplicaLoadPhase.IDP_PORT, Integer.toString(freePort())),
                     Map.entry(ReplicaLoadPhase.SERVICE, service.address("x").replace("x/", "")),
                     Map.entry(ReplicaLoadPhase.RELEASE, release), Map.entry(ReplicaLoadPhase.DEFINITION, definition),
                     Map.entry(ReplicaLoadPhase.VERSION, version), Map.entry(ReplicaLoadPhase.WORKFLOWS, Integer.toString(workflows)),
-                    Map.entry(ReplicaLoadPhase.NOTES, notes.toString())), args, output);
+                    Map.entry(ReplicaLoadPhase.NOTES, notes.toString())));
+            prepared.settings().forEach((key, value) -> environment.put(ReplicaLoadPhase.SETTING + key, value));
+            process = HumanQuarkusProcessRunner.start(ReplicaLoadPhase.class.getName() + "#run", environment, args, output);
             replicas.add(this);
             until(name + " is ready", () -> Files.exists(notes.resolve(name + "-ready")));
         }
@@ -97,9 +99,8 @@ abstract class ReplicaSupport {
 
     private final List<Replica> replicas = new ArrayList<>();
     Path notes;
-    private String name;
+    private RestrictedDatabase prepared;
     private String url;
-    private Connection admin;
     private Connection database;
     SlowService service;
 
@@ -109,28 +110,18 @@ abstract class ReplicaSupport {
         }
     }
 
-    private static Connection connect(String url) throws Exception {
-        return DriverManager.getConnection(url, System.getenv().getOrDefault("DB_USER", "postgres"),
-                System.getenv().getOrDefault("DB_PASSWORD", "postgres"));
-    }
-
     /** A session that seems to be one of a replica. */
     Connection sessionOf(String application) throws Exception {
-        Connection connection = connect(url);
+        Connection connection = prepared.application();
         connection.setClientInfo("ApplicationName", application);
         return connection;
     }
 
     @BeforeEach
     void prepare() throws Exception {
-        String server = System.getenv().getOrDefault("DB_URL", "jdbc:postgresql://localhost:5432/agentic");
-        name = "owa_replicas_" + UUID.randomUUID().toString().replace("-", "");
-        url = server.substring(0, server.lastIndexOf('/') + 1) + name;
-        admin = connect(server);
-        try (var statement = admin.createStatement()) {
-            statement.execute("create database " + name);
-        }
-        database = connect(url);
+        prepared = new RestrictedDatabase();
+        url = prepared.url;
+        database = prepared.owner();
         notes = Files.createTempDirectory("replicas-");
         service = new SlowService();
     }
@@ -142,9 +133,7 @@ abstract class ReplicaSupport {
         }
         service.close();
         database.close();
-        try (var last = admin; var statement = last.createStatement()) {
-            statement.execute("drop database " + name + " with (force)");
-        }
+        prepared.close();
         try (var files = Files.walk(notes)) {
             files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
         }

@@ -180,6 +180,14 @@ much data, and archiving old audit chains. The last hashes of the audit chains c
 nor an owner of the tables can hide missing events ([ADR 0045](adr/0045-keep-the-heads-of-the-audit-chains-outside-of-the-database.md)). See the [runbook](backup-and-restore.md),
 [ADR 0044](adr/0044-treat-calls-as-uncertain-after-a-restore.md) and the [handoff](handoffs/claude/WP-401-backup-and-restore.md).
 
+## Database role (WP-304)
+
+The application can run with a role that does not own its tables: it adds audit events and records, but cannot change or remove them, and
+a separate step migrates as the owner ([guide](../deploy/runtime-role.md),
+[ADR 0046](adr/0046-run-the-application-without-the-rights-of-the-owner.md)). Tests run whole workflows and all cases with several replicas
+with it. By default the application still accepts to be the owner, and warns. Open: roles for authors, approvers and operators, approved-state
+snapshots, and the drill without the administration.
+
 ## Faults that stopped the whole process
 
 While connecting the workflows, author tests found six faults in the checkpoint path. Each could stop every workflow of a process, and

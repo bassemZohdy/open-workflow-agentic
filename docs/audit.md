@@ -137,10 +137,12 @@ A request is therefore 401 when nobody is identified and 403 when somebody is id
 
 ## 8. Deployment hardening
 
-In production the application must not connect as the table owner. The owner runs migrations and can disable the triggers; the application connects as the writer role below, which cannot. The SQL is what `WriterRoleTest` proves for the writer role. It is a deployment task: run it once as an administrator, and take the passwords from a secret store.
+In production the application must not connect as the owner of the tables. The owner can disable the triggers. [The role of the running application](../deploy/runtime-role.md) can only read audit events and add new ones, and the application can be told not to start with more rights (ADR 0046). `RestrictedRoleTest` runs it with this role.
+
+For tools that only write, read or clean the audit trail, these roles have still fewer rights. The SQL is what `WriterRoleTest` proves for the writer role. It is a deployment task: run it once as an administrator, and take the passwords from a secret store.
 
 ```sql
--- Writer: the application's audit role. INSERT and SELECT only; no UPDATE, DELETE or TRUNCATE on any audit table.
+-- Writer: INSERT and SELECT only; no UPDATE, DELETE or TRUNCATE on any audit table.
 create role oa_audit_writer login password '<from secret store>';
 grant usage on schema audit to oa_audit_writer;
 grant select, insert on audit.event, audit.head_log, audit.payload_blob to oa_audit_writer;
@@ -161,7 +163,7 @@ Two layers protect the events. The privilege layer (the writer has no UPDATE or 
 Operational rules:
 
 - Run migrations as the owner, never as `oa_audit_writer`.
-- The application needs a separate data source for the audit writer. Today `app-runtime` uses one data source for everything (ADR 0011); splitting it is part of WP-304 (separation of authority).
+- The application has no separate connection for audit events: a decision or a receipt and its audit event are stored in one transaction (ADR 0046).
 - `WriterRoleTest` creates and drops the role `oa_audit_writer_test` on the server it runs against. Do not run the test against a shared production cluster.
 - The reader and retention roles above are not exercised by a test yet.
 
