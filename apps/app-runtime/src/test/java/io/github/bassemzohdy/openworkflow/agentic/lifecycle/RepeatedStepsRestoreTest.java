@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +60,8 @@ class RepeatedStepsRestoreTest {
     /** So many checkpoints lead into the second round. */
     private static final int IN_THE_SECOND_ROUND = 34;
 
+    private static final Set<String> CHECKPOINTS = Set.of("taskRetried", "taskCompleted", "failureHandled");
+
     @Inject EngineStateWriter writer;
     @Inject JpaInstanceReader reader;
     @Inject DataSource data;
@@ -67,6 +70,8 @@ class RepeatedStepsRestoreTest {
     private final class Process implements AutoCloseable {
         final CompletableFuture<Void> crashed = new CompletableFuture<>();
         final AtomicInteger checkpoints = new AtomicInteger();
+        /** What the process has begun to write. Another branch can still be writing at the crash. */
+        final List<CompletableFuture<Void>> writing = new ArrayList<>();
         final PersistenceCommitGate gate = new PersistenceCommitGate(Duration.ofSeconds(20), Clock.systemUTC());
         final WorkflowApplication application;
         final WorkflowDefinition definition;
@@ -87,16 +92,19 @@ class RepeatedStepsRestoreTest {
                                 return CompletableFuture.completedFuture(null);
                             case "close":
                                 return null;
-                            case "taskRetried", "taskCompleted", "failureHandled":
-                                if (checkpoints.incrementAndGet() > crashAfter
-                                        || ((TaskContextData) arguments[1]).taskName().equals(crashAt)) {
-                                    crashed.complete(null);
-                                    return new CompletableFuture<>();
-                                }
-                                return method.invoke(writer, arguments);
                             default:
-                                return method.invoke(writer, arguments);
                         }
+                        var written = new CompletableFuture<Void>();
+                        synchronized (writing) {
+                            if (CHECKPOINTS.contains(method.getName()) && (checkpoints.incrementAndGet() > crashAfter
+                                    || ((TaskContextData) arguments[1]).taskName().equals(crashAt))) {
+                                crashed.complete(null);
+                                return new CompletableFuture<>();
+                            }
+                            writing.add(written);
+                        }
+                        return ((CompletableFuture<?>) method.invoke(writer, arguments))
+                                .whenComplete((done, failure) -> written.complete(null));
                     });
             var records = new CheckpointingWriter(crashing, gate, (operation, checkpoint) -> { });
             var builder = RecordedTries.applyTo(WorkflowApplication.builder(), records).withId(id).disableLifeCycleCEPublishing()
@@ -110,12 +118,23 @@ class RepeatedStepsRestoreTest {
         String run(WorkflowInstance instance) throws Exception {
             var result = instance.start();
             CompletableFuture.anyOf(result, crashed).get(20, TimeUnit.SECONDS);
+            finishWriting();
             assertTrue(gate.status().healthy(), () -> gate.status().toString());
             return crashed.isDone() ? null : (String) result.join().asMap().orElseThrow().get("path");
         }
 
+        /** The application takes the lock of a workflow before it restores it. This test does not, so it waits here. */
+        private void finishWriting() {
+            CompletableFuture<?>[] begun;
+            synchronized (writing) {
+                begun = writing.toArray(CompletableFuture[]::new);
+            }
+            CompletableFuture.allOf(begun).orTimeout(20, TimeUnit.SECONDS).join();
+        }
+
         @Override
         public void close() {
+            finishWriting();
             application.close();
             gate.close();
         }
