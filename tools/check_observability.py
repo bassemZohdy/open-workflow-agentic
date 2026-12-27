@@ -44,7 +44,7 @@ def check_workflows(assets, runbook):
         raise ValueError('Each workflow panel needs an id of its own')
     queries = [t['expr'] for p in panels for t in p['targets']]
     kept = set(assets['prometheus.example.json']['scrape_configs'][0]['metric_relabel_configs'][0]['regex'].strip('()').split('|'))
-    used = set(re.findall(r'agentic_[a-z_]+', '\n'.join(queries + [r['expr'] for r in rules])))
+    used = set(re.findall(r'(?:agentic|agroal)_[a-z_]+', '\n'.join(queries + [r['expr'] for r in rules])))
     if used | METRICS != kept:
         raise ValueError(f'The example collector must keep exactly the metrics in use: {sorted((used | METRICS) ^ kept)}')
     return queries

@@ -101,6 +101,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -202,6 +207,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -290,6 +300,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "20m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -377,6 +392,11 @@
         {
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
           "exp_alerts": []
         }
       ]
@@ -479,6 +499,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -579,6 +604,11 @@
         {
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
           "exp_alerts": []
         }
       ]
@@ -681,6 +711,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -782,6 +817,11 @@
         {
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
           "exp_alerts": []
         }
       ]
@@ -889,6 +929,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -990,6 +1035,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -1077,6 +1127,11 @@
         {
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
           "exp_alerts": []
         }
       ]
@@ -1179,6 +1234,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -1267,6 +1327,11 @@
           "eval_time": "12m",
           "alertname": "AuditCheckFailed",
           "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -1337,6 +1402,11 @@
               }
             }
           ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     },
@@ -1407,6 +1477,139 @@
               }
             }
           ]
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "the database connections do not suffice",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agroal_awaiting_count{job=\"open-workflow-agentic\",instance=\"runtime:8080\",datasource=\"default\"}",
+          "values": "0x3 7x30"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "job": "open-workflow-agentic",
+                "instance": "runtime:8080",
+                "datasource": "default",
+                "severity": "warning",
+                "owner": "runtime-operations"
+              },
+              "exp_annotations": {
+                "summary": "Work has been waiting for a database connection for five minutes",
+                "runbook_url": "https://github.com/bassemZohdy/open-workflow-agentic/blob/main/docs/operations-observability.md#connections-exhausted"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "work waits for a connection now and then",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "agroal_awaiting_count{job=\"open-workflow-agentic\",instance=\"runtime:8080\",datasource=\"default\"}",
+          "values": "0 3 0 0 5 1 0 0 2 0 0 4 6 0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowStartsRefused",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ServiceFailing",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectOutcomeUnknown",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EffectNotUndone",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ScheduledStartFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "EventUnusable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "WorkflowAbsent",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "AuditCheckFailed",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "12m",
+          "alertname": "ConnectionsExhausted",
+          "exp_alerts": []
         }
       ]
     }

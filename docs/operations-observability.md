@@ -121,7 +121,7 @@ historical count warning in favor of observation failure; it does not clear rows
 ## Alerts and dashboard for workflows
 
 `workflow-dashboard.json` shows the service calls and their waiting time, failing services, refused starts and requests, the
-outcomes of effects, what schedules and events have started, and workflows that are not in the engine. `workflow-rules.json` has eight
+outcomes of effects, what schedules and events have started, workflows that are not in the engine, and the database connections. `workflow-rules.json` has nine
 warnings. Like those above they are proposals: a deployment owner has to approve the thresholds and who gets them.
 
 The counters belong to one process each, so the panels add them up. They exist with the value 0 from the start of the process.
@@ -197,6 +197,18 @@ as well.
 `agentic_workflows_absent` is counted in each full pass of the reconciler. It is `NaN` before the first one. With several
 replicas each one counts all workflows that no replica runs, so take the maximum and not the sum.
 
+<a id="connections-exhausted"></a>
+### Work waits for database connections
+
+At each look for five minutes, something in this process waited for a connection of its pool. New starts and requests get 503, and a
+checkpoint that waits for longer than half of `agentic.persistence.commit-timeout` stops the process. Compare the connections in use
+with `quarkus.datasource.jdbc.max-size`:
+
+- All are in use, and the database answers slowly: look there first, for locks and for statements that take long.
+- All are in use, and the database is fast: more work comes than the pool can carry. Raise it, if PostgreSQL allows more connections
+  ([capacity](capacity.md)), or start another replica.
+- Few are in use: the database refuses new connections, or cannot be reached.
+
 ## Verification and remaining gates
 
 Run the five actual OutboxMetricsTest methods, then:
@@ -208,7 +220,7 @@ python tools/check_observability.py --promtool <verified-promtool3.15.0>
 The checker requires actual non-skipped method XML, evaluates eight rule scenarios
 against ALL five firing/non-firing alerts, evaluates the poison-panel values in
 all eight healthy/unhealthy/stale/missing/recovery scenarios, tests NaN comparison
-behavior and checks all dashboard query syntax. For the workflow alerts it evaluates ten scenarios against all five alerts, and
+behavior and checks all dashboard query syntax. For the workflow alerts it evaluates each scenario against every alert, and
 `WorkflowMetricsTest` proves that the running application exports each metric and outcome that an alert or a panel uses. The real Micrometer Prometheus registry test covers
 the exact initial-failure NaN/export/recovery names; promtool's input fixture
 format does not accept literal NaN samples, so the rule fixture separately checks

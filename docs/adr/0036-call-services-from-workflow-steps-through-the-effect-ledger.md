@@ -28,7 +28,7 @@ Only the service can recognize that two requests are the same. For that it needs
 - A step can wait for a long time. The limits of the step and of the workflow still count. When the time of the step is over or the workflow ends, nothing more is sent, and the outcome stays open in the ledger.
 - Recording an outcome by hand needs the operator interface of WP-108, which is not part of the application yet. Until then such a workflow can only be cancelled.
 - The request must be the same when it is made again. If it contains the current time, for example, the step fails with a conflict instead of calling twice.
-- Each approved step has its own threads, two by default, and each running call holds a database connection. All of them together may use half of the connections.
+- Each approved step has its own threads, two by default, and each running call holds a database connection. All of them together may use half of the connections. Starts take only what is left of three quarters, so that both together never hold all of them ([capacity](../capacity.md)).
 - An operator who retries a failed workflow starts a new one. It has other keys, so it makes all calls again.
 
 ## Alternatives not taken

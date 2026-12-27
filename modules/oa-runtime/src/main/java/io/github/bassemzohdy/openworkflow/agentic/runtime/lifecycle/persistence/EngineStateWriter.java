@@ -3,6 +3,7 @@ package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.EngineEnd;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.FlowEngineObserver;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.LifecycleFaults;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.PatientDataSource;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.StoreUnavailableException;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowHolders;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.WorkflowLog;
@@ -38,6 +39,7 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
     private static final Logger LOG = Logger.getLogger(EngineStateWriter.class);
 
     @Inject DataSource registry;
+    @Inject PatientDataSource patient;
     @Inject LifecycleFaults faults;
     @Inject CancellationAwareJpaOperations records;
     @Inject WorkflowHolders holders;
@@ -127,6 +129,12 @@ public class EngineStateWriter extends JpaInstanceWriter implements FailureRecor
     @Override
     @Transactional(Transactional.TxType.REQUIRES_NEW)
     protected void doTransaction(Consumer<PersistenceInstanceOperations> operation, WorkflowDefinitionData definition) {
+        // The transaction keeps this connection. Until there is one, nothing has been written, so a full pool is no failure.
+        try (var ignored = patient.getConnection()) {
+            LOG.trace("the checkpoint has a connection");
+        } catch (SQLException none) {
+            throw new StoreUnavailableException("no database connection for a checkpoint", none);
+        }
         super.doTransaction(operation, definition);
     }
 }

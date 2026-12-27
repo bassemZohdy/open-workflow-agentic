@@ -1273,7 +1273,8 @@
           "The time limit that a definition sets for a whole workflow holds. The engine ignores it, so its deadline is pinned with the instance, or the maximum lifetime of the deployment if that is shorter, and the reconciler cancels a late workflow, also after a restart. The application does not start with a limit that cannot be used. Author tests cover the ways to write a limit, the pinned row and a late workflow in the running application.",
           "A failure that a workflow handles stays a failure after a restart (docs/lifecycle.md, 9.13; ADR 0035). It is recorded before the first step of the catch, and the time of the next attempt before the delay, so the failed step does not run again, all attempts count and only the rest of the delay is left. The database refuses the record of a step whose attempt has already failed.",
           "Every pass of the reconciler goes through all overdue, interrupted and cancelled workflows, for at most a quarter of its interval, and the next one goes on where it stopped. Rows that cannot be repaired do not hide others, also after a restart.",
-          "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest)."
+          "The thread that renews the lease also ends the sessions of lost replicas, because the reconciler can wait for one of their locks itself (ReplicaEventTest).",
+          "Starts and approved calls share the limit of the connection pool, so that a quarter stays free, and a checkpoint waits for a connection instead of ending the work of the process (SharedPoolTest, StartAdmissionTest)."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
@@ -1282,7 +1283,7 @@
         "remaining_tasks": [
           "Verify a mixed-version rollout, including versions that do not record the beginning, the end or the holder of a workflow. The rights of the role of a deployment are in deploy/runtime-role.md.",
           "Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.",
-          "Verify the capacity of the shared connection pool and of a cluster under load.",
+          "Verify the capacity of a cluster under load, on several machines.",
           "Verify the takeover (ADR 0042) on Kubernetes: loss of a pod and of a node, and a rolling update. The earlier kind experiment used Flow's lease extension and test-only parts; see experiments/wp109-kubernetes/README.md."
         ],
         "evidence": [
@@ -1352,7 +1353,8 @@
           "modules/oa-runtime/src/main/resources/db/migration/V77_19__handled_failure.sql",
           "docs/adr/0035-record-a-failure-before-the-workflow-handles-it.md",
           "docs/handoffs/claude/WP-109-handled-failures.md",
-          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java"
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/ReplicaLoadTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/resilience/SharedPoolTest.java"
         ]
       }
     },

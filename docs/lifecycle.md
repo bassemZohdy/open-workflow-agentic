@@ -312,7 +312,7 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
 | `agentic.reconciler.restore-before-start` | `PT10S` | How long the start waits for the workflows that the engine restores (9.4). The reconciler goes on with the rest |
 | `agentic.reconciler.parallel-repairs` | `3` | How many workflows a pass resumes or repairs at the same time. The effective number is at most `max-concurrent-starts` minus one, and at least one |
-| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most its maximum pool size minus one; a one-connection pool is rejected. When full, a new start key is rejected with 503 before insertion and a repair waits up to five seconds; a matching existing key remains readable. |
+| `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most what the pool has left after a quarter of it, and after the connections that the [approved calls](#918-calls-through-the-effect-ledger) can hold; if nothing is left, the application does not start. When full, a new start key is rejected with 503 before insertion and a repair waits up to five seconds; a matching existing key remains readable. |
 | `agentic.dev.fault.crash-at` | unset | Dev only: halt the process (`137`) at `after-insert`, `after-prepare`, `before-first-record` or `before-accept` |
 | `agentic.dev.lifecycle-probes` | `false` | Dev only: expose `/dev/lifecycle/*` (probe effect, event injection). Never in a deployment. |
 
@@ -326,9 +326,10 @@ original pinned lifetime after authority admission and immediately before the fi
 finds expiry, the row remains pending for the reconciler; a prepared engine is not started by that call. This uses the
 service clock and does not stop an effect already in flight. The start holds a dedicated database
 connection for this lock while preparing and launching. Starts and reconciler repairs share a process-local budget
-for these locks which, for a recognized Agroal pool, leaves one slot outside the budget at initialization. It is not a reserved
-connection: registry operations and other components share the remaining pool and may still time
-out under load. Other datasource types use the configured limit without pool-size detection. Do not shrink the pool
+for these locks which, for a recognized Agroal pool, leaves a quarter of the connections (at least one) to all others, after those
+that the approved calls can hold. These are not reserved: registry operations and other components share them and may still time
+out under load. Starts and approved calls hold a connection while they need another one, so without a common limit they could take
+the whole pool and wait for each other. Other datasource types use the configured limit without pool-size detection. Do not shrink the pool
 while the process is running; restart to recalculate the limit. The limit is per process, not a cluster-wide reservation.
 Manually constructed reconcilers must be passed the same `StartAdmission` as the start service to share the budget.
 An in-flight start can pass its deadline while holding the lock: expiry waits until a later reconciliation pass and
@@ -1164,6 +1165,8 @@ registry/engine changes. Existing identical idempotency keys still return the
 original result to the same owner; another owner receives a conflict. Cancellation writes may still be attempted independently.
 
 `agentic.persistence.commit-timeout` defaults to PT30S (positive, at most PT5M).
+For up to half of this time a checkpoint waits for a database connection. Until it has one, nothing has been written, so a full
+pool or a short outage of the database loses nothing and does not stop the process (`SharedPoolTest`).
 There is no automatic reset or retry using the mutable in-memory workflow
 context. Restore from durable state in a healthy replacement process after
 storage recovers; an uncertain in-flight commit needs that same recovery path.

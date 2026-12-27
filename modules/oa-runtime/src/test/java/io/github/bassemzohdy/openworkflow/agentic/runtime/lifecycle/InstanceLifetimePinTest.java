@@ -199,7 +199,7 @@ class InstanceLifetimePinTest {
                 .jdbcUrl(db.getURL()).principal(new io.agroal.api.security.NamePrincipal(db.getUser()))
                 .credential(new io.agroal.api.security.SimplePassword(db.getPassword()));
         try (var pool = io.agroal.api.AgroalDataSource.from(configuration)) {
-            var admission = new StartAdmission(4, pool);
+            var admission = new StartAdmission(4, pool, 0);
             assertEquals(1, admission.capacity());
             var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
             WorkflowEngine engine = new Unlimited() {
@@ -242,7 +242,7 @@ class InstanceLifetimePinTest {
                 .principal(new io.agroal.api.security.NamePrincipal(db.getUser()))
                 .credential(new io.agroal.api.security.SimplePassword(db.getPassword()));
         try (var pool = io.agroal.api.AgroalDataSource.from(one)) {
-            assertThrows(IllegalArgumentException.class, () -> new StartAdmission(4, pool));
+            assertThrows(IllegalArgumentException.class, () -> new StartAdmission(4, pool, 0));
         }
     }
 

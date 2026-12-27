@@ -23,7 +23,7 @@ Not measured: several machines, large payloads, days of operation, many due time
 
 | Setting | Default | When to change it |
 |---|---|---|
-| `quarkus.datasource.jdbc.max-size` | 50 | **PostgreSQL must allow this for all processes together.** Its own default is 100 connections, some of them reserved. That is not enough for two full pools, or for the old and the new process of a release at the same time. Raise `max_connections` or lower the pool |
+| `quarkus.datasource.jdbc.max-size` | 50 | **PostgreSQL must allow this for all processes together.** Its own default is 100 connections, some of them reserved. That is not enough for two full pools, or for the old and the new process of a release at the same time. Raise `max_connections` or lower the pool. A small pool leaves fewer places to starts: a quarter stays free, and approved calls can hold up to half |
 | `agentic.lifecycle.max-concurrent-starts` | 4 | More starts at the same time. Others get 503 and repeat the request with the same key. Each start holds one connection and needs another one now and then |
 | `agentic.reconciler.parallel-repairs` | 3 | How many workflows go on at the same time after a restart. It uses the places of the starts and leaves one of them, so raise both |
 | `agentic.reconciler.restore-before-start` | 10 seconds | How long the start waits for the engine to restore workflows, before the application answers. The rest goes on later |
