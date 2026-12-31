@@ -224,15 +224,16 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
 
   /** Called after the engine ran a step, before it ends the step. */
   @Override
-  public CompletableFuture<TaskContext> cancelCheck(TaskContext step) {
-    if (!(info.tasks() instanceof StepHistory history)) {
-      return super.cancelCheck(step);
+  public <T> CompletableFuture<T> cancelCheck(T value) {
+    // The engine also checks other values than steps, such as the end of the workflow. Only steps wait for their turn.
+    if (!(value instanceof TaskContext step) || !(info.tasks() instanceof StepHistory history)) {
+      return super.cancelCheck(value);
     }
     CompletableFuture<Void> arrived = history.goOn(workflowContext, step);
     return arrived.isDone()
-        ? super.cancelCheck(step)
+        ? super.cancelCheck(value)
         : arrived.thenComposeAsync(
-            __ -> super.cancelCheck(step),
+            __ -> super.cancelCheck(value),
             workflowContext.definition().application().executorService());
   }
 
