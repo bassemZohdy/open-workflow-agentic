@@ -13,6 +13,8 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.bsc.langgraph4j.GraphInput;
+import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
 import org.bsc.langgraph4j.serializer.std.ObjectStreamStateSerializer;
 import org.junit.jupiter.api.Test;
@@ -34,7 +36,7 @@ class GraphTraceContextTest {
                     .addNode("node", node_async(node)).addEdge(START, "node").addEdge("node", END).compile();
             try {
                 var output = worker.submit(() -> {
-                    var result = graph.invoke(Map.of()).orElseThrow();
+                    var result = graph.invoke(GraphInput.noArgs(), RunnableConfig.builder().build()).orElseThrow();
                     assertFalse(Span.current().getSpanContext().isValid(), "worker context must be restored");
                     return result;
                 }).get(5, TimeUnit.SECONDS);

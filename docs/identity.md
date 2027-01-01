@@ -94,10 +94,10 @@ if it cannot be written the token is discarded. The token itself is held in memo
 Every non-success HTTP status is a failure whatever the OAuth error name says (`REFUSED` for 400/401/403, `UNAVAILABLE`
 otherwise, which a caller may retry); the `oauthError` is diagnostic only.
 
-Consequence worth knowing: an authorization server cannot issue a token shorter than its client's configured lifetime, so in
-the last 300 s of a grant, and in the last 300 s of the user's own token, the server's token would outlive its bound and is
-discarded: such an exchange fails and needs re-authorization. Keycloak does not shorten to the subject token (a 100 s subject
-token gave a 300 s exchanged token; section 9.3). Operators who need the full life should set the exchanging client's
+Consequence worth knowing: an authorization server does not know our grants and issues tokens of its client's configured
+lifetime, so in the last 300 s of a grant the server's token would outlive its bound and is discarded: such an exchange fails
+and needs re-authorization. The same holds in the last 300 s of the user's own token up to Keycloak 26.8.1 (a 100 s subject
+token gave a 300 s exchanged token); Keycloak 26.8.4 ends the exchanged token with the subject token (section 9.3). Operators who need the full life should set the exchanging client's
 access-token lifespan below 300 s.
 
 `ResourceTokenGuard` is what a tool or resource runs on the token it receives: audience exactly its own, a delegated token
@@ -107,7 +107,7 @@ for (tenant, user, actor) that covers them, and a bounded number of uses (defaul
 resource, so a runtime that passes it through fails there.
 
 Status: client and guard run **[verified]** against real Keycloak 26.2.5 (standard exchange: the answer has no `act`, so
-the client refuses it) and 26.8.1 (native delegation preview: the client issues a delegated token), by `KeycloakStandardIT` and
+the client refuses it), 26.8.1 and 26.8.4 (native delegation preview: the client issues a delegated token), by `KeycloakStandardIT` and
 `KeycloakDelegationIT` (section 9.4), and **[fake]** in the in-process unit tests against `DelegationAuthorizationServer` in oa-testkit.
 The real-provider gate is not closed until those tests pass in CI (section 9.4) and the review of the exact head is recorded.
 
@@ -258,8 +258,8 @@ available to steps (`InstanceAuthorities.recheck`) and is wired at resume. Verif
 
 Run on 2026-10-19 and 2026-10-20 against real Keycloak distributions (no container runtime in the authoring environment, so
 the tarballs were started with `kc.sh start-dev`): **26.2.5** and **26.8.1**, the latter with
-`--features=token-exchange-delegation,parameterized-scopes`. CI runs the same tests on the pinned images
-`quay.io/keycloak/keycloak:26.2.5` and `:26.8.1` (workflow `keycloak-interop`, PR #40). ADR 0021's H1 amendment decides what
+`--features=token-exchange-delegation,parameterized-scopes`, and again on 2027-01-01 against **26.8.4**. CI runs the same tests on the pinned images
+`quay.io/keycloak/keycloak:26.2.5` and `:26.8.4` (workflow `keycloak-interop`, PR #40). ADR 0021's H1 amendment decides what
 the product requires: native, issuer-signed actor proof; no actorless downgrade; no `may_act` hard-coded in a mapper.
 
 ### 9.1 Realm set-up that the old text left out (all needed, all found by failing)
@@ -272,7 +272,7 @@ the product requires: native, issuer-signed actor proof; no actorless downgrade;
    `tool-cases` the exchange is refused.
 4. `profile` and `email` are default scopes of every client and leak into exchanged tokens unless removed from the agent client.
 5. Token lifetime is the client's, not ours: the realm default was 3600 s. A client attribute `access.token.lifespan=300`
-   on the exchanging client gives 300 s. Lifetime is **not** limited by the subject token (see 9.3).
+   on the exchanging client gives 300 s. Up to 26.8.1 it is **not** limited by the subject token (see 9.3).
 6. Do **not** use hard-coded `tenant`/`sub_kind` mappers on the agent client. They also stamp user-subject exchanged tokens
    (alice's exchanged token became `sub_kind=AGENT`). Use user-attribute mappers and put the attributes on the agent's
    service-account user; then alice's token keeps `tenant-1` and no `sub_kind`.
@@ -297,7 +297,7 @@ the product requires: native, issuer-signed actor proof; no actorless downgrade;
 | A scope the user's token does not hold (`cases:delete`) but the client may use | **200, the scope is granted** | **200, the scope is granted** |
 | Unregistered audience | refused: **`invalid_client`** ("Audience not found"), not `invalid_target` | refused |
 | Subject token already expired / session logged out | refused (`invalid_request`, "Invalid token") | refused |
-| Lifetime of the exchanged token | 300 s (client attribute); **not** bounded by the subject token | 300 s; **not** bounded by the subject token |
+| Lifetime of the exchanged token | 300 s (client attribute); **not** bounded by the subject token | 300 s; **not** bounded by the subject token. Since 26.8.4 it ends with the subject token, unless the client attribute `standard.token.exchange.allowTokenExpirationAfterSubjectTokenExpiration` is `true` |
 | Signing-key rotation | n/a | a token of the new key is not accepted by a verifier until it has refetched the key set (rate limited to 30 s): refused fail-closed meanwhile |
 
 ### 9.3 What this means for the design
@@ -311,7 +311,8 @@ the product requires: native, issuer-signed actor proof; no actorless downgrade;
   1. *Scope.* The exchanged token's scopes come from the exchanging client's configuration, not from the user's token: a user
      who never held `cases:delete` still gets it in the exchanged token if the client may use it. The product refuses a request
      for a scope the verified subject token does not hold.
-  2. *Subject expiry.* A 100 s subject token produced a 300 s credential. The product refuses any signed `exp` past the verified
+  2. *Subject expiry.* A 100 s subject token produced a 300 s credential. Keycloak 26.8.4 shortens it, but
+     26.2.5 does not, and a client setting turns it off. The product refuses any signed `exp` past the verified
      subject expiry. The consequence is deliberate: a near-expiry subject token needs re-authorization.
   3. *Grant expiry and revocation.* The server does not know our grants. Expiry is bounded as above; revocation is checked before
      the request, after the answer, and at every resource.
@@ -328,7 +329,7 @@ the product requires: native, issuer-signed actor proof; no actorless downgrade;
 
 ### 9.4 The Keycloak integration tests (the real-provider gate)
 
-`KeycloakStandardIT` (profile `standard`, Keycloak 26.2.5) and `KeycloakDelegationIT` (profile `delegation`, Keycloak 26.8.1
+`KeycloakStandardIT` (profile `standard`, Keycloak 26.2.5) and `KeycloakDelegationIT` (profile `delegation`, Keycloak 26.8.4
 with the two features), in `apps/app-runtime/src/test/java/.../identity/`, run the product's own `JwtTokenVerifier`,
 `Rfc8693TokenExchanger`, `DelegationGrants` (PostgreSQL) and `ResourceTokenGuard` against a real server. `KeycloakRealm` builds
 a **uniquely named disposable realm** per class through the admin API and deletes it afterwards; `KeycloakHarness` wires the
@@ -373,7 +374,7 @@ Keycloak 26.8 in a stable (non-preview) configuration; any other identity provid
 
 ### 9.6 Reproduction recipe
 
-Start Keycloak 26.2.5 (or 26.8.1) as in 9.4. Use the admin REST API (`/admin/realms`) with an admin-cli password-grant token.
+Start Keycloak 26.2.5 (or 26.8.4) as in 9.4. Use the admin REST API (`/admin/realms`) with an admin-cli password-grant token.
 For delegation create the realm with `adminPermissionsEnabled=true`. Then, in this order:
 
 1. Realm with access token lifespan 3600 s. Add user-profile attributes `tenant` and `sub_kind`.

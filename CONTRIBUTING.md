@@ -45,7 +45,7 @@ require all module outputs and run only with the full build; every push to main 
 To run the application locally:
 
 ```bash
-mvn -B install -DskipTests          # once, so app-runtime can resolve oa-runtime
+mvn -B install -DskipTests -DskipITs   # once, so app-runtime can resolve oa-runtime
 cd apps/app-runtime && mvn quarkus:dev
 ```
 

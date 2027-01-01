@@ -60,8 +60,9 @@ final class KeycloakRealm implements AutoCloseable {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern FORM_ACTION = Pattern.compile("<form[^>]*\\baction=\"([^\"]+)\"");
-    private static final Pattern CONSENT_CODE = Pattern.compile(
-            "name=\"code\"\\s+value=\"([^\"]*)\"|value=\"([^\"]*)\"\\s+name=\"code\"");
+    /** The hidden field of the consent form. Its name is {@code code} up to Keycloak 26.8.1 and {@code session_code} in 26.8.4. */
+    private static final Pattern CONSENT_CODE =
+            Pattern.compile("<input type=\"hidden\" name=\"(code|session_code)\" value=\"([^\"]*)\"");
 
     private final String base;
     private final Config config;
@@ -342,7 +343,7 @@ final class KeycloakRealm implements AutoCloseable {
             answer.put(consent ? "accept" : "cancel", consent ? "Yes" : "No");
             Matcher code = CONSENT_CODE.matcher(next.body());
             if (code.find()) {
-                answer.put("code", code.group(1) != null ? code.group(1) : code.group(2));
+                answer.put(code.group(1), code.group(2));
             }
             next = browser("POST", formAction(next, "consent form"), answer, cookies);
         }
@@ -358,6 +359,19 @@ final class KeycloakRealm implements AutoCloseable {
         Answer token = form(tokenEndpoint(), Map.of("grant_type", "authorization_code", "code", result.get("code"),
                 "client_id", client, "redirect_uri", REDIRECT), null);
         return new Login(consentShown, consent, token, null);
+    }
+
+    /**
+     * Since 26.8.4 an exchanged token ends with its subject token at the latest. This client setting of Keycloak allows it to
+     * live longer, as every exchanged token could before.
+     */
+    void exchangedTokensMayOutliveTheSubject(boolean allowed) {
+        JsonNode agent = get(admin("/clients?clientId=" + AGENT)).body().get(0);
+        Map<String, Object> client = new LinkedHashMap<>(JSON.convertValue(agent, Map.class));
+        Map<String, Object> attributes = new LinkedHashMap<>(JSON.convertValue(agent.path("attributes"), Map.class));
+        attributes.put("standard.token.exchange.allowTokenExpirationAfterSubjectTokenExpiration", String.valueOf(allowed));
+        client.put("attributes", attributes);
+        must(send("PUT", admin("/clients/" + agent.path("id").asText()), client, adminToken));
     }
 
     /** Ends alice's sessions; every access token of those sessions is then refused by the exchange. */

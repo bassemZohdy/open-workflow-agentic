@@ -24,10 +24,11 @@ public final class InterruptedStart extends WorkflowMutableInstance {
     public static boolean prepare(WorkflowDefinition definition, String id, Map<String, Object> input) {
         // The lock of all other workflows that get their id from outside, see RestoredWorkflowInstance.
         synchronized (definition) {
-            if (definition.activeInstance(id).isPresent()) {
+            if (HeldWorkflows.find(definition, id).isPresent()) {
                 return false;
             }
-            new InterruptedStart(definition, id, definition.application().modelFactory().fromAny(input));
+            HeldWorkflows.hold(definition,
+                    new InterruptedStart(definition, id, definition.application().modelFactory().fromAny(input)));
             return true;
         }
     }

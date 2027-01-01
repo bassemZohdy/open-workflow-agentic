@@ -220,7 +220,7 @@ with `quarkus.datasource.jdbc.max-size`:
 Run the five actual OutboxMetricsTest methods, then:
 
 ```text
-python tools/check_observability.py --promtool <verified-promtool3.15.0>
+python tools/check_observability.py --promtool <verified-promtool3.17.0>
 ```
 
 The checker requires actual non-skipped method XML, evaluates eight rule scenarios
@@ -233,10 +233,10 @@ format does not accept literal NaN samples, so the rule fixture separately check
 unavailable initial observation and evaluates `vector(0/0) > 0` to an empty vector.
 
 The manual/PR `observability-contract` workflow verifies the upstream release
-archive digest before using promtool3.15.0. Upstream release metadata observed
-2026-10-21 is https://github.com/prometheus/prometheus/releases/tag/v3.15.0;
-Linux archive SHA2562a542df32eac02ee17b9d844fb2aa1de00dafa5476579ba8a3ba862e9d572ea0,
-Windows archive SHA2565d333b385557d9adc2ff015d13da9809baccc52fb800a82d1e5c94b79258f87e.
+archive digest before using promtool3.17.0. Upstream release metadata observed
+2027-01-01 is https://github.com/prometheus/prometheus/releases/tag/v3.17.0;
+Linux archive SHA2569a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427,
+Windows archive SHA256855e5b8faef5b332da9ee49dd18cb14eaa8e215cdccf0a7e54c3f24cec39f3d9.
 This is verification tooling, not a deployed Prometheus upgrade or recommendation.
 
 Actual artifact results belong in the GPT handoff at their exact tested SHA.

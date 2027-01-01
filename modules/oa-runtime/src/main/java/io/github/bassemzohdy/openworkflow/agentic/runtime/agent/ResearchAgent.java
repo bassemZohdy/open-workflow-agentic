@@ -25,6 +25,7 @@ import io.github.bassemzohdy.openworkflow.agentic.runtime.audit.AuditSink;
 import org.bsc.langgraph4j.action.NodeAction;
 import org.bsc.langgraph4j.CompileConfig;
 import org.bsc.langgraph4j.CompiledGraph;
+import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
 import org.bsc.langgraph4j.checkpoint.PostgresSaver;
@@ -156,8 +157,8 @@ public class ResearchAgent {
         // Validate checkpoint compatibility before requesting an already-registered task budget.
         graph.lastStateOf(config).ifPresent(snapshot -> ResearchStateVersion.requireContinuable(snapshot.state().data()));
         var runGraph = runGraph(threadId);
-        return runGraph.invoke(Map.of(ResearchState.TOPIC, topic,
-                        ResearchStateVersion.KEY, ResearchStateVersion.CURRENT), config)
+        return runGraph.invoke(GraphInput.args(Map.of(ResearchState.TOPIC, topic,
+                        ResearchStateVersion.KEY, ResearchStateVersion.CURRENT)), config)
                 .orElseThrow(() -> new IllegalStateException("Agent graph produced no state"));
     }
 
@@ -230,8 +231,8 @@ public class ResearchAgent {
                 return llm.completeReserved(control, allocation, occurrence, call);
             });
             control.requireCurrent(entry, executor);
-            var output = guarded.stream(Map.of(ResearchState.TOPIC, topic,
-                    ResearchStateVersion.KEY, ResearchStateVersion.CURRENT), config);
+            var output = guarded.stream(GraphInput.args(Map.of(ResearchState.TOPIC, topic,
+                    ResearchStateVersion.KEY, ResearchStateVersion.CURRENT)), config);
             boolean consumed = false;
             try (var stream = output.stream()) {
                 result = stream.reduce((left, right) -> right).map(node -> node.state())

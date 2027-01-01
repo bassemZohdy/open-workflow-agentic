@@ -1,6 +1,6 @@
 {
   "profile" : "OWS-pinned-portability-assessment",
-  "sdkVersion" : "7.35.3.Final",
+  "sdkVersion" : "7.35.4.Final",
   "specCommit" : "2dd2c84170d5f3e05d58e913e9ca298dcf8d543a",
   "schemaSha256" : "704ef5e91c5d823167dd8751794edb1dd1a6f9a3bdf9bfd389bf9c6b23ae3816",
   "scope" : "schema/model roundtrip; selected pure executions only; not full semantic conformance or product import/export",

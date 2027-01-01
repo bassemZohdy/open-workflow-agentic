@@ -1,6 +1,7 @@
 package io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle;
 
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.CancellableRestoredWorkflowInstance;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.HeldWorkflows;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.InterruptedStart;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.RestoredWorkflowInstance;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.UnrestorableStepsException;
@@ -63,6 +64,7 @@ public class FlowWorkflowEngine implements WorkflowEngine {
         WorkflowDefinition pinned = definition(definition).orElseThrow(
                 () -> new IllegalStateException("definition is not held by the engine"));
         WorkflowInstance instance = pinned.instance(input);
+        HeldWorkflows.hold(pinned, instance);
         String engineInstanceId = String.valueOf(instance.id());
         return new EngineLaunch() {
             @Override
@@ -73,12 +75,14 @@ public class FlowWorkflowEngine implements WorkflowEngine {
             @Override
             public void start() {
                 // start() returns a future that completes when the instance completes or waits. We do not wait for it.
-                if (!startPending(instance)) throw new IllegalStateException("prepared engine instance is no longer pending");
+                boolean started = startPending(instance);
+                HeldWorkflows.started(pinned, engineInstanceId);
+                if (!started) throw new IllegalStateException("prepared engine instance is no longer pending");
             }
 
             @Override
             public boolean discard() {
-                // prepare() registers a PENDING Flow instance. If the registry write loses a cancellation race,
+                // prepare() holds a PENDING Flow instance. If the registry write loses a cancellation race,
                 // end that still-pending instance so it is not left unregistered in Flow.
                 return endPending(pinned, instance);
             }
@@ -100,14 +104,14 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     @Override
     public Optional<ActiveInstance> activeInstance(DefinitionRef definition, String engineInstanceId) {
         return definition(definition)
-                .flatMap(pinned -> pinned.activeInstance(engineInstanceId))
+                .flatMap(pinned -> HeldWorkflows.find(pinned, engineInstanceId))
                 .map(instance -> new ActiveInstance(engineInstanceId, status(instance)));
     }
 
     @Override
     public List<String> activeInstanceIds(DefinitionRef definition) {
         return definition(definition)
-                .map(pinned -> pinned.activeInstances().stream().map(instance -> String.valueOf(instance.id())).toList())
+                .map(HeldWorkflows::ids)
                 .orElse(List.of());
     }
 
@@ -128,16 +132,18 @@ public class FlowWorkflowEngine implements WorkflowEngine {
 
     @Override
     public boolean startRestored(DefinitionRef definition, String engineInstanceId) {
-        Optional<WorkflowInstance> instance = definition(definition).flatMap(pinned -> pinned.activeInstance(engineInstanceId));
+        Optional<WorkflowInstance> instance = definition(definition).flatMap(pinned -> HeldWorkflows.find(pinned, engineInstanceId));
         if (instance.orElse(null) instanceof RestoredWorkflowInstance restored) {
             restored.prepare();
         }
-        return instance.isPresent() && startPending(instance.get());
+        boolean started = instance.isPresent() && startPending(instance.get());
+        definition(definition).ifPresent(pinned -> HeldWorkflows.started(pinned, engineInstanceId));
+        return started;
     }
 
     @Override
     public boolean cancel(DefinitionRef definition, String engineInstanceId) {
-        return definition(definition).flatMap(pinned -> pinned.activeInstance(engineInstanceId))
+        return definition(definition).flatMap(pinned -> HeldWorkflows.find(pinned, engineInstanceId))
                 .map(WorkflowInstance::cancel)
                 .orElse(false);
     }
@@ -146,7 +152,7 @@ public class FlowWorkflowEngine implements WorkflowEngine {
     public boolean end(DefinitionRef definition, String engineInstanceId) {
         WorkflowDefinition pinned = definition(definition).orElse(null);
         if (pinned == null) return false;
-        WorkflowInstance held = pinned.activeInstance(engineInstanceId).orElse(null);
+        WorkflowInstance held = HeldWorkflows.find(pinned, engineInstanceId).orElse(null);
         // This one can be cancelled before its start. If that fails, its records are still there, and the next request repeats it.
         if (held instanceof CancellableRestoredWorkflowInstance) return false;
         if (held != null) return endPending(pinned, held);
@@ -170,7 +176,7 @@ public class FlowWorkflowEngine implements WorkflowEngine {
 
     @Override
     public void abandon(DefinitionRef definition, String engineInstanceId) {
-        definition(definition).ifPresent(pinned -> pinned.activeInstance(engineInstanceId).ifPresent(held -> {
+        definition(definition).ifPresent(pinned -> HeldWorkflows.find(pinned, engineInstanceId).ifPresent(held -> {
             if (!endPending(pinned, held)) held.cancel();
         }));
     }

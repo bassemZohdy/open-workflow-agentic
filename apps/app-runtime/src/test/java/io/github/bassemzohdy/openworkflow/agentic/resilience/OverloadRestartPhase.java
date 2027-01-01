@@ -95,6 +95,9 @@ class OverloadRestartPhase extends WorkflowApiSupport {
             }
         }
         assertEquals(WORKFLOWS, count("task.instance where status in ('RUNNING', 'COMPLETED')"));
+        // A start is answered when the engine has accepted the workflow. The first record of it, with the holder, comes later.
+        // Without a record the next process starts the workflow anew, and this test is about those that go on.
+        until("a holder for each", () -> count("task.instance where status = 'RUNNING' and holder is null") == 0);
         Properties known = new Properties();
         known.setProperty("port", Integer.toString(service.port()));
         known.setProperty("requests", String.join(" ", service.requests()));

@@ -275,18 +275,27 @@ class KeycloakDelegationIT {
         long subjectExp = KeycloakRealm.payload(longLived).path("exp").asLong();
         assertTrue(issued.expiresAt().getEpochSecond() <= subjectExp);
 
-        // a subject token with 100 seconds left: the server still signs a 300 second token (it does not look at the
-        // subject's expiry), and the product refuses that overlong bearer instead of shortening its own metadata
+        // a subject token with 100 seconds left: the server ends the exchanged token with it (since 26.8.4)
         String shortLived = h.delegatedSubject(KeycloakRealm.CONSOLE_SHORT);
-        String workload = accessToken(h.realm.workloadToken());
-        Answer rawAnswer = h.realm.exchange(shortLived, merge(asked(TOOL, "cases:read"), actorFields(workload)));
-        assertEquals(200, rawAnswer.status(), () -> String.valueOf(rawAnswer.body()));
-        JsonNode raw = KeycloakRealm.payload(rawAnswer.text("access_token"));
-        assertTrue(raw.path("exp").asLong() > KeycloakRealm.payload(shortLived).path("exp").asLong(),
-                "the server's token outlives the subject token that authorized it");
-        ExchangeException overlong = refused(h.exchanger, h.request(shortLived, TOOL, READ, grant));
-        assertEquals(Code.BAD_RESPONSE, overlong.code());
-        assertTrue(overlong.getMessage().contains("subject"), overlong.getMessage());
+        long shortExp = KeycloakRealm.payload(shortLived).path("exp").asLong();
+        IssuedToken capped = h.exchanger.exchange(h.request(shortLived, TOOL, READ, grant));
+        assertEquals(shortExp, capped.expiresAt().getEpochSecond(), "the server's token ends with the subject token");
+
+        // a server that lets it live longer, by this setting or because it is older: it signs a 300 second token, and the
+        // product refuses that overlong bearer instead of shortening its own metadata
+        h.realm.exchangedTokensMayOutliveTheSubject(true);
+        try {
+            String workload = accessToken(h.realm.workloadToken());
+            Answer rawAnswer = h.realm.exchange(shortLived, merge(asked(TOOL, "cases:read"), actorFields(workload)));
+            assertEquals(200, rawAnswer.status(), () -> String.valueOf(rawAnswer.body()));
+            JsonNode raw = KeycloakRealm.payload(rawAnswer.text("access_token"));
+            assertTrue(raw.path("exp").asLong() > shortExp, "the server's token outlives the subject token that authorized it");
+            ExchangeException overlong = refused(h.exchanger, h.request(shortLived, TOOL, READ, grant));
+            assertEquals(Code.BAD_RESPONSE, overlong.code());
+            assertTrue(overlong.getMessage().contains("subject"), overlong.getMessage());
+        } finally {
+            h.realm.exchangedTokensMayOutliveTheSubject(false);
+        }
 
         // the same for a grant that ends sooner than the credential the server would issue
         DelegationGrant brief = h.grant(READ, Duration.ofSeconds(60));
