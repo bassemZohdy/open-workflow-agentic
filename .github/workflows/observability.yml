@@ -9,6 +9,7 @@ on:
       - 'tools/check_observability.py'
       - 'tools/preview_observability.py'
       - 'tools/preview_job_windows.py'
+      - 'tools/preview_job_posix.py'
       - 'tools/check_preview_job_windows.py'
       - 'modules/oa-runtime/src/**/outbox/OutboxMetrics*'
       - 'modules/oa-runtime/pom.xml'
@@ -19,6 +20,7 @@ on:
       - 'tools/check_observability.py'
       - 'tools/preview_observability.py'
       - 'tools/preview_job_windows.py'
+      - 'tools/preview_job_posix.py'
       - 'tools/check_preview_job_windows.py'
       - 'modules/oa-runtime/src/**/outbox/OutboxMetrics*'
       - 'modules/oa-runtime/pom.xml'
@@ -46,7 +48,7 @@ jobs:
       - name: Generated tracking is current
         run: python3 tools/render_requirements.py --check
       - name: Preview fixture driver compiles
-        run: python3 -m py_compile tools/preview_observability.py tools/preview_job_windows.py tools/check_preview_job_windows.py
+        run: python3 -m py_compile tools/preview_observability.py tools/preview_job_windows.py tools/preview_job_posix.py tools/check_preview_job_windows.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EXPERIMENT = ROOT / "experiments" / "wp109-kubernetes"
 IMAGE = "owa-wp109-kube-experiment:local"
+DATABASE_IMAGE = "postgres:16-alpine"
 NAMESPACE = "owa-wp109"
 TENANT = "wp109-test"
 
@@ -22,6 +23,15 @@ TENANT = "wp109-test"
 def run(*args, timeout=180, stdin=None):
     return subprocess.run(args, cwd=ROOT, text=True, encoding="utf-8", errors="replace", check=True, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, input=stdin, timeout=timeout).stdout
+
+
+def add_kind_config(parser):
+    parser.add_argument("--kind-settings", type=Path, help="file with more top-level settings for the kind cluster")
+
+
+def kind_settings(args):
+    return "kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\n" \
+        + (args.kind_settings.read_text(encoding="utf-8").rstrip() + "\n" if args.kind_settings else "")
 
 
 def eventually(label, predicate, timeout=120):
@@ -57,11 +67,12 @@ def free_port():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=IMAGE, help="prebuilt local image; must enable the experimental bridge")
+    parser.add_argument("--image", default=IMAGE, help="prebuilt local image, see README.md")
+    add_kind_config(parser)
     args = parser.parse_args()
     if args.image != IMAGE:
         raise ValueError(f"cluster manifest requires image {IMAGE}")
-    run("docker", "image", "inspect", args.image)
+    run("docker", "image", "inspect", args.image, DATABASE_IMAGE)
     cluster = "owa-wp109-" + uuid.uuid4().hex[:10]
     process = None
     with tempfile.TemporaryDirectory(prefix="owa-wp109-") as temporary:
@@ -75,9 +86,10 @@ def main():
             owned = True  # A failed creation can leave a partially created cluster with this unique name.
             print("Creating an isolated kind cluster", flush=True)
             run("kind", "create", "cluster", "--name", cluster, "--kubeconfig", kubeconfig,
-                "--image", "kindest/node:v1.36.1", "--wait", "120s", timeout=240)
+                "--image", "kindest/node:v1.36.1", "--config", "-", "--wait", "120s", timeout=240,
+                stdin=kind_settings(args))
             print("Loading the application image", flush=True)
-            run("kind", "load", "docker-image", args.image, "--name", cluster, timeout=240)
+            run("kind", "load", "docker-image", args.image, DATABASE_IMAGE, "--name", cluster, timeout=240)
             print("Starting PostgreSQL and the two replicas", flush=True)
             run("kubectl", "--kubeconfig", kubeconfig, "apply", "-f", str(EXPERIMENT / "database.yaml"))
             run(*kubectl, "wait", "--for=condition=Ready", "pod/db", "--timeout=180s", timeout=200)
@@ -149,19 +161,15 @@ def main():
                 raise RuntimeError("expected database-backed jobs are missing")
             print("PASS: lease takeover, restored waiting workflow, completion and retained database jobs", flush=True)
 
-            # The proposed schema and candidate reader are deliberately confined to this disposable test cluster.
             process.terminate(); process.wait(timeout=10); process = None
-            proposal = (ROOT / "modules/oa-runtime/src/main/resources/db/proposed/V81__pending_cancellation_receipt.sql")
-            run(*kubectl, "exec", "-i", "db", "--", "psql", "-U", "postgres", "-d", "agentic",
-                "-v", "ON_ERROR_STOP=1", stdin=proposal.read_text(encoding="utf-8"))
             run(*kubectl, "scale", "deployment/workflow", "--replicas=0")
             eventually("old replicas to exit", lambda: not json.loads(
                 run(*kubectl, "get", "pods", "-l", "app=workflow", "-o", "json"))["items"])
-            run(*kubectl, "set", "env", "deployment/workflow", "AGENTIC_TEST_PENDING_CANCELLATION_READER=true",
+            run(*kubectl, "set", "env", "deployment/workflow",
                 "AGENTIC_RECONCILER_WAIT_DEADLINE=PT20S", "QUARKUS_FLOW_DURABLE_KUBE_LEASE_MEMBER_DURATION=40")
             run(*kubectl, "scale", "deployment/workflow", "--replicas=2")
             run(*kubectl, "rollout", "status", "deployment/workflow", "--timeout=180s", timeout=200)
-            members = eventually("two member leases after test-reader rollout", lambda: (
+            members = eventually("two member leases after the rollout", lambda: (
                 m if len(m := {k: v for k, v in leases().items() if k.startswith("flow-pool-member-wp109-") and v}) == 2
                 and len(set(m.values())) == 2 else None))
             lease, original = sorted(members.items())[0]
@@ -209,8 +217,8 @@ def main():
             eventually("expired workflow cancellation", cancellation_observed)
             if sql(f"select resume_epoch from task.instance where id='{expired_id}'") != "0":
                 raise RuntimeError("expired workflow resumed")
-            if sql(f"select count(*) from task.pending_cancellation_receipt where instance_id='{expired_id}'") != "1":
-                raise RuntimeError("committed pending-cancellation receipt is missing")
+            if sql(f"select count(*) from workflowinstanceentity where instanceid='{expired_engine}'") != "0":
+                raise RuntimeError("the engine still has records of the cancelled workflow")
             replacement_log = run(*kubectl, "logs", replacement)
             if "probe-effect received instance=" + expired_engine in replacement_log:
                 raise RuntimeError("expired workflow invoked its effect after takeover")

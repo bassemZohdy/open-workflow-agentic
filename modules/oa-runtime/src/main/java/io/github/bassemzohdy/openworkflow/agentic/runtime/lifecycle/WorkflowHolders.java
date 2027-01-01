@@ -55,8 +55,8 @@ public class WorkflowHolders implements Holders {
     private enum Renewal { IN_TIME, LATE, REFUSED }
 
     /**
-     * How long the start waits until the engine has restored the workflows. The application does not answer before that, not even
-     * to a check whether it is alive.
+     * How long the workflows are restored before the application is ready. Its port is open by then, but the check for readiness
+     * says no.
      */
     @ConfigProperty(name = "agentic.reconciler.restore-before-start", defaultValue = "PT10S")
     Duration restoreBeforeStart = Duration.ofSeconds(10);

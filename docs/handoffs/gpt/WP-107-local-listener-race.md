@@ -48,6 +48,17 @@ failure**. Keep #75 open until its required failure correlation, restart/competi
 strict real-provider checks are complete. Do not increase the existing completion deadline
 or weaken the revoked-grant, renewed-authority or credential-persistence assertions.
 
+**Update of 2027-01-01: the race gives exactly that failure.** In a scratch copy of the packaged application, the SDK (7.35.4) waited three
+seconds between the selection of the bucket and the `add`. Nothing else was changed. `IdentityRecoveryIT` then
+
+- failed without the monitor of `AtomicInMemoryEvents`, at the assertion of the issue and with its symptom: instance `y` did not
+  complete within 90 seconds, `status WAITING`, and the engine still had it as `WAITING`;
+- passed with the monitor.
+
+The order in the test explains it: `y` begins to listen just after its resume, while `x` completes and removes the last listener of the same
+type. The log of the failure of October is lost, so this shows a sufficient cause, not the log of that run. The unchanged application
+passed 12 of 12 runs of the test, with six busy processes on four processors.
+
 ## Verification
 
 The final selected Linux run passed 15 tests in six suites with no failures, errors or skips.

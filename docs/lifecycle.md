@@ -291,7 +291,7 @@ A repair that fails does not keep the others from being done. It is logged, coun
 
 No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicationReadyEvent`, observed after Flow's restore. If the event does not come within `agentic.reconciler.warmup-timeout`, the state becomes `WARMUP_TIMED_OUT`, an error is logged, and no repair runs until it comes. The periodic pass starts after the startup pass and runs every `agentic.reconciler.interval`.
 
-**The start does not wait for thousands of workflows.** Flow restores them before the application opens its port, about 200 in a second, and until then even a check whether the process is alive gets no answer. So a platform could end the process again and again. After `agentic.reconciler.restore-before-start` the rest is left out, and the reconciler restores it like the workflows of a lost process (9.22, point 3) while the application answers. A request to cancel such a workflow is accepted, an event for it is stored, and both take effect when it goes on. Without the reconciler the start restores all of them (`OverloadRestartTest`).
+**The start does not wait for thousands of workflows.** The platform restores them before the application is ready, about 200 in a second (`WorkflowRestore`). The port is open by then, but `/q/health/ready` says no, so a platform that waits for it could end the process again and again. After `agentic.reconciler.restore-before-start` the rest is left out, and the reconciler restores it like the workflows of a lost process (9.22, point 3) while the application answers. A request to cancel such a workflow is accepted, an event for it is stored, and both take effect when it goes on. Without the reconciler the start restores all of them (`OverloadRestartTest`).
 
 ### 9.5 Settings
 
@@ -310,7 +310,7 @@ No sleep. The reconciler's startup pass is started by Flow's `WorkflowApplicatio
 | `agentic.reconciler.multi-replica` | `false` | Whether several processes run at the same time on this database (9.22). Set it in all of them. Without it, a process that starts replaces all others |
 | `agentic.replicas.lease` | `PT30S` | How long a process keeps its workflows without renewing its lease, from one second to ten minutes. It renews the lease every third of this time (9.22) |
 | `agentic.reconciler.batch-size` | `100` | Rows per page of the scans |
-| `agentic.reconciler.restore-before-start` | `PT10S` | How long the start waits for the workflows that the engine restores (9.4). The reconciler goes on with the rest |
+| `agentic.reconciler.restore-before-start` | `PT10S` | How long workflows are restored before the application is ready (9.4). The reconciler goes on with the rest |
 | `agentic.reconciler.parallel-repairs` | `3` | How many workflows a pass resumes or repairs at the same time. The effective number is at most `max-concurrent-starts` minus one, and at least one |
 | `agentic.lifecycle.max-concurrent-starts` | `4` | Shared per-process limit for start admissions and reconciler repairs; must be positive. For a recognized Agroal datasource the effective limit is at most what the pool has left after a quarter of it, and after the connections that the [approved calls](#918-calls-through-the-effect-ledger) can hold; if nothing is left, the application does not start. When full, a new start key is rejected with 503 before insertion and a repair waits up to five seconds; a matching existing key remains readable. |
 | `agentic.dev.fault.crash-at` | unset | Dev only: halt the process (`137`) at `after-insert`, `after-prepare`, `before-first-record` or `before-accept` |
@@ -361,8 +361,8 @@ deadline scan has not reached it; a cancellation request is not proof that the e
 The pinned Flow SDK refuses to cancel a restored `PENDING` instance. With one replica the runtime ends such an instance
 itself, and a crash during a cancellation is repaired (9.14). With several replicas the
 one that holds the workflow does this (9.22). An earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
-writer and consumer, which are off by default and refused outside the `itest` profile. They pass the Kubernetes failover
-scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md). Never start expired work merely to
+writer and consumer, which are off by default and refused outside the `itest` profile. They passed the Kubernetes failover
+scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md), which the application now passes without them. Never start expired work merely to
 make cancellation succeed.
 
 The proposed V82 workflow-owner lease is an isolated prerequisite, not an active owner mechanism. Its JDBC
@@ -687,7 +687,7 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | Somebody has recorded that the call was done, and the answer is not known | It fails with `urn:open-workflow-agentic:effect-without-answer`, status 409 |
 | Somebody has recorded that it was not done | It fails with `urn:open-workflow-agentic:effect-not-done`, status 409. The next attempt has a new key |
 | The request differs from the one that was made with this key | It fails with `urn:open-workflow-agentic:effect-conflict`, status 409 |
-| The time of the step is over, or the workflow is cancelled or has ended | It sends nothing more. An unknown outcome stays open |
+| The time of the step is over, or the workflow is cancelled or has ended | It sends nothing more, also if the workflow ends while the call is being recorded (`PurchaseTest`): then the call counts as not done. An unknown outcome stays open. A request that is on its way already cannot be taken back |
 
 | Setting of `agentic.effects.calls.<name>` | Default | |
 |---|---|---|
@@ -846,7 +846,7 @@ python3 tools/try_rolling_release.py <earlier git ref> [--kill]
 
 It builds both versions and replaces two replicas one after the other, while 21 workflows wait for a service, a person, events, a `wait`, or the delay of a retry. It fails if one of them does not complete, if a call that had its answer is made again, or if a repeated approved call has another key. The CI does not run it. A version from before V77.24 does not know that others can hold workflows and must not run beside a later one (9.23): with such a version the check fails.
 
-Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
+Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do. On Kubernetes, [`verify_takeover.py`](../experiments/wp109-kubernetes/README.md) checks the loss of a pod, a rolling update and the loss of a node. The CI does not run it.
 
 ### 9.23 A normal stop
 

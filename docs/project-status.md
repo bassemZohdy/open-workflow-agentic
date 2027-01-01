@@ -73,7 +73,8 @@ that it has lost. This is off by default. See [lifecycle, 9.22](lifecycle.md),
 
 T12 is automated with two real processes on one database: one is killed while its workflows wait for a person and for a time limit.
 `ReplicaLoadTest` does it
-with 200 workflows, also with a copy that loses its connection to the database. Kubernetes and a rolling update are not tested. The owner still has to decide how fast a takeover must be.
+with 200 workflows, also with a copy that loses its connection to the database. On Kubernetes the loss of a pod and of a node is tested in
+[an experiment](../experiments/wp109-kubernetes/README.md), and so is a rolling update from the version before. The CI does not run it. The owner still has to decide how fast a takeover must be.
 
 ## Starts at fixed times (WP-105)
 
@@ -196,7 +197,7 @@ snapshots, and the drill without the administration.
 One process was measured with 10,000 waiting workflows. The measurement found four faults, which are corrected: each pass of the reconciler
 asked the database about every waiting workflow, workflows went on one after the other after a restart, clients that kept starting new ones
 kept them from going on, and a new process answered nobody until the engine had restored all. Open: separate machines, realistic payloads, a
-soak test and agreed target numbers. See [capacity and tuning](capacity.md).
+soak test and agreed target numbers. Measured again with Flow 1.5.1: not slower, and 10,000 timers that are due at once complete in 94 seconds. See [capacity and tuning](capacity.md).
 
 ## Faults that stopped the whole process
 
@@ -348,11 +349,12 @@ activate an automatic recovery dispatcher or authorize private output release.
 The open repository issues remain:
 
 - [#75: intermittent identity recovery](https://github.com/bassemZohdy/open-workflow-agentic/issues/75):
-  isolate the causal race and add deterministic regression evidence. A passing rerun does not close it.
+  the race in the listener registration of the SDK gives exactly this failure, and `AtomicInMemoryEvents` prevents it
+  ([handoff](handoffs/gpt/WP-107-local-listener-race.md)). The log of the failing run is lost. The owner decides about closing it.
 - [#76: supported-only production identity profile](https://github.com/bassemZohdy/open-workflow-agentic/issues/76):
   the owner selected supported features only; implementation, threat-model and live Flow proof remain open.
 - [#26: framework upgrade assessment](https://github.com/bassemZohdy/open-workflow-agentic/issues/26):
-  retain the chosen dependency baseline until a separate compatibility assessment justifies a change.
+  everything is on the newest 3.x line since January 2027. Quarkus 4 waits for the final Quarkus Flow 2 (decision D-8).
 
 The rest of the 42 unfinished packages, their dependencies and decisions remain visible in the generated
 backlog. No deployment, production identity-profile approval or independent final project review is claimed.
