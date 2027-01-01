@@ -187,7 +187,7 @@ def main():
 
         since = time.time()
         second = replica('second')
-        say(f'the next process answers after {time.time() - since:.0f} s')
+        say(f'the next process is ready after {time.time() - since:.0f} s')
         going = ("select count(*) from task.instance where status in ('COMPLETED', 'FAILED', 'CANCELLED') or holder = "
                  "(select id from task.runtime_process order by started_at desc limit 1)")
         wait_for('all go on', lambda: number(going) == total, patience)
