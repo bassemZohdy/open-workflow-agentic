@@ -349,11 +349,12 @@ activate an automatic recovery dispatcher or authorize private output release.
 The open repository issues remain:
 
 - [#75: intermittent identity recovery](https://github.com/bassemZohdy/open-workflow-agentic/issues/75):
-  isolate the causal race and add deterministic regression evidence. A passing rerun does not close it.
+  the race in the listener registration of the SDK gives exactly this failure, and `AtomicInMemoryEvents` prevents it
+  ([handoff](handoffs/gpt/WP-107-local-listener-race.md)). The log of the failing run is lost. The owner decides about closing it.
 - [#76: supported-only production identity profile](https://github.com/bassemZohdy/open-workflow-agentic/issues/76):
   the owner selected supported features only; implementation, threat-model and live Flow proof remain open.
 - [#26: framework upgrade assessment](https://github.com/bassemZohdy/open-workflow-agentic/issues/26):
-  retain the chosen dependency baseline until a separate compatibility assessment justifies a change.
+  everything is on the newest 3.x line since January 2027. Quarkus 4 waits for the final Quarkus Flow 2 (decision D-8).
 
 The rest of the 42 unfinished packages, their dependencies and decisions remain visible in the generated
 backlog. No deployment, production identity-profile approval or independent final project review is claimed.

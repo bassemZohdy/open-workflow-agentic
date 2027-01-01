@@ -46,6 +46,10 @@ Not measured: several machines, large payloads, days of operation, many due time
 
 ## 4. How to measure again
 
-The numbers come from a throw-away test on top of `ReplicaSupport`: one process starts the workflows of
-`load-test/two-events`, a second one takes them over, and `pg_stat_statements` shows what the database does. The parts that must not get worse
+```bash
+python3 tools/measure_capacity.py [--ref <git ref>] [--events 500] [--timers 500]
+```
+
+It needs an empty database. It starts the workflows, kills the process, and lets the next one take them over when all timers are due.
+The numbers above are older: they come from a throw-away test, with Quarkus Flow 1.2.0. The parts that must not get worse
 have permanent tests: `ReconcilerManyWorkflowsTest`, `ReplicaLoadTest`, `OverloadTest` and `OverloadRestartTest`.
