@@ -252,6 +252,24 @@ Approved
 SLIs/SLOs, collector/sampling/redaction/retention and production dashboard/alert
 verification remain open. No package or acceptance status is promoted.
 
+### Look at the outbox dashboard in a real Grafana
+
+`tools/preview_observability.py` starts Grafana and Prometheus on this computer with recorded metrics. It needs a clean checkout and these files:
+
+- `target/grafana-13.4.1` and `target/prometheus`, for example copied with `docker cp` out of the images `grafana/grafana:13.4.1`
+  (`/usr/share/grafana`) and `prom/prometheus:v3.17.0` (`/bin/prometheus`);
+- `target/dashboard-preview-tools.json` with `grafanaVersion`, `prometheusVersion` and `grafanaHome`, the full path of the first;
+- a directory with `http-metrics.prom` and `metrics-initial.prom`, which `OutboxMetricsEndpointTest` and `OutboxMetricsTest` write to
+  `target/observability` of their modules.
+
+```sh
+python3 tools/preview_observability.py --sample-root target/preview-samples --source-sha "$(git rev-parse HEAD)"
+```
+
+Then type a state: `healthy`, `initial`, `stale`, `exporter-down`, `collector-down` or `recover`. The script compares the values of all panels
+and prints the address of the dashboard. `stop` ends everything that it started. On Linux, end it with `stop`: if the script itself is killed,
+Grafana and Prometheus go on.
+
 ## Traces of workflows
 
 With tracing on (`quarkus.otel.sdk.disabled=false`, off by default) each workflow that is chosen by the sampler has one trace. Whatever
