@@ -43,7 +43,7 @@ This covers steps that listen to one, any or all of several events, or collect u
 or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)). A loop handles
 events one by one; `foreach` is refused, because the engine does not run it reliably ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)).
 With two replicas, 400 events for 200 workflows are each used once, also if one replica is lost meanwhile.
-The package stays partial. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
+The package stays partial. T13 is automated for one replica. The content of used events is removed 30 days after the end of their workflow. The owner still has to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.
@@ -348,9 +348,6 @@ activate an automatic recovery dispatcher or authorize private output release.
 
 The open repository issues remain:
 
-- [#75: intermittent identity recovery](https://github.com/bassemZohdy/open-workflow-agentic/issues/75):
-  the race in the listener registration of the SDK gives exactly this failure, and `AtomicInMemoryEvents` prevents it
-  ([handoff](handoffs/gpt/WP-107-local-listener-race.md)). The log of the failing run is lost. The owner decides about closing it.
 - [#76: supported-only production identity profile](https://github.com/bassemZohdy/open-workflow-agentic/issues/76):
   the owner selected supported features only; implementation, threat-model and live Flow proof remain open.
 - [#26: framework upgrade assessment](https://github.com/bassemZohdy/open-workflow-agentic/issues/26):

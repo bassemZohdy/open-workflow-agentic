@@ -1,0 +1,53 @@
+name: release
+# Prepares a DRAFT of a release. Nobody sees it and no tag exists until the owner publishes the draft (docs/releases/README.md).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # For the draft.
+      checks: read
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_DB: agentic, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The build of this commit has passed
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=test&app_id=15368" \
+            --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+          if [ "$passed" = 0 ]; then
+            echo "The check 'test' has not passed for $GITHUB_SHA. Wait for it, or fix it."
+            exit 1
+          fi
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: '21', cache: maven }
+      - name: Application, list of components and checksums
+        run: python3 tools/package_release.py
+      - name: The archive sets up an empty database and starts
+        run: |
+          mkdir target/try
+          tar -xzf target/release/*.tar.gz -C target/try --strip-components=1
+          QUARKUS_INIT_AND_EXIT=true java -jar target/try/app/quarkus-run.jar
+      - name: Draft
+        run: |
+          version=$(head -1 target/try/VERSION)
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" > /dev/null 2>&1; then
+            echo "v$version exists already."
+            exit 1
+          fi
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "$version" \
+            --notes-file "docs/releases/$version.md" target/release/*

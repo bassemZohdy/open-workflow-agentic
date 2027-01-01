@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0
+
+- The project has a licence: [Apache-2.0](LICENSE).
+- **Changed:** the content of an event that a step has used is removed 30 days after the end of its workflow. Until now it stayed for good. Set `agentic.inbox.used-retention` to another time, or to nothing to keep it. ([Lifecycle, 12](docs/lifecycle.md), WP-107)
+- Releases can be made: `tools/package_release.py` builds the archive, the list of components (SBOM) and the checksums, and the workflow `release` prepares a draft. ([Releases](docs/releases/README.md), WP-307)
 - Fix: an approved service call is no longer sent if its workflow was cancelled while the call was being recorded. Before, the service could still charge or ship something after the cancellation was confirmed. The ledger now shows such a call as not done. ([Lifecycle, 9.18](docs/lifecycle.md), WP-108)
 - **Changed:** all dependencies are on the newest versions that fit together: Quarkus 3.40.2, Quarkus Flow 1.5.1, Quarkus LangChain4j 1.15.1, LangGraph4j 1.9.17, db-scheduler 0.0.4, Cedar 4.11.0, and the build plugins, test libraries and CI actions. Flow now starts restored workflows itself, which would skip the checks of the reconciler. So `quarkus.flow.persistence.auto-restore` has to be `false`, and the application does not start otherwise. To skip the process tests in a build, `-DskipITs` is needed next to `-DskipTests`. No migration. What is left to do is in [TODO.md](TODO.md), WP-402. ([ADR 0019](docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md))
 - New check before a release: `tools/try_rolling_release.py` replaces two replicas of an earlier version by the present one, one after the other, while 21 workflows run, and checks that they complete and that no service call is made twice without need. ([Lifecycle, 9.22](docs/lifecycle.md), WP-302, WP-109)

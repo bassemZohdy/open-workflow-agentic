@@ -5,6 +5,7 @@ import io.github.bassemzohdy.openworkflow.agentic.contracts.event.InboxMessage;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.id.UlidGenerator;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.Subject;
 import io.github.bassemzohdy.openworkflow.agentic.contracts.identity.SubjectKind;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.event.InboxRetentionJob;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.JdbcEventInbox;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.*;
 import io.quarkus.test.junit.QuarkusTest;
@@ -20,6 +21,7 @@ import org.postgresql.ds.PGSimpleDataSource;
 @QuarkusTest
 class JdbcEventInboxTest {
     @Inject JdbcEventInbox inbox;
+    @Inject InboxRetentionJob retention;
     @Inject InstanceStore store;
     @Inject DataSource dataSource;
 
@@ -233,6 +235,29 @@ class JdbcEventInboxTest {
         assertEquals("{\"ok\":true}", payload(row.tenant(), "unused"), "the other rule is for this one");
         assertFalse(receive(used).created(), "the event is still known");
         assertEquals(2, messages(row.tenant()));
+    }
+
+    @Test
+    void asDeliveredTheContentOfUsedEventsGoesThirtyDaysAfterTheEndOfTheirWorkflow() throws Exception {
+        for (var age : java.util.Map.of(29, "{\"ok\":true}", 31, JdbcEventInbox.REDACTED_DATA).entrySet()) {
+            InstanceRecord row = instance(true);
+            InboxMessage used = message(row, "used", "wait:1");
+            receive(used);
+            receive(message(row, "unused", "wait:2"));
+            inbox.match(row.tenant(), row.id(), "wait:1", used.type());
+            move(move(row, InstanceStatus.RUNNING, null), InstanceStatus.COMPLETED, null);
+            try (var c = dataSource.getConnection(); var s = c.prepareStatement(
+                    "update task.instance set updated_at = now() - make_interval(days => ?) where id = ?")) {
+                s.setInt(1, age.getKey());
+                s.setString(2, row.id().value());
+                assertEquals(1, s.executeUpdate());
+            }
+
+            retention.sweepUsed();
+
+            assertEquals(age.getValue(), payload(row.tenant(), "used"), age.getKey() + " days after the end");
+            assertEquals("{\"ok\":true}", payload(row.tenant(), "unused"), "nobody has decided about these");
+        }
     }
 
     @Test

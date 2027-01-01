@@ -62,6 +62,7 @@ Unit tests live with the library they test. Quarkus boot tests and packaged-proc
 [TODO.md](TODO.md) tracks every work package, deliverable, acceptance gate, open decision and deferred requirement.
 The [latest project status check](docs/project-status.md) records current verification and remaining delivery gates.
 
+- [Releases](docs/releases/README.md): how they are made and used.
 - [Architecture](docs/architecture.md) and [repository structure](docs/repository-structure.md).
 - [Lifecycle and recovery](docs/lifecycle.md), [capacity and tuning](docs/capacity.md), [human tasks](docs/human-tasks.md), [identity and delegation](docs/identity.md), [policy](docs/policy.md), [audit](docs/audit.md), and [contracts](docs/contracts.md).
 - [Requirements](docs/requirements/README.md), [acceptance tests](docs/test-cases.md), and [traceability](docs/traceability.md).
@@ -80,5 +81,9 @@ in the application or library responsible for that capability.
 Implementation progress is maintained in `docs/plan/work-packages.json`; TODO.md and the progress pages are generated.
 After editing a requirements, status or work-package JSON source, run `python3 tools/render_requirements.py`.
 CI checks that generated Markdown matches the source data.
+
+## Licence
+
+[Apache License 2.0](LICENSE).
 
 Evaluation background: [bassemZohdy/tech-reports](https://github.com/bassemZohdy/tech-reports).

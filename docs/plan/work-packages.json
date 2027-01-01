@@ -958,7 +958,7 @@
           "The application local-event fallback now serializes whole SDK registration/removal mutations, preventing a new same-type listener from being added to a bucket detached by removal of its last old listener. A deterministic test forces that interleaving in the actual pinned SDK and verifies loss in the raw broker and survival in the replacement. Publishing callbacks remain outside the mutation monitor. Injected-application tests cover successive waits and preservation of an explicit transport; the same managed executor is retained. This is a local broker fix, not durable governed inbox dispatch, distributed recovery acceptance or attribution of the historical issue75 failure.",
           "Operators see for each workflow how many events it has received and which of them no step has used, without the content (GET /operations/instances/{id}, events). ExternalEventWorkflowTest covers it.",
           "Operators with the verified scope oa.recover set aside an event that no step has used (POST /operations/instances/{id}/events/set-aside, V77_23). The step and the operator compete for the lock of the instance, so only one of them gets the event. ExternalEventWorkflowTest covers it, also with both at the same time.",
-          "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, off by default), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.",
+          "The content of used events can be redacted a set time after the end of their workflow (agentic.inbox.used-retention, 30 days by decision of the owner of 2027-01-01), but not before each checkpoint is acknowledged. JdbcEventInboxTest and InboxCheckpointRecoveryTest cover it.",
           "T13 is automated for one replica (PurchaseTest): the same event ten times, late events, 20 races between an event and a cancellation, and a refund that the service refuses.",
           "A step collects up to 128 events until another one comes or a condition holds (listen any with until, ADR 0041), in the order of receipt. The collection survives a crash and the time limit of a run. ExternalEventWorkflowTest and ExternalEventRestartTest cover it.",
           "A loop around a listen handles events one by one, also after a crash. A listen with foreach is refused for all events, because the engine runs its steps at the same time and loses their failures (ADR 0043). ExternalEventWorkflowTest, ExternalEventRestartTest and GovernedListensTest cover it.",
@@ -973,7 +973,7 @@
         "remaining_tasks": [
           "Prove the delivery of events with a database behind a real network. ReplicaEventTest covers two replicas on one machine with 400 events, the loss of one and of its connection to the database (ADR 0042). Extend the checks after a checkpoint to every later step, governed effect and cleanup.",
           "Establish commit-time event authority across blocked database commits, beyond the last application-level check.",
-          "Have the product owner decide how long the content of used events is kept (agentic.inbox.used-retention). Without a decision it is never removed.",
+          "Have the product owner decide whether events that no step has used are removed (agentic.inbox.retention-sweep-cron, off by default).",
           "Have the product owner confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033. Then decide about the V83 prototype, which is not used any more."
         ],
         "evidence": [
@@ -2239,11 +2239,19 @@
       ],
       "notes": "",
       "progress": {
-        "status": "not-started",
-        "implemented": [],
+        "status": "partial",
+        "implemented": [
+          "Release files: tools/package_release.py builds the application archive, a CycloneDX SBOM of its components and the checksums. The workflow release prepares a draft, which only the owner publishes (docs/releases/README.md)."
+        ],
         "completed_deliverables": [],
-        "remaining_tasks": [],
-        "evidence": []
+        "remaining_tasks": [
+          "Scan the components for known vulnerabilities.",
+          "Sign the release files, and the images once D-3 is decided."
+        ],
+        "evidence": [
+          "docs/releases/README.md",
+          "tools/test_package_release.py"
+        ]
       }
     },
     {
