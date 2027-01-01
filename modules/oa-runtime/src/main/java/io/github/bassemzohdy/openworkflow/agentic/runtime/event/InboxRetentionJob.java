@@ -14,9 +14,13 @@ import org.jboss.logging.Logger;
  * cron expression. Stage one redacts the payload of expired, unreferenced messages shortly after their retention ended
  * and keeps the row as a tombstone, so duplicate and conflicting redeliveries are still recognised. Stage two deletes
  * the tombstone after {@code agentic.inbox.tombstone-retention} (default 90 days), which is when the duplicate-receipt
- * window finally ends. With {@code agentic.inbox.used-retention}, it also redacts the events that steps have used, so long
- * after the end of their workflow; without it, their content is kept. It runs as a db-scheduler job (one run per schedule across replicas) in bounded batches, so a
- * late or failed sweep only delays space reclamation.
+ * window finally ends.
+ *
+ * <p>A job of its own redacts the events that steps have used, {@code agentic.inbox.used-retention} after the end of their
+ * workflow. Without this setting their content is kept.
+ *
+ * <p>Both run as db-scheduler jobs (one run per schedule across replicas) in bounded batches, so a late or failed sweep only
+ * delays space reclamation.
  */
 @ApplicationScoped
 public class InboxRetentionJob {
@@ -41,24 +45,41 @@ public class InboxRetentionJob {
     public void sweep() {
         try {
             int[] done = sweepOnce();
-            LOG.debugf("inbox retention sweep redacted %d payloads, %d of them used, and deleted %d tombstones", done[0] + done[2],
-                    done[2], done[1]);
+            LOG.debugf("inbox retention sweep redacted %d payloads and deleted %d tombstones", done[0], done[1]);
         } catch (RuntimeException e) {
             LOG.warnf(e, "inbox retention sweep failed; expired messages stay unmatchable and are handled by a later run");
         }
     }
 
-    /** Runs all stages in bounded batches; returns how many unused events it redacted, how many it deleted, and how many used ones it redacted. */
+    /** Each hour. It does nothing without the setting. */
+    @Scheduled(cron = "{agentic.inbox.used-sweep-cron:0 25 * * * ?}", identity = "inbox-used-retention",
+            concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    public void sweepUsed() {
+        try {
+            int done = sweepUsedOnce();
+            if (done > 0) {
+                LOG.infof("the content of %d used events is removed, because their workflows ended more than %s ago", done,
+                        usedRetention.orElseThrow());
+            }
+        } catch (RuntimeException e) {
+            LOG.warnf(e, "the content of used events could not be removed; a later run does it");
+        }
+    }
+
+    int sweepUsedOnce() {
+        if (usedRetention.isPresent() && usedRetention.get().isNegative()) {
+            throw new IllegalStateException("agentic.inbox.used-retention must not be negative");
+        }
+        return usedRetention.isEmpty() ? 0 : inBatches(() -> inbox.redactUsed(usedRetention.get(), BATCH));
+    }
+
+    /** Runs both stages in bounded batches; returns how many unused events it redacted and how many it deleted. */
     int[] sweepOnce() {
         if (tombstoneRetention == null || tombstoneRetention.compareTo(GRACE) <= 0) {
             throw new IllegalStateException("agentic.inbox.tombstone-retention must be longer than " + GRACE);
         }
-        if (usedRetention.isPresent() && usedRetention.get().isNegative()) {
-            throw new IllegalStateException("agentic.inbox.used-retention must not be negative");
-        }
         return new int[] {inBatches(() -> inbox.redactExpired(GRACE, BATCH)),
-                inBatches(() -> inbox.purgeExpired(tombstoneRetention, BATCH)),
-                usedRetention.isEmpty() ? 0 : inBatches(() -> inbox.redactUsed(usedRetention.get(), BATCH))};
+                inBatches(() -> inbox.purgeExpired(tombstoneRetention, BATCH))};
     }
 
     private static int inBatches(IntSupplier batch) {

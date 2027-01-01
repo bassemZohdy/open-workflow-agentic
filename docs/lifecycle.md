@@ -1403,13 +1403,14 @@ inbox until their retention ends:
 - the approval of the producer was withdrawn after the receipt. This also holds for an
   event that a step had taken but not used.
 
-**How long the content is kept.** Nothing is removed unless
-`agentic.inbox.retention-sweep-cron` is set. Then the content of an event that no step has
-used goes soon after its retention has ended, and the event itself after
-`agentic.inbox.tombstone-retention` (90 days) more. The content of a used event goes only if
-`agentic.inbox.used-retention` is set, for example to `P30D`: so long after its workflow
-has ended. Before that a crash can make it necessary again. The rest of a used event stays,
-because the record of the step refers to it, so a repeat is still recognized.
+**How long the content is kept.** The content of an event that a step has used is removed 30 days
+after its workflow has ended (`agentic.inbox.used-retention`, checked once an hour; empty: never).
+Before that a crash can make it necessary again. The rest of a used event stays, because the record
+of the step refers to it, so a repeat is still recognized.
+
+Events that no step has used stay unless `agentic.inbox.retention-sweep-cron` is set. Then their content
+goes soon after their retention has ended, and the event itself after
+`agentic.inbox.tombstone-retention` (90 days) more.
 
 **After a restart** the workflow waits again and goes on with the events that its step
 had taken. If the process died while it delivered one, this takes about half a minute,

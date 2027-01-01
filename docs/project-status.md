@@ -43,7 +43,7 @@ This covers steps that listen to one, any or all of several events, or collect u
 or a condition holds ([ADR 0041](adr/0041-collect-events-until-another-one-comes.md)). A loop handles
 events one by one; `foreach` is refused, because the engine does not run it reliably ([ADR 0043](adr/0043-handle-events-one-by-one-with-a-loop.md)).
 With two replicas, 400 events for 200 workflows are each used once, also if one replica is lost meanwhile.
-The package stays partial. T13 is automated for one replica. The owner still has to decide how long the content of used events is kept, and to
+The package stays partial. T13 is automated for one replica. The content of used events is removed 30 days after the end of their workflow. The owner still has to
 confirm rules 1, 2 and 8 of ADR 0031 and rules 3 and 4 of ADR 0033.
 
 **Not active in the shipped configuration:** no producer is approved, neither for running workflows nor for new ones.

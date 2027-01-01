@@ -82,4 +82,8 @@ Implementation progress is maintained in `docs/plan/work-packages.json`; TODO.md
 After editing a requirements, status or work-package JSON source, run `python3 tools/render_requirements.py`.
 CI checks that generated Markdown matches the source data.
 
+## Licence
+
+[Apache License 2.0](LICENSE).
+
 Evaluation background: [bassemZohdy/tech-reports](https://github.com/bassemZohdy/tech-reports).

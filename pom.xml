@@ -7,6 +7,12 @@
   <artifactId>open-workflow-agentic</artifactId>
   <version>0.1.0</version>
   <packaging>pom</packaging>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+    </license>
+  </licenses>
   <name>open-workflow-agentic</name>
   <description>Agentic process platform: Quarkus Flow (OWS workflows) + LangGraph4j agents in one Quarkus runtime</description>
 
