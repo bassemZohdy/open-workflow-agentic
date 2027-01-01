@@ -361,8 +361,8 @@ deadline scan has not reached it; a cancellation request is not proof that the e
 The pinned Flow SDK refuses to cancel a restored `PENDING` instance. With one replica the runtime ends such an instance
 itself, and a crash during a cancellation is repaired (9.14). With several replicas the
 one that holds the workflow does this (9.22). An earlier experiment for that case remains: a test-only reader, the proposed receipt schema V81 and its
-writer and consumer, which are off by default and refused outside the `itest` profile. They pass the Kubernetes failover
-scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md). Never start expired work merely to
+writer and consumer, which are off by default and refused outside the `itest` profile. They passed the Kubernetes failover
+scenarios of the [recovery handoff](handoffs/WP-109-pending-cancellation-reproduction.md), which the application now passes without them. Never start expired work merely to
 make cancellation succeed.
 
 The proposed V82 workflow-owner lease is an isolated prerequisite, not an active owner mechanism. Its JDBC

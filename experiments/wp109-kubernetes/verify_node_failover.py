@@ -8,14 +8,16 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from verify_failover import EXPERIMENT, IMAGE, NAMESPACE, ROOT, api, eventually, free_port, run
+from verify_failover import (DATABASE_IMAGE, EXPERIMENT, IMAGE, NAMESPACE, ROOT, add_kind_config, api, eventually, free_port,
+                             kind_settings, run)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--deadline", action="store_true", help="test expiry with the proposed schema and test-only reader")
+    parser.add_argument("--deadline", action="store_true", help="test expiry during the loss of the node")
+    add_kind_config(parser)
     args = parser.parse_args()
-    run("docker", "image", "inspect", IMAGE)
+    run("docker", "image", "inspect", IMAGE, DATABASE_IMAGE)
     cluster = "owa-node-" + uuid.uuid4().hex[:10]
     control, workers = cluster + "-control-plane", [cluster + "-worker", cluster + "-worker2"]
     forwarder = None
@@ -23,7 +25,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="owa-node-") as temp:
         kubeconfig = str(Path(temp) / "kubeconfig")
         config = Path(temp) / "kind.yaml"
-        config.write_text("kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n"
+        config.write_text(kind_settings(args) + "nodes:\n"
                           "- role: control-plane\n- role: worker\n- role: worker\n", encoding="utf-8")
         kubectl = ["kubectl", "--kubeconfig", kubeconfig, "-n", NAMESPACE]
         try:
@@ -37,6 +39,7 @@ def main():
                 run("kubectl", "--kubeconfig", kubeconfig, "label", "node", node, "owa-wp109-worker=true")
             print("Loading application image onto the worker nodes", flush=True)
             run("kind", "load", "docker-image", IMAGE, "--name", cluster, "--nodes", ",".join(workers), timeout=360)
+            run("kind", "load", "docker-image", DATABASE_IMAGE, "--name", cluster, "--nodes", control, timeout=240)
             database = (EXPERIMENT / "database.yaml").read_text(encoding="utf-8")
             before = "spec:\n  containers:"
             if database.count(before) != 1:
@@ -67,8 +70,7 @@ def main():
                 if deployment.count(before) != 1:
                     raise RuntimeError("unexpected reconciler configuration")
                 deployment = deployment.replace(before, before +
-                    "        - { name: AGENTIC_RECONCILER_WAIT_DEADLINE, value: PT20S }\n"
-                    "        - { name: AGENTIC_TEST_PENDING_CANCELLATION_READER, value: 'true' }\n")
+                    "        - { name: AGENTIC_RECONCILER_WAIT_DEADLINE, value: PT20S }\n")
             run("kubectl", "--kubeconfig", kubeconfig, "apply", "-f", "-", stdin=deployment)
             run(*kubectl, "rollout", "status", "deployment/workflow", "--timeout=180s", timeout=200)
 
@@ -78,10 +80,6 @@ def main():
             initial = pods()
             if len(initial) != 2 or {p["spec"]["nodeName"] for p in initial} != set(workers):
                 raise RuntimeError("the two ready replicas were not placed on separate workers")
-            if args.deadline:
-                proposal = ROOT / "modules/oa-runtime/src/main/resources/db/proposed/V81__pending_cancellation_receipt.sql"
-                run(*kubectl, "exec", "-i", "db", "--", "psql", "-U", "postgres", "-d", "agentic",
-                    "-v", "ON_ERROR_STOP=1", stdin=proposal.read_text(encoding="utf-8"))
             original = initial[0]["metadata"]["name"]
             survivor = initial[1]["metadata"]["name"]
             lost_node = initial[0]["spec"]["nodeName"]
@@ -151,8 +149,8 @@ def main():
                 eventually("expired workflow cancellation after node loss", cancelled, timeout=180)
                 if sql(f"select resume_epoch from task.instance where id='{instance_id}'") != "0":
                     raise RuntimeError("expired workflow resumed after node loss")
-                if sql(f"select count(*) from task.pending_cancellation_receipt where instance_id='{instance_id}'") != "1":
-                    raise RuntimeError("committed cancellation receipt is missing")
+                if sql(f"select count(*) from workflowinstanceentity where instanceid='{engine_id}'") != "0":
+                    raise RuntimeError("the engine still has records of the cancelled workflow")
                 if "probe-effect received instance=" + engine_id in run(*kubectl, "logs", replacement):
                     raise RuntimeError("expired workflow invoked its effect after node loss")
                 print("PASS: deadline expired during worker loss and was cancelled without resume", flush=True)
