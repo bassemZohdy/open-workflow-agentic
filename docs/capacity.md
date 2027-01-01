@@ -4,20 +4,31 @@
 
 ## 1. What was measured
 
-One process with 10,000 workflows. Each waits for an event. The application, PostgreSQL 16 and the clients shared 4 CPUs and 16 GB, so
-separate machines should do better. Settings as delivered.
+One process with 10,000 workflows, on 2027-01-01 with `tools/measure_capacity.py`, one run each. The application, PostgreSQL 16 and the
+clients shared 4 CPUs and 16 GB, so separate machines should do better. Settings as delivered. In the middle the present version, on the
+right the one before the update of January 2027 (`6f3bfa0`, Quarkus Flow 1.2.0).
 
-| What | Result |
+| Each workflow waits for an event | Flow 1.5.1 | Flow 1.2.0 |
+|---|---|---|
+| Starts in a second, with 10 clients | 94 | 91 |
+| The process while nothing happens | 6% of one CPU, 690 MB of memory, 17 connections | 5%, 700 MB, 17 |
+| New process after a crash: until it answers | 15 seconds | 5 seconds |
+| The same: until all 10,000 go on | 52 seconds | 60 seconds |
+| 500 events for 500 workflows at the same time | received in 9 seconds, all used after 10 | the same |
+
+The new process answers later than before, because it waits up to `restore-before-start` for the workflows. All of them go on sooner.
+
+| Each workflow has a `wait` | Flow 1.5.1 |
 |---|---|
-| Start of the workflows, with 10 clients | about 60 in a second |
-| An idle process with 10,000 waiting workflows | 6% of one CPU, less than 550 MB of Java heap, about 20 connections |
-| 500 events for 500 workflows at the same time | received in 4 seconds, all used after 12 |
-| New process after a crash: from the end of the lease until all 10,000 go on | about 100 seconds |
-| The same with 1,500 workflows, while clients start thousands of new ones | about 30 seconds |
-| New process after a stop: until it answers | 23 seconds, without `restore-before-start` 62 |
-| The same: until all 10,000 go on | about 2 minutes |
+| Starts in a second, with 10 clients | 94 |
+| 10,000 timers that are due at once, because no process ran: until the new process answers | 18 seconds |
+| The same: until all 10,000 workflows have completed, each with one call of a service | 94 seconds |
 
-Not measured: several machines, large payloads, days of operation, many due timers at once. There are no agreed target numbers yet.
+An earlier measurement, with Flow 1.2.0 and another test, had several replicas. Then a new process begins to take over when the lease of the
+lost one has ended. That took about 100 seconds for 10,000 workflows, and about 30 seconds for 1,500 while clients started thousands of
+new ones.
+
+Not measured: several machines, large payloads, days of operation. There are no agreed target numbers yet.
 
 ## 2. What limits what
 
@@ -51,5 +62,5 @@ python3 tools/measure_capacity.py [--ref <git ref>] [--events 500] [--timers 500
 ```
 
 It needs an empty database. It starts the workflows, kills the process, and lets the next one take them over when all timers are due.
-The numbers above are older: they come from a throw-away test, with Quarkus Flow 1.2.0. The parts that must not get worse
+The parts that must not get worse
 have permanent tests: `ReconcilerManyWorkflowsTest`, `ReplicaLoadTest`, `OverloadTest` and `OverloadRestartTest`.

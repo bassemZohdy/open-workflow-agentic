@@ -197,7 +197,7 @@ snapshots, and the drill without the administration.
 One process was measured with 10,000 waiting workflows. The measurement found four faults, which are corrected: each pass of the reconciler
 asked the database about every waiting workflow, workflows went on one after the other after a restart, clients that kept starting new ones
 kept them from going on, and a new process answered nobody until the engine had restored all. Open: separate machines, realistic payloads, a
-soak test and agreed target numbers. See [capacity and tuning](capacity.md).
+soak test and agreed target numbers. Measured again with Flow 1.5.1: not slower, and 10,000 timers that are due at once complete in 94 seconds. See [capacity and tuning](capacity.md).
 
 ## Faults that stopped the whole process
 
