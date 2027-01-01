@@ -56,8 +56,8 @@ def main():
     args = parser.parse_args()
     promtool = str(Path(args.promtool).resolve())
     version = subprocess.check_output([promtool, '--version'], text=True)
-    if 'version 3.15.0 ' not in version:
-        raise ValueError('Expected pinned promtool3.15.0')
+    if 'version 3.17.0 ' not in version:
+        raise ValueError('Expected pinned promtool3.17.0')
     assets = {p.name: json.loads(p.read_text(encoding='utf-8')) for p in ASSETS.glob('*.json')}
     if set(assets) != {'prometheus.example.json', 'outbox-rules.json', 'outbox-rules.test.json', 'outbox-dashboard.json',
                        'workflow-rules.json', 'workflow-rules.test.json', 'workflow-dashboard.json'}:

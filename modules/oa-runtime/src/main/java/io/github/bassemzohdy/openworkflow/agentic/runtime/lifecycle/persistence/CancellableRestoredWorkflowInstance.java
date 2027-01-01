@@ -50,13 +50,15 @@ public final class CancellableRestoredWorkflowInstance extends RestoredWorkflowI
                              PersistenceInstanceWriter writer, CancellablePersistenceReader reader,
                              CancellablePersistenceReader.OwnerStarter ownerStarter) {
     synchronized (definition) {
-      var existing = definition.activeInstance(info.id());
+      var existing = HeldWorkflows.find(definition, info.id());
       if (existing.isPresent()) {
         if (!(existing.get() instanceof CancellableRestoredWorkflowInstance guarded) || guarded.reader != reader)
           throw new IllegalStateException("existing restored instance belongs to another reader");
         return guarded;
       }
-      return new CancellableRestoredWorkflowInstance(definition, info, writer, reader, ownerStarter);
+      var restored = new CancellableRestoredWorkflowInstance(definition, info, writer, reader, ownerStarter);
+      HeldWorkflows.hold(definition, restored);
+      return restored;
     }
   }
 

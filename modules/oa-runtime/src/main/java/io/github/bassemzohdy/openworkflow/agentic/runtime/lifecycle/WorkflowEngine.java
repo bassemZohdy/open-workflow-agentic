@@ -92,8 +92,8 @@ public interface WorkflowEngine {
     }
 
     /**
-     * Starts an instance the engine holds in memory but has not started: a restored instance (PENDING) that Quarkus
-     * Flow does not start by itself (WP-003, fact 1; ADR 0019, Resume). Returns false when the instance is absent or
+     * Starts an instance the engine holds in memory but has not started: a restored instance (PENDING), which
+     * only the reconciler starts (ADR 0019, Resume). Returns false when the instance is absent or
      * is not pending, so a running instance is never started twice.
      */
     default boolean startRestored(DefinitionRef definition, String engineInstanceId) {

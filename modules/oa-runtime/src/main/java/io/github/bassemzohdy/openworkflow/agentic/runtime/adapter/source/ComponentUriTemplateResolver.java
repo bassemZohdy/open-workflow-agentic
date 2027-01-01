@@ -9,7 +9,7 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Compatibility adapter for SDK 7.35.3.Final's full-URI-as-path interpolation.
+/** Compatibility adapter for the SDK's (still so in 7.35.4.Final) full-URI-as-path interpolation.
  * Registered by this module's URITemplateResolver service descriptor, ahead of the
  * pinned SDK resolver (priority 1000). Changes ship only after normal integration review.
  * This retains the pinned JAX-RS template subset; it is not a target authorization policy

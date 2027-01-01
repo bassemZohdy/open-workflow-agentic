@@ -122,17 +122,17 @@ A user's request creates a delegation grant: scope, expiry, subject. It is not a
 
 | Need | Reuse | Status found on Maven Central (18 Oct 2026) | Build ourselves |
 |---|---|---|---|
-| Process engine | Quarkus Flow 1.2.0 | Stable core; extensions for JPA, Kubernetes durable mode, messaging, scheduler, OIDC, OpenTelemetry, gRPC | Governance around it |
-| Agent graphs | LangGraph4j 1.9.5 | Postgres saver, OpenTelemetry, AG-UI SDK, handoff modules | Graph catalog, interceptors |
-| Models, MCP, RAG, memory | Quarkus LangChain4j 1.14.2 (its BOM brings langchain4j 1.20.2, see the note below) | MCP, OIDC MCP and model auth providers, pgvector, memory stores, evaluation testing modules. Version 2.0.0.Beta1 exists (beta only) | Gateways, ACL-aware retrieval |
+| Process engine | Quarkus Flow 1.5.1 | Stable core; extensions for JPA, Kubernetes durable mode, messaging, scheduler, OIDC, OpenTelemetry, gRPC | Governance around it |
+| Agent graphs | LangGraph4j 1.9.17 | Postgres saver, OpenTelemetry, AG-UI SDK, handoff modules | Graph catalog, interceptors |
+| Models, MCP, RAG, memory | Quarkus LangChain4j 1.15.1 (its BOM brings langchain4j 1.23.0, see the note below) | MCP, OIDC MCP and model auth providers, pgvector, memory stores, evaluation testing modules. Version 2.0.0.Beta1 exists (beta only) | Gateways, ACL-aware retrieval |
 | Agent interop | A2A Java SDK, Apicurio registry integration | To be confirmed in WP-007 | Delegation scope and cycle control |
-| Timers | db-scheduler 0.0.2 | Young (0.0.x) | Deadlines tied to instances |
+| Timers | db-scheduler 0.0.4 | Young (0.0.x) | Deadlines tied to instances |
 | Identity | Keycloak, quarkus-oidc | Mature | Delegation grants |
 | Policy | OPA or Cedar | Decision in WP-006 | PEP library, fail-closed rules |
 
-Version note (checked 19 Oct 2026). The `quarkus-langchain4j-bom` 1.14.2 imports `dev.langchain4j:langchain4j-bom` 1.20.2, so the langchain4j libraries that the BOM manages are 1.20.2 (the dependency tree of the WP-007 spike resolved the same version). The number 1.14 names the Quarkus LangChain4j line, not the langchain4j library. On Maven Central that day the Quarkus 4 platform line had only 4.0.0.Beta1 and the quarkus-langchain4j 2 line only 2.0.0.Beta1, so neither had a final release; 1.15.0.CR1 is a release candidate. The 3.x platform has the final 3.40.1, which D-8 does not adopt. Revisit when finals ship (issue #26).
+Version note (checked 1 Jan 2027). The platform is on the newest 3.x set that fits together: Quarkus 3.40.2, Quarkus Flow 1.5.1 and Quarkus LangChain4j 1.15.1, which is what Flow 1.5.1 is built with. The number 1.15 names the Quarkus LangChain4j line; its BOM brings langchain4j 1.23.0. Quarkus 4.0.2 and Quarkus LangChain4j 2.0.0 are final, but Quarkus Flow 2 and LangGraph4j 2 are not (2.0.0-CR1 and 2.0.0-beta4). Flow 1.x does not run on Quarkus 4, so the move waits for them (D-8, issue #26). Its steps are in [TODO.md](../../TODO.md), WP-402.
 
-Known weak spots: `quarkus-flow-langchain4j` is Preview and `langchain4j-agentic` is experimental, so they are not used. There is no official Quarkus Flow to LangGraph4j bridge. Quarkus 4.0 and LangChain4j 2.0 are in beta; we stay on 3.39 and 1.14 and plan an upgrade (WP-402).
+Known weak spots: `quarkus-flow-langchain4j` is Preview and `langchain4j-agentic` is experimental, so they are not used. There is no official Quarkus Flow to LangGraph4j bridge. Quarkus 4 needs Quarkus Flow 2, which has no final release; we stay on 3.40 and 1.15 until then (WP-402).
 
 ## 4. Phases and milestones
 

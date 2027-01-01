@@ -33,19 +33,19 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <quarkus.platform.version>3.39.5</quarkus.platform.version>
-    <quarkus-flow.version>1.2.0</quarkus-flow.version>
-    <quarkus-langchain4j.version>1.14.2</quarkus-langchain4j.version>
-    <langgraph4j.version>1.9.5</langgraph4j.version>
-    <quarkus-db-scheduler.version>0.0.2</quarkus-db-scheduler.version>
-    <surefire-plugin.version>3.5.3</surefire-plugin.version>
-    <compiler-plugin.version>3.14.0</compiler-plugin.version>
-    <enforcer-plugin.version>3.5.0</enforcer-plugin.version>
-    <dependency-plugin.version>3.8.1</dependency-plugin.version>
-    <jandex-plugin.version>3.2.5</jandex-plugin.version>
-    <archunit.version>1.4.1</archunit.version>
+    <quarkus.platform.version>3.40.2</quarkus.platform.version>
+    <quarkus-flow.version>1.5.1</quarkus-flow.version>
+    <quarkus-langchain4j.version>1.15.1</quarkus-langchain4j.version>
+    <langgraph4j.version>1.9.17</langgraph4j.version>
+    <quarkus-db-scheduler.version>0.0.4</quarkus-db-scheduler.version>
+    <surefire-plugin.version>3.7.0</surefire-plugin.version>
+    <compiler-plugin.version>3.16.0</compiler-plugin.version>
+    <enforcer-plugin.version>3.8.0</enforcer-plugin.version>
+    <dependency-plugin.version>3.11.0</dependency-plugin.version>
+    <jandex-plugin.version>3.6.1</jandex-plugin.version>
+    <archunit.version>1.5.1</archunit.version>
     <json-schema-validator.version>2.0.8</json-schema-validator.version>
-    <cedar-java.version>4.10.0</cedar-java.version>
+    <cedar-java.version>4.11.0</cedar-java.version>
   </properties>
 
   <dependencyManagement>

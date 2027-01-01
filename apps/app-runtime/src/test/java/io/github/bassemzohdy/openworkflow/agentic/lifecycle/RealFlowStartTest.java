@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The real Quarkus Flow engine executes the definition shipped in {@code src/main/resources/flow}. No test engine
  * replaces it: the counting engine is configured without failures, so this call reaches {@code definition.instance}
- * and {@code start()} of Flow 1.2.0 and returns the engine's own instance id.
+ * and {@code start()} of Flow and returns the engine's own instance id.
  */
 @QuarkusTest
 @TestProfile(TrustedCallerProfile.class)

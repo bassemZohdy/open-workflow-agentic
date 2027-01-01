@@ -1,6 +1,6 @@
 {
   "specCommit" : "2dd2c84170d5f3e05d58e913e9ca298dcf8d543a",
-  "sdkVersion" : "7.35.3.Final",
+  "sdkVersion" : "7.35.4.Final",
   "fullSemanticConformance" : "NOT_ESTABLISHED",
   "scope" : "All pinned development CTK scenarios attempted unchanged with pure or controlled HTTP/OpenAPI/event providers",
   "publicProviderInteroperability" : "NOT_ESTABLISHED: loopback transport substitution, pinned document and in-memory event delivery",

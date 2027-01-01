@@ -30,7 +30,7 @@ Requires Java 21, Maven 3.9 or later, and PostgreSQL 16. Python 3 runs the docum
 ```bash
 docker compose up -d                 # development Postgres on localhost:5432/agentic
 export OPENAI_API_KEY=...             # or configure an OpenAI-compatible model gateway
-mvn -B install -DskipTests            # from the repository root
+mvn -B install -DskipTests -DskipITs   # from the repository root
 cd apps/app-runtime
 mvn quarkus:dev
 ```

@@ -192,8 +192,8 @@ class ExecutorCancelJpaTest {
                         query.setString(1, appId); query.setString(2, original.id());
                         try (var rows = query.executeQuery()) { rows.next(); assertEquals(0, rows.getInt(1)); }
                     }
-                    assertTrue(definition.activeInstance(restored.id()).isPresent(),
-                            "direct cancellation leaves the unstarted instance registered");
+                    assertTrue(definition.activeInstance(restored.id()).isEmpty(),
+                            "since SDK 7.35.4 the engine knows an instance only from its start on");
                     // A stale holder can still call start. Arm the test filter to stop before business work.
                     factory.cancelled.add(restored.id());
                     assertThrows(ExecutionException.class, () -> restored.start().get(10, TimeUnit.SECONDS));

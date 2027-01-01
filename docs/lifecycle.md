@@ -223,8 +223,8 @@ Code: `Reconciler`, `EngineStatusSync`, `FlowEngineObserver`, `RegistryScan`, `R
 
 | Topic | Observable | Used for | Evidence |
 |---|---|---|---|
-| Definitions warmed up and restored | Yes. Flow fires the CDI event `WorkflowApplicationReadyEvent` after warm-up. Its restore observes that event at the default observer priority. | The reconciler starts only after this event, observed at a later priority, so the restore has finished. A missing event is reported after `agentic.reconciler.warmup-timeout`. | Bytecode of `WorkflowApplicationInitializer` and `FlowPersistenceRestore` (1.2.0). Process test scenario A. |
-| Restored instance | Yes, as active and PENDING, not started (WP-003, fact 1). `WorkflowDefinition.activeInstance(id)` returns it. | `startRestored` calls `start()` on it. The runtime builds the instance itself (9.13). | WP-003 Q02, Q11; process test scenario A. |
+| Definitions warmed up and restored | Yes. Flow fires the CDI event `WorkflowApplicationReadyEvent` after warm-up. `WorkflowRestore` observes that event at the default observer priority; Flow's own restore is off. | The reconciler starts only after this event, observed at a later priority, so the restore has finished. A missing event is reported after `agentic.reconciler.warmup-timeout`. | Source of `WorkflowApplicationInitializer` and `FlowPersistenceRestore` (1.5.1). Process test scenario A. |
+| Restored instance | Not before its start: since SDK 7.35.4 `activeInstance(id)` returns only what was started. Flow's own restore starts everything that it finds (since 1.4.0), so `quarkus.flow.persistence.auto-restore` has to be `false`; with `true` the application does not start. | `WorkflowRestore` reads the workflows and `HeldWorkflows` keeps them, PENDING, until `startRestored` calls `start()`. The runtime builds the instance itself (9.13). | WP-003 Q02, Q11; process test scenario A. |
 | Status transitions RUNNING, WAITING, COMPLETED, FAULTED, CANCELLED | Yes. Every CDI bean of type `WorkflowExecutionListener` is bound into the application when it is built (bytecode of `WorkflowApplicationCreator`). `onWorkflowStatusChanged`, `onWorkflowCompleted`, `onWorkflowFailed`, `onWorkflowCancelled`. | `FlowEngineObserver` feeds `EngineStatusSync`. | `FlowStatusSyncTest`: WAITING, COMPLETED and FAILED reach the registry with the reconciler off. |
 | Persisted waiting status | No. Only SUSPENDED is written (WP-003, fact 2). | The observer is the only source of WAITING. | WP-003. |
 | Completed or cancelled instances after the fact | Not in Flow, which deletes its row (WP-003, fact 3). The runtime records the end in the registry row with this deletion (9.14). | The reconciler completes a row whose report was lost from the recorded end. | `RecordedEndTest`, `CancelRestartTest`. |
@@ -235,7 +235,7 @@ Code: `Reconciler`, `EngineStatusSync`, `FlowEngineObserver`, `RegistryScan`, `R
 | Instance id seen by a task | Yes. HTTP tasks send `X-Flow-Instance-Id` (WP-003, Q10). | The probe looks up the epoch of the instance from this header. | `DevLifecycleResource`; process test scenario A. |
 | SUSPENDED | Reported, no registry state. | Ignored. | `EngineStatusSyncMappingTest`. |
 
-Not observable with Flow 1.2.0: whether a side effect inside a task completed when the process died (the task reruns, WP-003 Q11). Not known either: how the engine ended an instance that a version before V77.15 started and that the engine no longer holds. Both are handled by audit, not by guessing (see 9.9).
+Not observable with Flow 1.5.1: whether a side effect inside a task completed when the process died (the task reruns, WP-003 Q11). Not known either: how the engine ended an instance that a version before V77.15 started and that the engine no longer holds. Both are handled by audit, not by guessing (see 9.9).
 
 ### 9.2 Repairs
 

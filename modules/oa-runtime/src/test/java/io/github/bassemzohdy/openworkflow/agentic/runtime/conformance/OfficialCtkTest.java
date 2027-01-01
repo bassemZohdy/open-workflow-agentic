@@ -150,7 +150,7 @@ class OfficialCtkTest {
         }
         assertEquals(11,features);assertEquals(21,scenarios.size());
         var report=OwsConformance.JSON.createObjectNode().put("specCommit",manifest.path("commit").asText())
-                .put("sdkVersion","7.35.3.Final").put("fullSemanticConformance","NOT_ESTABLISHED")
+                .put("sdkVersion","7.35.4.Final").put("fullSemanticConformance","NOT_ESTABLISHED")
                 .put("scope","All pinned development CTK scenarios attempted unchanged with pure or controlled HTTP/OpenAPI/event providers")
                 .put("publicProviderInteroperability","NOT_ESTABLISHED: loopback transport substitution, pinned document and in-memory event delivery");
         if(platform)report.put("runtimeAdapter","ComponentUriTemplateResolver: packaged service provider; upstream SDK measurement remains separate");

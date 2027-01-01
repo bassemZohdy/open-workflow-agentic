@@ -51,7 +51,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * The startup and periodic reconciler (ADR 0019, Resume and Retries; ADR 0023, decision 7; WP-105c).
  *
  * <p><b>When it runs.</b> It starts only after Flow has warmed its definitions and restored the waiting instances. The
- * signal is Flow's {@link WorkflowApplicationReadyEvent}. Flow's own restore observes that event at the default
+ * signal is Flow's {@link WorkflowApplicationReadyEvent}. {@code WorkflowRestore} observes that event at the default
  * priority, so this observer uses a later priority and runs after the restore. A warm-up that never finishes is
  * reported after {@code agentic.reconciler.warmup-timeout}; nothing is sleeping on a guessed delay.
  *
@@ -279,7 +279,7 @@ public class Reconciler {
     }
 
     /**
-     * Runs after Flow's restore, because of the later priority. Starts the startup pass on the reconciler's own
+     * Runs after the restore, because of the later priority. Starts the startup pass on the reconciler's own
      * thread, so the warm-up thread is not held by repairs.
      */
     @Priority(jakarta.interceptor.Interceptor.Priority.APPLICATION + 1000)

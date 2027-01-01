@@ -6,7 +6,7 @@ H02 remain partial. The checked-in [report](ows-portability-report.json) records
 including divergences. A green test means the assessment reproduced those facts;
 it does not turn a divergence into a supported feature.
 
-The profile pins Quarkus Flow 1.2.0 / Java SDK 7.35.3.Final and normative OWS schema
+The profile pins Quarkus Flow 1.5.1 / Java SDK 7.35.4.Final and normative OWS schema
 1.0.3 DEVELOPMENT profile at specification commit 2dd2c84170d5f3e05d58e913e9ca298dcf8d543a.
 The official latest-release API observed 2026-10-20 returns [v1.0.1](https://github.com/open-workflow-specification/specification/releases/tag/v1.0.1),
 published 2026-07-31. A separate released 1.0.1 schema at commit f43a6e3cfb97a724d4b434b0ecc769379af379e9

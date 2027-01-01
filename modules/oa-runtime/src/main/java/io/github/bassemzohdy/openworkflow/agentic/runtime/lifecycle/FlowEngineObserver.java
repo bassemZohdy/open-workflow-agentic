@@ -25,7 +25,7 @@ import org.jboss.logging.Logger;
 /**
  * The Quarkus Flow lifecycle listener that feeds {@link EngineStatusSync} (WP-105c, scope item 3). Flow binds every
  * CDI bean of type {@link WorkflowExecutionListener} into the {@code WorkflowApplication} when it is built
- * (bytecode of {@code WorkflowApplicationCreator}, 1.2.0), so no registration is needed. {@link Unremovable} keeps the
+ * (bytecode of {@code WorkflowApplicationCreator}), so no registration is needed. {@link Unremovable} keeps the
  * bean in deployments that do not otherwise inject it.
  *
  * <p>The listener only reports. An exception here would reach the engine's thread, so each handler catches and logs

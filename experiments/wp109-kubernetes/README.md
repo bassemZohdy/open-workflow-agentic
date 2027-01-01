@@ -12,6 +12,9 @@ implementation. The project's db-scheduler 0.0.2 implementation throws
 db-scheduler`. Lease readiness remained down and no leases were created. Thus the
 experiment did not reach failover and supplies no two-replica safety evidence.
 
+Since Flow 1.5.1 (January 2027) the lease controllers use an executor of their own and no longer call
+`Scheduler.newJob()`, so this failure should be gone. The experiment was not run again yet (WP-402 in TODO.md).
+
 The [db-scheduler documentation](https://docs.quarkiverse.io/quarkus-db-scheduler/dev/index.html#_programmatic_scheduling)
 describes a composite scheduler with an explicit `Scheduled.SIMPLE` selection for
 programmatic jobs. The pinned Flow extension does not make that selection. A fix

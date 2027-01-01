@@ -36,7 +36,7 @@ def build(ref, folder):
     flows.mkdir(parents=True, exist_ok=True)
     for flow in FLOWS:
         shutil.copy(flow, flows)
-    subprocess.run(['mvn', '-q', '-B', '-pl', 'apps/app-runtime', '-am', '-DskipTests', 'package'], cwd=folder, check=True)
+    subprocess.run(['mvn', '-q', '-B', '-pl', 'apps/app-runtime', '-am', '-DskipTests', '-DskipITs', 'package'], cwd=folder, check=True)
     say(f'{ref} is built')
     return folder / 'apps/app-runtime/target/quarkus-app/quarkus-run.jar'
 

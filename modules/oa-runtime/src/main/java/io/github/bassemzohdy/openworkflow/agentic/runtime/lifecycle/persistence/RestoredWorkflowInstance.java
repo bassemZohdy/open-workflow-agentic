@@ -49,7 +49,11 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
 
   static WorkflowInstance of(WorkflowDefinition definition, PersistenceWorkflowInfo info) {
     synchronized (definition) {
-      return definition.activeInstance(info.id()).orElseGet(() -> new RestoredWorkflowInstance(definition, info));
+      return HeldWorkflows.find(definition, info.id()).orElseGet(() -> {
+        var restored = new RestoredWorkflowInstance(definition, info);
+        HeldWorkflows.hold(definition, restored);
+        return restored;
+      });
     }
   }
 
@@ -63,7 +67,7 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
   public static void end(WorkflowDefinition definition, String id) {
     RestoredWorkflowInstance instance;
     synchronized (definition) {
-      instance = definition.activeInstance(id)
+      instance = HeldWorkflows.find(definition, id)
           .filter(RestoredWorkflowInstance.class::isInstance)
           .map(RestoredWorkflowInstance.class::cast)
           // It takes the place of a workflow that was prepared for its first start.
@@ -71,6 +75,7 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
               definition.application().modelFactory().fromNull(), null, Map.of(), Map.of())));
     }
     instance.end();
+    HeldWorkflows.release(definition, id);
   }
 
   private void end() {
@@ -224,15 +229,16 @@ public class RestoredWorkflowInstance extends WorkflowMutableInstance {
 
   /** Called after the engine ran a step, before it ends the step. */
   @Override
-  public CompletableFuture<TaskContext> cancelCheck(TaskContext step) {
-    if (!(info.tasks() instanceof StepHistory history)) {
-      return super.cancelCheck(step);
+  public <T> CompletableFuture<T> cancelCheck(T value) {
+    // The engine also checks other values than steps, such as the end of the workflow. Only steps wait for their turn.
+    if (!(value instanceof TaskContext step) || !(info.tasks() instanceof StepHistory history)) {
+      return super.cancelCheck(value);
     }
     CompletableFuture<Void> arrived = history.goOn(workflowContext, step);
     return arrived.isDone()
-        ? super.cancelCheck(step)
+        ? super.cancelCheck(value)
         : arrived.thenComposeAsync(
-            __ -> super.cancelCheck(step),
+            __ -> super.cancelCheck(value),
             workflowContext.definition().application().executorService());
   }
 

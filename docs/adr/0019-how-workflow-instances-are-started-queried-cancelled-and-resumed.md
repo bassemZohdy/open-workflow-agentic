@@ -74,3 +74,18 @@ Items 3 and 4 are implemented. No other part of this ADR is changed by the owner
 The original missed-deadline decision remains the default. The optional multi-replica setting adds an explicit
 unconfirmed-outcome state when an engine id is absent locally, because a different replica may hold that instance.
 It does not establish a distributed lease or prove failover; the rollout and verification gates remain open.
+
+## Amendment: Quarkus Flow 1.5.1 (2027-01-01)
+
+Status: implemented with the upgrade from 1.2.0; for the owner to confirm.
+
+The upgrade re-tested the two facts that this ADR asks for on every upgrade.
+
+1. **The restore gap is fixed upstream, and its fix does not suit us.** Since 1.4.0 (quarkiverse/quarkus-flow #1116) Flow's restore starts every workflow that it finds, as soon as the definitions are warmed up. This is right for an application without a registry. Here it would start workflows whose cancellation is recorded, that another replica holds, whose definition or approvals have changed, or whose caller has lost the right. It also ran steps twice, because the reconciler started the same workflows. So the decision stands, and only its means change:
+   - `quarkus.flow.persistence.auto-restore=false`. With `true` the application refuses to start.
+   - `WorkflowRestore` reads the workflows at the same moment as Flow did, and starts none.
+   - The reconciler starts each one after its checks, as before.
+2. **The engine no longer knows a workflow before its start.** Since SDK 7.35.4 (serverlessworkflow/sdk-java #1828) `activeInstances()` holds only what was started. `HeldWorkflows` keeps the others: restored, taken over, or prepared for their first start. `FlowWorkflowEngine` looks in both places, so the reconciler still sees them as PENDING. The SDK now also refuses a second start of the same id, which is one more guard.
+3. **The retry default is still three.** `quarkus.flow.http.client.resilience.retry.max-retries=0` stays.
+
+Alternative not taken: let Flow start everything and have the steps wait for the reconciler. Every check would then have to come before the first step of a workflow that already runs, and a cancelled workflow would have to be stopped instead of never started.
