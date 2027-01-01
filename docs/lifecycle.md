@@ -687,7 +687,7 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | Somebody has recorded that the call was done, and the answer is not known | It fails with `urn:open-workflow-agentic:effect-without-answer`, status 409 |
 | Somebody has recorded that it was not done | It fails with `urn:open-workflow-agentic:effect-not-done`, status 409. The next attempt has a new key |
 | The request differs from the one that was made with this key | It fails with `urn:open-workflow-agentic:effect-conflict`, status 409 |
-| The time of the step is over, or the workflow is cancelled or has ended | It sends nothing more. An unknown outcome stays open |
+| The time of the step is over, or the workflow is cancelled or has ended | It sends nothing more, also if the workflow ends while the call is being recorded (`PurchaseTest`): then the call counts as not done. An unknown outcome stays open. A request that is on its way already cannot be taken back |
 
 | Setting of `agentic.effects.calls.<name>` | Default | |
 |---|---|---|

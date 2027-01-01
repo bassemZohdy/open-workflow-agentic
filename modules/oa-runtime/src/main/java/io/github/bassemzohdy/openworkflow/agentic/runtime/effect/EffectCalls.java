@@ -585,6 +585,15 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer, Runnin
         public Reply execute(String key) throws InterruptedException {
             boolean first = !asked;
             asked = true;
+            // The records of the call take time, and the workflow can have been cancelled since the check before them.
+            String now = registered(workflow.instanceData().id()).map(Registered::status).orElse("unknown");
+            if (!now.equals("RUNNING") && !now.equals("WAITING")) {
+                WorkflowLog.aboutEngine(workflow.instanceData().id(), step.position().jsonPointer(),
+                        () -> LOG.infof("%s: the workflow is %s, so the call is not sent", where(), now));
+                failure = error(NOT_DONE, "The workflow has ended, so the call was not sent", "the workflow is " + now);
+                // An earlier request can have reached the service, and a refused undo cannot be repeated.
+                return first && original == null ? new Reply(Outcome.FAILED, "not sent") : new Reply(Outcome.UNKNOWN, null);
+            }
             headers.put(step, new Header(service.call().keyHeader(), key));
             try {
                 request.apply(workflow, step, input).thenAccept(output -> replies.store(command.key(), workflow, output))

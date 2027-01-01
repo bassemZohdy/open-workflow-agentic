@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.bassemzohdy.openworkflow.agentic.effect.RememberingService.Behavior;
 import io.github.bassemzohdy.openworkflow.agentic.identity.FakeIdpResource;
+import io.github.bassemzohdy.openworkflow.agentic.runtime.effect.EffectCalls;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.event.StructuredEvent;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.InstanceStatus;
 import io.github.bassemzohdy.openworkflow.agentic.runtime.lifecycle.persistence.PersistenceCommitGate;
@@ -48,6 +49,7 @@ class PurchaseTest extends EffectSupport {
     }
 
     @Inject PersistenceCommitGate checkpoints;
+    @Inject EffectCalls calls;
 
     private static ValidatableResponse confirm(String instance, String event) throws Exception {
         return as("shop", TENANT, "oa.events.receive").contentType(StructuredEvent.CONTENT_TYPE)
@@ -107,6 +109,37 @@ class PurchaseTest extends EffectSupport {
         assertTrue(checkpoints.status().healthy(), checkpoints.status().toString());
     }
 
+    /** The platform records a call before it makes it. A cancellation that comes in between must still stop the call. */
+    @Test
+    void aCallThatIsNotSentYetWhenTheWorkflowIsCancelledIsNeverSent() throws Exception {
+        String order = id();
+        String instance;
+        try (var blocker = dataSource.getConnection(); var statement = blocker.createStatement()) {
+            // The attempt is the last thing that is recorded. It has to wait here for the test.
+            statement.execute("""
+                    create function service_test_hold() returns trigger language plpgsql as
+                        $$ begin perform pg_advisory_xact_lock_shared(4711); return new; end $$;
+                    create trigger service_test_hold before insert on effect.event
+                        for each row when (new.reason = 'effect.dispatch') execute function service_test_hold();
+                    select pg_advisory_lock(4711)""");
+            try {
+                instance = order("purchase", order);
+                until("the call is about to be made", () -> !list("select pid from pg_locks where not granted "
+                        + "and locktype = 'advisory' and objid = 4711").isEmpty());
+                cancelWorkflow(TENANT, instance).statusCode(202);
+                assertEquals(InstanceStatus.CANCELLED, end(TENANT, instance));
+            } finally {
+                statement.execute("select pg_advisory_unlock(4711)");
+                statement.execute("drop function service_test_hold cascade");
+            }
+        }
+        until("the call is settled", () -> !effectStates(instance, "charge").equals(List.of("INTENDED")));
+        assertEquals(List.of(), requests(order, "charge"));
+        assertEquals(List.of("FAILED"), effectStates(instance, "charge"));
+        assertEquals(List.of(0, 0, 0), done(order));
+        assertEquals(InstanceStatus.CANCELLED, row(TENANT, instance).status());
+    }
+
     /** The event and a cancellation at the same time. Each workflow ends in one way, and does nothing after that. */
     private void races() throws Exception {
         List<String> orders = new ArrayList<>();
@@ -138,6 +171,8 @@ class PurchaseTest extends EffectSupport {
                 ends.add(end(TENANT, instance));
             }
         }
+        // A call that was on its way when its workflow was cancelled still arrives.
+        until("no call is on its way", () -> calls.running() == 0);
         List<List<Integer>> results = new ArrayList<>();
         for (String order : orders) {
             results.add(done(order));
