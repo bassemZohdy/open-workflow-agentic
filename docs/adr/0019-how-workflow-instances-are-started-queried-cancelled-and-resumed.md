@@ -77,7 +77,7 @@ It does not establish a distributed lease or prove failover; the rollout and ver
 
 ## Amendment: Quarkus Flow 1.5.1 (2027-01-01)
 
-Status: implemented with the upgrade from 1.2.0; for the owner to confirm.
+Status: accepted by the owner on 2027-01-01; implemented with the upgrade from 1.2.0.
 
 The upgrade re-tested the two facts that this ADR asks for on every upgrade.
 
