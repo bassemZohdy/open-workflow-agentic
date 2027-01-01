@@ -846,7 +846,7 @@ python3 tools/try_rolling_release.py <earlier git ref> [--kill]
 
 It builds both versions and replaces two replicas one after the other, while 21 workflows wait for a service, a person, events, a `wait`, or the delay of a retry. It fails if one of them does not complete, if a call that had its answer is made again, or if a repeated approved call has another key. The CI does not run it. A version from before V77.24 does not know that others can hold workflows and must not run beside a later one (9.23): with such a version the check fails.
 
-Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do.
+Tests: `WorkflowHoldersTest` checks the rules for claims. `LifecycleRecoveryIT` runs two real processes on one database: one is killed, one is paused and comes back, and one is replaced. `ReplicaEventTest.aLockOfALostReplicaIsReleasedAlsoWhenTheReconcilerWaitsForIt` checks point 7. `ReplicaLoadTest` does the same with 200 workflows whose service does not answer: one process is killed, one loses its connection to the database, or both do. On Kubernetes, [`verify_takeover.py`](../experiments/wp109-kubernetes/README.md) checks the loss of a pod, a rolling update and the loss of a node. The CI does not run it.
 
 ### 9.23 A normal stop
 

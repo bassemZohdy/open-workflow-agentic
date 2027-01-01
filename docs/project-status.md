@@ -74,7 +74,7 @@ that it has lost. This is off by default. See [lifecycle, 9.22](lifecycle.md),
 T12 is automated with two real processes on one database: one is killed while its workflows wait for a person and for a time limit.
 `ReplicaLoadTest` does it
 with 200 workflows, also with a copy that loses its connection to the database. On Kubernetes the loss of a pod and of a node is tested in
-[an experiment](../experiments/wp109-kubernetes/README.md), with Flow's lease extension. A rolling update is tested with processes, not on Kubernetes. The owner still has to decide how fast a takeover must be.
+[an experiment](../experiments/wp109-kubernetes/README.md), and so is a rolling update from the version before. The CI does not run it. The owner still has to decide how fast a takeover must be.
 
 ## Starts at fixed times (WP-105)
 

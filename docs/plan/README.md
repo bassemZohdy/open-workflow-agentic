@@ -15,8 +15,8 @@ The merged code includes foundation/testkit work, contracts, policy and audit co
 lifecycle registry/outbox/recovery/operator APIs and identity/delegation. Full requirement coverage remains partial.
 Strict real-Keycloak interop evidence is recorded for the selected native-delegation preview profile and the standard
 actorless-rejection profile; T07 also retains in-process acceptance fixtures. WP-102 remains partial because the real
-asynchronous Flow dispatch/resume consumer is not complete. A previously observed packaged-process identity recovery
-failure is unresolved (issue #75), despite subsequent passing runs. API audit-caller binding is integrated, while
+asynchronous Flow dispatch/resume consumer is not complete. A packaged-process identity recovery failure of October 2026
+(issue #75) is explained by [a race in the SDK](../handoffs/gpt/WP-107-local-listener-race.md), which the application avoids. API audit-caller binding is integrated, while
 model/tool and end-to-end execution policy/audit gates remain open.
 
 Execution now uses [two backlogs in TODO.md](../../TODO.md#two-agent-delivery-plan): **GPT owns 21 unfinished

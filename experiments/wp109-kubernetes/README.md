@@ -24,7 +24,20 @@ no longer need the proposed schema V81 and the test-only reader either: the appl
 and ADR 0042. The scripts therefore check that the registry says `CANCELLED` and that the engine has no records of the
 workflow, in place of the receipt of V81.
 
-Not covered: a rolling update on Kubernetes, network partitions, load, duplicate effects, and a deployment without Flow's lease extension.
+## Result without Flow's lease extension (2027-01-01)
+
+The application does not need the extension: the replicas share the workflows through the database (ADR 0042). `verify_takeover.py` runs the
+normal build on two nodes, in this order:
+
+| Step | Result |
+|---|---|
+| A pod with 10 waiting workflows is deleted without a stop | The other pod takes them over |
+| A rolling update from commit `6f3bfa0` (Flow 1.2.0) to Flow 1.5.1, while workflows are started | All workflows wait on the new pods, and each of the 8 starts was accepted |
+| The node is stopped whose pod holds the most workflows | The other pod takes over its 38 workflows |
+| The event comes | All 48 workflows complete, and no finished step ran again |
+
+Not covered: network partitions, load, and workflows that are in the middle of a call of a service. `tools/try_rolling_release.py` and
+`ReplicaLoadTest` check the last two with processes on one machine.
 
 ## Run it
 
@@ -63,11 +76,19 @@ Each creates and cleans up a uniquely named kind cluster. For the manual setup, 
 dedicated experiment with `kind delete cluster --name owa-wp109-failover`. Do
 not reuse its namespace or credentials in a shared environment.
 
+For `verify_takeover.py` build the normal application, without the profile, for the present version and for the earlier one:
+
+```sh
+mvn -B -pl apps/app-runtime -am package -DskipTests -DskipITs
+docker build -t owa-takeover:new -f experiments/wp109-kubernetes/Dockerfile apps/app-runtime/target
+python3 experiments/wp109-kubernetes/verify_takeover.py --image owa-takeover:new --earlier-image owa-takeover:old
+```
+
 If `kind load` refuses an image with several platforms, build it again for one:
 `echo 'FROM postgres:16-alpine' | docker build --provenance=false -t postgres:16-alpine -`.
 
 Kubernetes 1.35 and later do not start on a host with cgroup v1, and a host can forbid lower `oom_score_adj` values. For such a host,
-give both scripts `--kind-settings` with a file like this one:
+give the scripts `--kind-settings` with a file like this one:
 
 ```yaml
 kubeadmConfigPatches:
