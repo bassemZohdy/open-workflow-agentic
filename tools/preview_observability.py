@@ -3,7 +3,8 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import argparse,hashlib,json,math,os,re,secrets,socket,subprocess,sys,threading,time,urllib.request,urllib.parse,urllib.error,uuid
-from preview_job_windows import OwnedJob
+if os.name=='nt':from preview_job_windows import OwnedJob
+else:from preview_job_posix import OwnedJob
 
 ROOT=Path(__file__).resolve().parents[1]
 TARGET=ROOT/'target'
@@ -12,9 +13,8 @@ parser.add_argument('--tools-metadata',type=Path,default=TARGET/'dashboard-previ
 parser.add_argument('--sample-root',type=Path,required=True)
 parser.add_argument('--source-sha',required=True)
 args=parser.parse_args()
-if os.name!='nt':raise SystemExit('This verified native preview fixture currently requires Windows')
 TOOLS=json.loads(args.tools_metadata.read_text())
-assert TOOLS['grafanaVersion']=='13.2.4' and TOOLS['prometheusVersion']=='3.15.0'
+assert TOOLS['grafanaVersion']=='13.4.1' and TOOLS['prometheusVersion']=='3.17.0'
 SOURCE=args.source_sha
 assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()==SOURCE
 assert subprocess.check_output(['git','status','--porcelain'],cwd=ROOT)==b''
@@ -174,8 +174,8 @@ try:
     prometheus=start_prometheus()
     grafana=launch('grafana',[str(home/'bin'/('grafana.exe' if os.name=='nt' else 'grafana')),'server','--homepath',str(home),'--config',str(SESSION/'grafana.ini')])
     ready(grafana_url+'/api/health',grafana)
-    health=get_json(grafana_url+'/api/health');assert health['version']=='13.2.4' and health['database']=='ok'
-    build=get_json(prometheus_url+'/api/v1/status/buildinfo');assert build['data']['version']=='3.15.0'
+    health=get_json(grafana_url+'/api/health');assert health['version']=='13.4.1' and health['database']=='ok'
+    build=get_json(prometheus_url+'/api/v1/status/buildinfo');assert build['data']['version']=='3.17.0'
     report['grafanaHealth']=health;report['prometheusBuild']=build['data']
     imported=get_json(grafana_url+'/api/dashboards/uid/agentic-outbox-v1')
     (SESSION/'imported-dashboard.json').write_text(json.dumps(imported,indent=2))
