@@ -2239,11 +2239,20 @@
       ],
       "notes": "",
       "progress": {
-        "status": "not-started",
-        "implemented": [],
+        "status": "partial",
+        "implemented": [
+          "Release files: tools/package_release.py builds the application archive, a CycloneDX SBOM of its components and the checksums. The workflow release prepares a draft, which only the owner publishes (docs/releases/README.md)."
+        ],
         "completed_deliverables": [],
-        "remaining_tasks": [],
-        "evidence": []
+        "remaining_tasks": [
+          "Owner: choose the licence of the project. A release needs a LICENSE file.",
+          "Scan the components for known vulnerabilities.",
+          "Sign the release files, and the images once D-3 is decided."
+        ],
+        "evidence": [
+          "docs/releases/README.md",
+          "tools/test_package_release.py"
+        ]
       }
     },
     {

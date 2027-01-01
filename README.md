@@ -62,6 +62,7 @@ Unit tests live with the library they test. Quarkus boot tests and packaged-proc
 [TODO.md](TODO.md) tracks every work package, deliverable, acceptance gate, open decision and deferred requirement.
 The [latest project status check](docs/project-status.md) records current verification and remaining delivery gates.
 
+- [Releases](docs/releases/README.md): how they are made and used.
 - [Architecture](docs/architecture.md) and [repository structure](docs/repository-structure.md).
 - [Lifecycle and recovery](docs/lifecycle.md), [capacity and tuning](docs/capacity.md), [human tasks](docs/human-tasks.md), [identity and delegation](docs/identity.md), [policy](docs/policy.md), [audit](docs/audit.md), and [contracts](docs/contracts.md).
 - [Requirements](docs/requirements/README.md), [acceptance tests](docs/test-cases.md), and [traceability](docs/traceability.md).

@@ -348,9 +348,6 @@ activate an automatic recovery dispatcher or authorize private output release.
 
 The open repository issues remain:
 
-- [#75: intermittent identity recovery](https://github.com/bassemZohdy/open-workflow-agentic/issues/75):
-  the race in the listener registration of the SDK gives exactly this failure, and `AtomicInMemoryEvents` prevents it
-  ([handoff](handoffs/gpt/WP-107-local-listener-race.md)). The log of the failing run is lost. The owner decides about closing it.
 - [#76: supported-only production identity profile](https://github.com/bassemZohdy/open-workflow-agentic/issues/76):
   the owner selected supported features only; implementation, threat-model and live Flow proof remain open.
 - [#26: framework upgrade assessment](https://github.com/bassemZohdy/open-workflow-agentic/issues/26):

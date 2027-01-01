@@ -57,7 +57,7 @@ seconds between the selection of the bucket and the `add`. Nothing else was chan
 
 The order in the test explains it: `y` begins to listen just after its resume, while `x` completes and removes the last listener of the same
 type. The log of the failure of October is lost, so this shows a sufficient cause, not the log of that run. The unchanged application
-passed 12 of 12 runs of the test, with six busy processes on four processors.
+passed 12 of 12 runs of the test, with six busy processes on four processors. The owner agreed to close #75 on this evidence.
 
 ## Verification
 
