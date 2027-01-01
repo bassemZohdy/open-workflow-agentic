@@ -16,7 +16,8 @@ right the one before the update of January 2027 (`6f3bfa0`, Quarkus Flow 1.2.0).
 | The same: until all 10,000 go on | 52 seconds | 60 seconds |
 | 500 events for 500 workflows at the same time | received in 9 seconds, all used after 10 | the same |
 
-The new process answers later than before, because it waits up to `restore-before-start` for the workflows. All of them go on sooner.
+The 15 seconds fit a start of 5 seconds and the 10 seconds of `restore-before-start`. The earlier version has that setting too, but did not
+wait here; why was not examined. With the present version all workflows go on a little sooner.
 
 | Each workflow has a `wait` | Flow 1.5.1 |
 |---|---|
