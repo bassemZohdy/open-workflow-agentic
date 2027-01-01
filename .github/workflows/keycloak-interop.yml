@@ -36,7 +36,7 @@ jobs:
       matrix:
         include:
           - profile: standard
-            image: quay.io/keycloak/keycloak:26.2.16
+            image: quay.io/keycloak/keycloak:26.2.5
             test: KeycloakStandardIT
             evidence: contract
             evidence_args: ''
