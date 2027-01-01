@@ -1221,21 +1221,21 @@ Implementation status: **partial**.
 - Implemented: HTTP retry default, checked again: still three attempts, so the setting max-retries=0 stays.
 - Implemented: Engine tables, checked again: the entities of Flow 1.5.1 validate against the tables of V77.26, and no migration is needed. The checkpoint SQL of LangGraph4j 1.9.17 is the same as that of 1.9.5.
 - Implemented: OWS profile, assessed again with SDK 7.35.4: no finding changed.
+- Implemented: Rolling upgrade and roll back, tried with tools/try_rolling_release.py on 2027-01-01: two replicas were replaced while 21 workflows ran, from Flow 1.2.0 (commit 6f3bfa0) to 1.5.1, the same with a killed replica, and from 1.5.1 back to 1.2.0. All workflows completed, and only calls without an answer were made again.
 
 Remaining gates:
 
-- 1. Roll back: replace two replicas of the present version by Flow 1.2.0 (commit 6f3bfa0) while workflows run, as tools/try_rolling_release.py does in the other direction.
-- 2. Clean up the engine tables in the release after this one, when no replica has Flow 1.2.0 any more: drop workflowmetadataentity.workflowinstanceid, which Flow 1.5 no longer maps, with its foreign key, and add one on (applicationid, instanceid). Not earlier: Flow 1.2.0 reads the column.
-- 3. Decide whether the CI runs tools/try_rolling_release.py against the last release, so that each upgrade is tried with running workflows (T24; same question in WP-302).
-- 4. Compare StepHistory with Flow's own reading of repeated steps (1.4.0, quarkus-flow #1155), and remove what is no longer needed. Our tests for loops, parallel branches and retries after a crash decide.
-- 5. Run the Kubernetes experiment of WP-109 again. Its failure (Scheduler.newJob() with db-scheduler) should be gone, because the lease controllers of Flow 1.5.1 have an executor of their own.
-- 6. Owner: choose the next PostgreSQL major version. Tests, compose file and restore drill use 16. Existing databases need pg_upgrade or a dump, and the volume path of the official image changed with 18, so this is a step of its own.
-- 7. Update docs/identity.md after the keycloak-interop workflow has passed with Keycloak 26.2.16 and 26.8.4, and decide whether standard exchange moves to 26.8 (issue #76).
-- 8. Repeat the Grafana and Prometheus preview (tools/preview_observability.py, pinned to 13.2.4 and 3.15.0) with Grafana 13.4 and Prometheus 3.17. The checks in the CI use 3.17.0 already.
-- 9. Move to Quarkus 4 when Quarkus Flow 2 and LangGraph4j 2 are final (D-8, issue #26). All of these go together: Quarkus 4, Quarkus LangChain4j 2, db-scheduler extension 4, json-schema-validator 3 with Jackson 3, and Flow 2, whose SDK 8 has another Maven group. First steps: try it on a branch, then check the classes in lifecycle/persistence, which extend or copy classes of the SDK.
-- 10. Decide whether a bot (Dependabot or Renovate) proposes updates. This upgrade was four Flow releases behind.
+- 1. Clean up the engine tables in the release after this one, when no replica has Flow 1.2.0 any more: drop workflowmetadataentity.workflowinstanceid, which Flow 1.5 no longer maps, with its foreign key, and add one on (applicationid, instanceid). Not earlier: Flow 1.2.0 reads the column.
+- 2. Decide whether the CI runs tools/try_rolling_release.py against the last release, so that each upgrade is tried with running workflows (T24; same question in WP-302).
+- 3. Compare StepHistory with Flow's own reading of repeated steps (1.4.0, quarkus-flow #1155), and remove what is no longer needed. Our tests for loops, parallel branches and retries after a crash decide.
+- 4. Run the Kubernetes experiment of WP-109 again. Its failure (Scheduler.newJob() with db-scheduler) should be gone, because the lease controllers of Flow 1.5.1 have an executor of their own.
+- 5. Owner: choose the next PostgreSQL major version. Tests, compose file and restore drill use 16. Existing databases need pg_upgrade or a dump, and the volume path of the official image changed with 18, so this is a step of its own.
+- 6. Update docs/identity.md after the keycloak-interop workflow has passed with Keycloak 26.2.16 and 26.8.4, and decide whether standard exchange moves to 26.8 (issue #76).
+- 7. Repeat the Grafana and Prometheus preview (tools/preview_observability.py, pinned to 13.2.4 and 3.15.0) with Grafana 13.4 and Prometheus 3.17. The checks in the CI use 3.17.0 already.
+- 8. Move to Quarkus 4 when Quarkus Flow 2 and LangGraph4j 2 are final (D-8, issue #26). All of these go together: Quarkus 4, Quarkus LangChain4j 2, db-scheduler extension 4, json-schema-validator 3 with Jackson 3, and Flow 2, whose SDK 8 has another Maven group. First steps: try it on a branch, then check the classes in lifecycle/persistence, which extend or copy classes of the SDK.
+- 9. Decide whether a bot (Dependabot or Renovate) proposes updates. This upgrade was four Flow releases behind.
 
-Evidence: [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/HeldWorkflowsTest.java](../../modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/HeldWorkflowsTest.java), [docs/conformance/ows-portability-report.json](../../docs/conformance/ows-portability-report.json)
+Evidence: [docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md](../../docs/adr/0019-how-workflow-instances-are-started-queried-cancelled-and-resumed.md), [modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/HeldWorkflowsTest.java](../../modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/lifecycle/persistence/HeldWorkflowsTest.java), [docs/conformance/ows-portability-report.json](../../docs/conformance/ows-portability-report.json), [tools/try_rolling_release.py](../../tools/try_rolling_release.py)
 
 Reuse: Flyway
 
