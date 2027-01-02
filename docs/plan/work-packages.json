@@ -12,8 +12,8 @@
     },
     "size_note": "Days of focused engineering for one senior engineer, mid-point of a range. Use for relative comparison and critical-path analysis only.",
     "progress_review": {
-      "date": "2027-01-01",
-      "baseline_commit": "6f3bfa0dcfdf937f76e723dd698ee722b94a778a",
+      "date": "2027-01-02",
+      "baseline_commit": "36228483ba554f59b2cfc2ea4dcb65af06dd6375",
       "acceptance_source": "docs/requirements/test-status.json",
       "next_work": [
         "WP-102",
@@ -596,7 +596,8 @@
           "AgentResource95 merged16c4262 after exact GPT independent47 and full1490 plus both providers1482/1487. Responses materialize before final signed-expiry/current-grant check; late failure withholds output without claiming completed agent work was undone. Actual post95 same-main core/provider evidence verified.",
           "Allocation denial97 merged747158e after exact Claude independent85 and full1536 current CI. Tests28 exercise actual V77/private proposedV78 registry/parent/narrowing/revocation/expiry; existing V60 producer and immutable parent reject cycle construction, not arbitrary privileged corruption. Actual narrowing-guard removal fails5/5, original SQL restored. No activation, role, approved source, reservation or target-authority closure.",
           "GPT PR98 merged as main084a02d: durable full-ceiling model reservation DATA against actual V77/private proposed V78/V79. Claude exact-head df8daa129c5d3a526a418238dbe4bf22afef3828 PASS; 64 focused local tests pass and full current PR CI40428062558 SUCCESS. Post-merge main run40429186511 is tracked separately. Reservations remain opt-in, with no approved source, production role, actual node/occurrence producer, model call, V78/V79 activation or acceptance promotion; WP-103 remains partial.",
-          "No HTTP resource runs without a caller: CallerGate establishes it before the body is read, and only classes with NoCallerGate are left out (HttpRouteDefaultDenyTest). Each route refuses a valid token without rights (HttpRouteWithoutRightsTest)."
+          "No HTTP resource runs without a caller: CallerGate establishes it before the body is read, and only classes with NoCallerGate are left out (HttpRouteDefaultDenyTest). Each route refuses a valid token without rights (HttpRouteWithoutRightsTest).",
+          "The findings of the two reviews of #47 about the agent interface are resolved on main (#47 itself was closed, #95 and later changes replaced it): expiry and grant are checked again after policy and audit and before the output leaves, a delegated call runs only on the thread of its bound invocation, direct threads belong to one user of one tenant, and the longest valid subject fits."
         ],
         "completed_deliverables": [
           "PDP adapter, versioned and attributable decisions",
@@ -605,9 +606,7 @@
         "remaining_tasks": [
           "Prove tool/model/human-task/publication boundaries cannot bypass the PEP as their product implementations land.",
           "Keep T23 emergency containment work with WP-305; production approved-state freshness is owned by WP-304.",
-          "Integrate the actual GPT workflow dispatch-only credential producer outside persisted workflow state, consuming the merged AgentResource verified-caller/PEP/early no-invocation and late-output fences. HttpRouteWithoutRightsTest covers a caller without any right on every route, not each right on its own.",
-          "Resolve GPT revised #47 exact8d63727 review: retain/revalidate signed expiry and exact current grant after blocking policy/audit, bind governed invocation to trusted registry instance/task/occurrence separate from direct threads, preserve valid maximum subject lengths, and integrate the actual GPT-owned workflow credential adapter with denial/no-effect evidence. See WP-103-admission-review.md; no whole WP-102 start gate.",
-          "Resolve GPT #47 exact bb58420 material review: bind direct agent checkpoint access to verified user/instance/tenant ownership and reconcile workflow dispatch-only exchanged credentials with resource admission, proving the actual HTTP step and denial/no-effect cases; full39374220592 alone does not close these boundaries. See docs/handoffs/gpt/WP-103-review.md."
+          "Integrate the actual GPT workflow dispatch-only credential producer outside persisted workflow state, consuming the merged AgentResource verified-caller/PEP/early no-invocation and late-output fences. HttpRouteWithoutRightsTest covers a caller without any right on every route, not each right on its own. The step of a real workflow that calls the agent has to prove this, with a denial that has no effect; this is what is left of the reviews of #47."
         ],
         "evidence": [
           "docs/policy.md",
@@ -637,7 +636,11 @@
           "docs/handoffs/gpt/evidence/WP-103-allocation-store/combined-main.json",
           "docs/handoffs/gpt/WP-103-model-reservations.md",
           "docs/handoffs/gpt/evidence/WP-103-model-reservations/peer-review.json",
-          "docs/handoffs/gpt/evidence/WP-103-model-reservations/current-ci.json"
+          "docs/handoffs/gpt/evidence/WP-103-model-reservations/current-ci.json",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/AgentResourceCallerTest.java",
+          "apps/app-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/AgentResourceDelegatedTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/identity/AgentResourceBindingAdmissionTest.java",
+          "modules/oa-runtime/src/test/java/io/github/bassemzohdy/openworkflow/agentic/runtime/identity/AgentResourceOutputFreshnessTest.java"
         ]
       }
     },
@@ -1127,13 +1130,18 @@
           "Approved call: http steps of real workflows use the ledger, with their instance as the scope of the audit trail (DurableEffects.executeScoped). An unknown outcome is in the queue for manual resolution, and the waiting step goes on when an outcome is recorded. Operators record it with POST /operations/instances/{id}/calls/settle.",
           "A step of a workflow can undo the call of an earlier approved step (agentic.effects.calls.<name>.undoes, ADR 0040). It is sent only if that call was done, with one key for each call. A refused undo leaves the original confirmed, in effect.manual_resolution, with a metric, an alert and unresolvedCalls in the operator view. UndoCallsTest, EffectRestartTest and StepPlacesTest cover it.",
           "Operators settle calls with an unknown outcome, and calls that were not undone, also after the workflow has ended (ADR 0047, V77.27, EffectSettlement). The resolver checks the token and the policy again and has the decision in the audit trail before the ledger takes the outcome. A settled undo also settles the call it was to undo. SettleCallsTest covers this over HTTP, RestrictedRoleTest with the restricted role. This is author evidence, not independent review.",
-          "A service call that is repeated after a restart belongs to the trace of its workflow (TracingRestartTest)."
+          "A service call that is repeated after a restart belongs to the trace of its workflow (TracingRestartTest).",
+          "Status check of 2027-01-02: reconciliation of unknown outcomes, steps that undo a call and the queue for manual resolution are complete for approved call: http steps (EffectCallsTest, EffectRestartTest, UndoCallsTest, SettleCallsTest, T03)."
         ],
         "completed_deliverables": [
-          "Write-ahead intent with a stable idempotency key; reuse the same key for engine retries and restart re-execution"
+          "Write-ahead intent with a stable idempotency key; reuse the same key for engine retries and restart re-execution",
+          "Reconciliation for unknown outcomes (lost acknowledgment)",
+          "Compensation steps and a manual-resolution queue"
         ],
         "remaining_tasks": [
-          "Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary."
+          "Integrate governed adapters (WP-113) and the calls other than call: http through the execution boundary.",
+          "Owner: a step that can change something in a service and is not approved is only named in the log when the application starts, and a restart can repeat its call. Decide whether the application refuses to start with such a step.",
+          "Owner: close the draft pull request #149. The route /operations/instances/{id}/calls/settle on main (ADR 0047) does its work."
         ],
         "evidence": [
           "docs/handoffs/gpt/WP-108.md",
@@ -1236,7 +1244,7 @@
       "deliverables": [
         "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
         "Duplicate timer delivery harmless",
-        "Kubernetes lease durable mode; failover test with two replicas and verify restored work starts after warmup"
+        "Durable mode for several replicas with leases in the database (ADR 0042, in place of Kubernetes leases); failover test with two replicas and verify restored work starts after warmup"
       ],
       "reuse": [
         "quarkus-flow-durable-kubernetes",
@@ -1278,11 +1286,13 @@
           "A normal stop fails no workflow (OrderlyStop): running calls get agentic.lifecycle.stop-patience for their answers, then nothing more is recorded, and the next process goes on.",
           "A wait step keeps its end across restarts (V77.28, RecordedWaitExecutor), and the deadline of a wait counts from the end of that step.",
           "The time limits of steps, groups and retries keep their end across restarts if they are longer than a minute (V77.29, TimeLimits); an interrupted step still gets a minute.",
-          "Replicas of two builds on one database (tools/try_rolling_release.py). A version from before V77.24 does not record the holder of a workflow and must not run beside a later one: the check fails with c4e1bdb."
+          "Replicas of two builds on one database (tools/try_rolling_release.py). A version from before V77.24 does not record the holder of a workflow and must not run beside a later one: the check fails with c4e1bdb.",
+          "Status check of 2027-01-02: failover between replicas is complete, with leases in the database instead of Kubernetes leases (ADR 0042). T12 is automated with two processes; the loss of a pod and of a node was tried by hand on Kubernetes."
         ],
         "completed_deliverables": [
           "Persist absolute per-instance deadlines and enforce them across restart; maximum lifetime and escalation timers",
-          "Duplicate timer delivery harmless"
+          "Duplicate timer delivery harmless",
+          "Durable mode for several replicas with leases in the database (ADR 0042, in place of Kubernetes leases); failover test with two replicas and verify restored work starts after warmup"
         ],
         "remaining_tasks": [
           "Connect or remove what the leases of processes (ADR 0042) make unnecessary: the draft of a lease for each workflow (V82), the test-only reader, the proposed receipt schema and its consumer. The product owner decides about a removal.",
@@ -1511,7 +1521,9 @@
           "Alerts and a dashboard for workflows as code: refused starts, failing services, effects with an unknown outcome, schedules that did not start their workflow, unreadable events, and workflows that are not in the engine (agentic_workflows_absent, with one replica only). Twelve scenarios run in promtool, and WorkflowMetricsTest proves that the application exports each metric and outcome in use from its start. The dashboard has not been opened in Grafana.",
           "The packaged application was tried by hand with the OpenTelemetry Collector, Prometheus and Grafana (docs/operations-observability.md)."
         ],
-        "completed_deliverables": [],
+        "completed_deliverables": [
+          "Micrometer metrics, structured logs, dashboards as code"
+        ],
         "remaining_tasks": [
           "Prove one trace from a workflow through the agent interface to the model and tools.",
           "Let the deployment owner approve thresholds and receivers of the alerts."
@@ -2245,6 +2257,7 @@
         ],
         "completed_deliverables": [],
         "remaining_tasks": [
+          "Owner: publish release 0.1.0 as a pre-release. The draft with its three files is ready; only the owner can publish it.",
           "Scan the components for known vulnerabilities.",
           "Sign the release files, and the images once D-3 is decided."
         ],
@@ -2346,7 +2359,7 @@
           "Re-run Flow characterization checks on upgrades for restore/start behavior, HTTP retry defaults, entity/DDL compatibility and definition warmup."
         ],
         "remaining_tasks": [
-          "1. Clean up the engine tables in the release after this one, when no replica has Flow 1.2.0 any more: drop workflowmetadataentity.workflowinstanceid, which Flow 1.5 no longer maps, with its foreign key, and add one on (applicationid, instanceid). Not earlier: Flow 1.2.0 reads the column.",
+          "1. Clean up the engine tables in the release after 0.1.0, when no replica has Flow 1.2.0 any more: drop workflowmetadataentity.workflowinstanceid, which Flow 1.5 no longer maps, with its foreign key, and add one on (applicationid, instanceid). Not earlier: Flow 1.2.0 reads the column.",
           "2. Decide whether the CI runs tools/try_rolling_release.py against the last release, so that each upgrade is tried with running workflows (T24; same question in WP-302).",
           "3. Owner: choose the next PostgreSQL major version. Tests, compose file and restore drill use 16. Existing databases need pg_upgrade or a dump, and the volume path of the official image changed with 18, so this is a step of its own.",
           "4. Owner: decide whether the standard profile of the Keycloak tests moves from 26.2.5 to 26.8 (issue #76). No newer image of 26.2 is published.",
@@ -3324,11 +3337,67 @@
       "status": "open",
       "decision": "Current implementation: separate scopes to decide, route and cancel; taking a task needs the routing scope; an initiator may withdraw their own task but not decide it; a rejection stops the workflow unless its approved step says otherwise; the risk policy that a step names is recorded, not checked. Confirm or change these (docs/human-tasks.md, section 12).",
       "owner": "WP-106"
+    },
+    {
+      "id": "D-11",
+      "title": "Loss and duration of a restore (RPO, RTO)",
+      "status": "open",
+      "decision": "Nothing is agreed, so T18 stays open. The procedure and the drills exist (docs/backup-and-restore.md).",
+      "owner": "WP-401"
+    },
+    {
+      "id": "D-12",
+      "title": "Starts by events and schedules",
+      "status": "open",
+      "decision": "Current implementation: producers address steps by name; a repeat is judged by its content; such workflows run in the name of a service; only the latest missed time is made up for. Confirm ADRs 0031, 0033 and 0034.",
+      "owner": "WP-105"
+    },
+    {
+      "id": "D-13",
+      "title": "Limits under load",
+      "status": "open",
+      "decision": "Defaults: 20 calls to one service, 100 calls in all, 1,000 waiting; 100 requests per second for each caller and 300 for each tenant (ADRs 0037 and 0038).",
+      "owner": "WP-110"
+    },
+    {
+      "id": "D-14",
+      "title": "Unusable definitions",
+      "status": "open",
+      "decision": "One definition or approval that cannot be used keeps the application from starting. The alternative is to leave out only that one.",
+      "owner": "WP-105"
+    },
+    {
+      "id": "D-15",
+      "title": "Retention",
+      "status": "open",
+      "decision": "Decided by the owner on 2027-01-01: the content of used events is removed 30 days after the end of their workflow, and audit events are not removed for now. Open: whether events that no step has used are removed (agentic.inbox.retention-sweep-cron is off).",
+      "owner": "WP-107"
+    },
+    {
+      "id": "D-16",
+      "title": "Targets for operation",
+      "status": "open",
+      "decision": "To agree: how fast another replica takes over (now about a minute), numbers of workflows and events, thresholds and receivers of the alerts, and whether 128 collected events for each step are enough.",
+      "owner": "WP-109"
+    },
+    {
+      "id": "D-17",
+      "title": "Unused drafts",
+      "status": "open",
+      "decision": "The drafts V80 and V82 in db/proposed and the V83 prototype are not used. Remove them, or keep them.",
+      "owner": "WP-107"
+    },
+    {
+      "id": "D-18",
+      "title": "Running workflows after a restart",
+      "status": "open",
+      "decision": "Current implementation: time limits of up to a minute begin again, longer ones keep their end, and an interrupted step gets at least a minute (docs/lifecycle.md, 9.16).",
+      "owner": "WP-109"
     }
   ],
   "execution_plan": {
     "date": "2026-10-27",
-    "status": "At the start of the 2026-11-19 status check, local main matched origin/main at 403fce08ab84b2eb637231b2c6c3393d33e9014d; no pull requests were open. PR99 is merged. Issues #75 (intermittent identity recovery), #76 (supported-only production identity profile implementation/proof) and #26 (future framework upgrade assessment) remain open. The explicit audited execution root, retained node/model/tool budgets, resource-scoped effect recovery and terminal research outcome association are implemented increments. A separate-process test now verifies terminal research outcome reconstruction after graph-worker and association-worker crashes, including cancellation, exact retries and changed-checkpoint refusal without additional model calls. Production authority/approved target sources, deployed role/datasource grants, governed Flow/effect recovery and private output release remain open. Proposed schemas stay outside default activation. Package counts remain 11 completed, 17 partial and 25 not started; acceptance remains 3/39. Continue with the first unblocked package and retain independent project review until all implementation and required checks are complete. Current verification and its limits are recorded in docs/project-status.md. PR146 is now merged as d476aa8d after inspected full CI (2337 tests, zero failures/errors/skips). The injected Flow URI/input-schema proof now covers seven controlled cases; the raw unknown-format fallback and production activation/portability gates remain open. Package and acceptance counts are unchanged PR147 is now merged as1a8716d3 after inspected full CI (2340 tests, no failures/errors/skips) and matching tested/merged trees. A subsequent local-listener race fix has deterministic SDK regression and actual injected-broker checks; 15 final selected Linux methods and seven original packaged recovery cases passed, with the packaged source difference retained. Full combined-tree author CI remains required for that correction. Issue75 and all original acceptance gates remain open. On 2026-12-24 WP-106 gained its human task service, HTTP API, access policy and applied schema (V77.12), which replace the isolated prototypes. T02 is automated, so acceptance is 4/39. Its second increment connects running workflows: they open their tasks and continue after the decision, also after a restart. All deliverables of WP-106 are implemented; it stays partial until the product owner confirms the rules for human tasks (D-10). Package counts are unchanged. Current verification and its limits are recorded in docs/project-status.md.",
+    "status": "Status check of 2027-01-02 at main 36228483ba554f59b2cfc2ea4dcb65af06dd6375, where all CI workflows are green: every task that is marked as done is on main. Release 0.1.0 is a draft that the owner has to publish. Open issues are #76 (Keycloak 26.8) and #26 (Quarkus 4), and the only open pull request is the draft #149. The application still refuses every call to a language model, so the agent packages have no active path. Verification and its limits are recorded in docs/project-status.md",
     "agents": [
       {
         "id": "GPT",
@@ -3338,7 +3407,7 @@
           {
             "wp": "WP-108",
             "after": [],
-            "outcome": "Implement JDBC write-ahead intent, stable effect keys, unknown-outcome reconciliation and compensation/manual resolution; prove T03 with crash/lost-ack tests.",
+            "outcome": "Bring the calls other than call: http under the effect ledger (with WP-113). Write-ahead intent, unknown outcomes, undo steps, manual resolution and T03 are done for call: http.",
             "handoff": "Use the merged WP-105 lifecycle core; request no identity/policy edits. Publish the effect port and recovery handoff before WP-105 closes."
           },
           {
@@ -3521,7 +3590,7 @@
           {
             "wp": "WP-102",
             "after": [],
-            "outcome": "Run and automate real Keycloak interoperability: actor_token/act, tenant/scope, audience/target and credential TTL; bind audit access to verified callers.",
+            "outcome": "Carry the identity of the user through the calls of a running workflow, with fresh credentials after waits and without stored tokens. The tests with a real Keycloak are done and run in CI.",
             "handoff": "First assignment. Keep WP-102 partial until real-provider evidence exists; request CI/profile/dependency changes from GPT. Vault work applies only if selected."
           },
           {
