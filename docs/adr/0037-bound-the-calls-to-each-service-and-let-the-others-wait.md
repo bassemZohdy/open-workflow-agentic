@@ -1,6 +1,6 @@
 # ADR-0037: Bound the calls to each service, and let the others wait
 
-**Status:** Proposed; implemented for `call: http` and `call: openapi`
+**Status:** Accepted by the owner on 2027-01-02; implemented for `call: http` and `call: openapi`
 
 **Date:** 2026-12-25
 

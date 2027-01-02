@@ -202,6 +202,19 @@ final class ApprovedCalls {
         return unapproved.stream().distinct().sorted().toList();
     }
 
+    /**
+     * The steps that nobody has decided about: neither are they approved, nor is a repetition declared as harmless.
+     *
+     * @param unapproved as {@link #check} reports them
+     * @param repeatable the harmless ones, in the same form. An entry for a definition that the application does not have
+     *                   is ignored, because the delivered list names the examples, and a deployment can leave those out
+     */
+    static List<String> undecided(List<String> unapproved, List<String> repeatable) {
+        Set<String> harmless = new TreeSet<>();
+        repeatable.forEach(step -> harmless.add(step.strip()));
+        return unapproved.stream().filter(step -> !harmless.contains(step)).toList();
+    }
+
     /** The position of a step is also the place of the step in the definition. */
     private void requireUsable(Call call, JsonNode definition, String position) {
         JsonNode node = definition;

@@ -6,7 +6,7 @@ This plan turns the 64 requirements and 39 acceptance tests ([requirements](../r
 
 ## Current progress and next work
 
-The plan contains **53 work packages**: **11 completed**, **21 partial**, and **21 not started**. Five completed
+The plan contains **53 work packages**: **12 completed**, **20 partial**, and **21 not started**. Five completed
 packages are research outcomes; their prototype code is removed. Only **T01, T02, T03, T07, T12, T13, T17 and T28 (8 of 39 acceptance
 cases)** are recorded as automated. [TODO.md](../../TODO.md) is the complete generated checklist;
 [CHANGELOG.md](../../CHANGELOG.md) records shipped scope and requirement evidence.
@@ -19,7 +19,7 @@ asynchronous Flow dispatch/resume consumer is not complete. A packaged-process i
 (issue #75) is explained by [a race in the SDK](../handoffs/gpt/WP-107-local-listener-race.md), which the application avoids. API audit-caller binding is integrated, while
 model/tool and end-to-end execution policy/audit gates remain open.
 
-Execution now uses [two backlogs in TODO.md](../../TODO.md#two-agent-delivery-plan): **GPT owns 21 unfinished
+Execution now uses [two backlogs in TODO.md](../../TODO.md#two-agent-delivery-plan): **GPT owns 20 unfinished
 packages** across execution/platform/evaluation; **Claude owns 21** across identity/policy/agents/governance.
 Each reviews the other's implementation PRs at the current commit. GPT continues WP-108's durable execution backend
 independently of whole-WP-102 closure; Claude continues the live identity/policy consumers and the recovery investigation.
@@ -230,22 +230,23 @@ Each has a recommended default so work is not blocked. Rows marked decided were 
 |---|---|---|---|
 | D-1 Identity provider | open | Recommended: Keycloak OIDC/token exchange; confirm the deployment issuer and complete real integration. | WP-102 |
 | D-2 Policy engine | decided | Cedar embedded; OPA sidecar remains an organizational alternative (ADR 0021). | WP-103 |
-| D-3 Target platform | open | Recommended: OpenShift and plain Kubernetes, packaged with Helm. | WP-403 |
-| D-4 Console technology | open | Recommended: Qute unless the console needs a TypeScript SPA. | WP-603 |
-| D-5 Model access | open | Current implementation: Quarkus LangChain4j through LlmClient. Confirm governed bindings and optional external gateway for WP-503. | WP-503 |
-| D-6 Tenancy | open | Recommended: single tenant first; introduce row-level security when multi-tenancy is enabled. | WP-404 |
-| D-7 AI incident reporting | open | Recommended: reporting hook; content and obligations follow the activated deployment profile. | WP-305 |
+| D-3 Target platform | decided | Decided by the owner on 2027-01-02: OpenShift and plain Kubernetes, packaged with Helm. | WP-403 |
+| D-4 Console technology | decided | Decided by the owner on 2027-01-02: Qute, unless the console turns out to need a TypeScript SPA. | WP-603 |
+| D-5 Model access | decided | Decided by the owner on 2027-01-02: Quarkus LangChain4j through LlmClient, with governed bindings. An external gateway stays optional (WP-503). | WP-503 |
+| D-6 Tenancy | decided | Decided by the owner on 2027-01-02: single tenant first; row-level security when multi-tenancy is enabled. | WP-404 |
+| D-7 AI incident reporting | decided | Decided by the owner on 2027-01-02: a reporting hook; content and obligations follow the activated deployment profile. | WP-305 |
 | D-8 Quarkus 4 and LangChain4j 2 | decided | Stay on the current stable lines; revisit only when final releases are evaluated (issue #26). | WP-402 |
 | D-9 Secret store | decided | Mounted Kubernetes Secrets for static values. Vault where already operated; validate the BOM-pinned 4.9.0 binding before selecting that path. | WP-102 |
-| D-10 Human task rules | open | Current implementation: separate scopes to decide, route and cancel; taking a task needs the routing scope; an initiator may withdraw their own task but not decide it; a rejection stops the workflow unless its approved step says otherwise; the risk policy that a step names is recorded, not checked. Confirm or change these (docs/human-tasks.md, section 12). | WP-106 |
+| D-10 Human task rules | decided | Confirmed by the owner on 2027-01-02, as implemented: separate scopes to decide, route and cancel; taking a task needs the routing scope; an initiator may withdraw their own task but not decide it; a rejection stops the workflow unless its approved step says otherwise; the risk policy that a step names is recorded, not checked (docs/human-tasks.md, section 12). | WP-106 |
 | D-11 Loss and duration of a restore (RPO, RTO) | open | Nothing is agreed, so T18 stays open. The procedure and the drills exist (docs/backup-and-restore.md). | WP-401 |
-| D-12 Starts by events and schedules | open | Current implementation: producers address steps by name; a repeat is judged by its content; such workflows run in the name of a service; only the latest missed time is made up for. Confirm ADRs 0031, 0033 and 0034. | WP-105, WP-107 |
-| D-13 Limits under load | open | Defaults: 20 calls to one service, 100 calls in all, 1,000 waiting; 100 requests per second for each caller and 300 for each tenant (ADRs 0037 and 0038). | WP-110 |
-| D-14 Unusable definitions | open | One definition or approval that cannot be used keeps the application from starting. The alternative is to leave out only that one. | WP-105 |
+| D-12 Starts by events and schedules | decided | Confirmed by the owner on 2027-01-02, as implemented: producers address steps by name; a repeat is judged by its content; such workflows run in the name of a service; only the latest missed time is made up for (ADRs 0031, 0033 and 0034). | WP-105, WP-107 |
+| D-13 Limits under load | decided | Confirmed by the owner on 2027-01-02, the defaults: 20 calls to one service, 100 calls in all, 1,000 waiting; 100 requests per second for each caller and 300 for each tenant (ADRs 0037 and 0038). | WP-110 |
+| D-14 Unusable definitions | decided | Confirmed by the owner on 2027-01-02: one definition or approval that cannot be used keeps the application from starting. | WP-105 |
 | D-15 Retention | partly decided | Decided by the owner on 2027-01-01: the content of used events is removed 30 days after the end of their workflow, and audit events are not removed for now. Open: whether events that no step has used are removed (agentic.inbox.retention-sweep-cron is off). | WP-107, WP-401 |
 | D-16 Targets for operation | open | To agree: how fast another replica takes over (now about a minute), numbers of workflows and events, thresholds and receivers of the alerts, and whether 128 collected events for each step are enough. | WP-109, WP-112, WP-405 |
 | D-17 Unused drafts | open | The drafts V80 and V82 in db/proposed and the V83 prototype are not used. Remove them, or keep them. | WP-107, WP-108, WP-109 |
-| D-18 Running workflows after a restart | open | Current implementation: time limits of up to a minute begin again, longer ones keep their end, and an interrupted step gets at least a minute (docs/lifecycle.md, 9.16). | WP-109 |
+| D-18 Running workflows after a restart | decided | Confirmed by the owner on 2027-01-02, as implemented: time limits of up to a minute begin again, longer ones keep their end, and an interrupted step gets at least a minute (docs/lifecycle.md, 9.16). | WP-109 |
+| D-19 Steps that a crash would repeat | decided | Decided by the owner on 2027-01-02: the application does not start if a call: http step can change something and is neither approved nor listed as harmless to repeat (docs/lifecycle.md, 9.18). | WP-108 |
 
 ## 10. Tracking and closure
 

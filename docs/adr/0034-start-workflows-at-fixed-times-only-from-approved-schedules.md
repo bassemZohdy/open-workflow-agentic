@@ -1,6 +1,6 @@
 # ADR-0034: Start workflows at fixed times only from approved schedules
 
-**Status:** Proposed; implemented
+**Status:** Accepted by the owner on 2027-01-02; implemented
 
 **Date:** 2026-12-25
 

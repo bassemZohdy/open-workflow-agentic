@@ -699,6 +699,14 @@ A restart repeats the step that was running, and a `retry` repeats all steps of 
 | `time-limit` | `PT1M` | How long one call may take, up to an hour |
 | `max-concurrent` | `2` | Calls at the same time in this process, up to 4 |
 
+**Steps that are not approved.** A crash repeats them, and nobody would notice. So the application does not start if a `call: http` step with another method than GET, HEAD or OPTIONS is not approved, and names these steps. There are three ways on:
+
+- Approve the step, if its service recognizes repeated requests or if an operator shall settle the open calls.
+- List it in `agentic.effects.repeatable`, if a repetition does no harm. An entry is the definition, its version and the position, for example `agentic/report:1.0.0 do/2/notify`; commas separate the entries. The delivered list has the two examples, and your own list replaces it. Entries for definitions that do not exist are ignored.
+- Set `agentic.effects.refuse-unapproved=false`. Then there is only a warning in the log.
+
+Other kinds of calls, such as `call: openapi`, are not checked (`UndecidedCallsTest`).
+
 The application does not start if an entry fits no step, or if the step is in a `listen` with `foreach`, or in a `try` that has both a `retry` and steps in its `catch`, unless one of these steps undoes the call.
 
 - **The HTTP client must not repeat requests by itself**, otherwise the application does not start with an approved step. The shipped settings turn that off for the default client. A named client needs `resilience.retry.max-retries=0` too.

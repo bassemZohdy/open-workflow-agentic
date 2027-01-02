@@ -14,7 +14,7 @@ Only the service can recognize that two requests are the same. For that it needs
 
 ## Decision
 
-1. **The deployment approves single steps** (`agentic.effects.calls`): the definition, its version, the position, and what the service promises. By default there are none, and nothing changes. At the start the log names the steps that can change something and are not approved.
+1. **The deployment approves single steps** (`agentic.effects.calls`): the definition, its version, the position, and what the service promises. By default there are none. Since 2027-01-02 the application does not start if a step can change something and is neither approved nor listed as harmless to repeat (`agentic.effects.repeatable`); before, the log only named these steps.
 2. **The ledger and the audit trail know of the call before the service does.** Then the engine sends the request as always, with the key in a header.
 3. **The key names a run that the definition asks for.** A pass of a loop has its own key. The attempts of a `retry` have the same one, so the next attempt gets the answer of the last one instead of a second call.
 4. **An unknown outcome is not a failure.** The step repeats the call with the same key as long as the service promises to recognize it (`replay-window`). After that it waits until somebody has recorded the outcome. It neither fails nor goes on, because the workflow would then decide on something that nobody knows.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Changed:** the application no longer starts if a `call: http` step can change something in a service and nobody has decided what a crash may do with it. Approve the step with `agentic.effects.calls`, or list it in `agentic.effects.repeatable` if a repetition does no harm. With `agentic.effects.refuse-unapproved=false` there is only a warning, as before. ([Lifecycle 9.18](docs/lifecycle.md))
+- Dependabot proposes updates of the dependencies each week.
+
 ## 0.1.0
 
 - The project has a licence: [Apache-2.0](LICENSE).

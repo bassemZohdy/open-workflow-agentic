@@ -81,6 +81,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.sql.DataSource;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
 import org.jboss.logging.Logger;
 
@@ -167,15 +168,26 @@ public class EffectCalls implements WorkflowApplicationBuilderCustomizer, Runnin
         end = null;
     }
 
-    void check(@Observes StartupEvent starting, @Any Instance<WorkflowDefinition> definitions, FlowHttpConfig clients) {
+    /**
+     * A crash repeats a step that is not approved, and nobody would notice. So somebody has to decide about each one before
+     * the application starts: approve it, or say that a repetition does no harm.
+     */
+    void check(@Observes StartupEvent starting, @Any Instance<WorkflowDefinition> definitions, FlowHttpConfig clients,
+               @ConfigProperty(name = "agentic.effects.repeatable") Optional<List<String>> repeatable,
+               @ConfigProperty(name = "agentic.effects.refuse-unapproved", defaultValue = "true") boolean refuse) {
         List<Workflow> workflows = new ArrayList<>();
         for (Instance.Handle<WorkflowDefinition> definition : definitions.handles()) {
             workflows.add(definition.get().workflow());
         }
-        List<String> unapproved = approved.check(workflows);
-        if (!unapproved.isEmpty()) {
-            LOG.warnf("These steps can change something in a service, and do it twice after a crash or a lost answer. Approve "
-                    + "them with agentic.effects.calls if the service recognizes repeated requests: %s", unapproved);
+        List<String> undecided = ApprovedCalls.undecided(approved.check(workflows), repeatable.orElse(List.of()));
+        if (!undecided.isEmpty()) {
+            String problem = "These steps can change something in a service, and do it twice after a crash or a lost answer. "
+                    + "Approve them with agentic.effects.calls, or list them in agentic.effects.repeatable if that does no harm: "
+                    + undecided;
+            if (refuse) {
+                throw new IllegalStateException(problem);
+            }
+            LOG.warn(problem);
         }
         Map<String, Integer> retries = new TreeMap<>();
         retries.put("", retries(clients));

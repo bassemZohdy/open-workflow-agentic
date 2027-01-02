@@ -1,6 +1,6 @@
 # ADR-0038: Limit the requests of each caller and tenant
 
-**Status:** Proposed; implemented
+**Status:** Accepted by the owner on 2027-01-02; implemented
 
 **Date:** 2026-12-25
 

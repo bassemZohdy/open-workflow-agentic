@@ -1,6 +1,6 @@
 # ADR-0033: Start one workflow per approved event, in the name of a service
 
-**Status:** Proposed; implemented for single events
+**Status:** Accepted by the owner on 2027-01-02; implemented for single events
 
 **Date:** 2026-12-25
 
