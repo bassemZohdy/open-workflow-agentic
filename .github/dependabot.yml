@@ -1,0 +1,22 @@
+# Proposes updates as pull requests. Nothing is merged by itself. New major versions are decided by hand (docs/plan, D-8).
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      # These only fit together: Flow and LangChain4j are built for one Quarkus version (WP-402).
+      engine:
+        patterns: ['io.quarkus*', 'io.quarkus.platform*', 'io.quarkiverse*', 'org.bsc.langgraph4j*', 'io.serverlessworkflow*']
+      tools-and-libraries:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 2
+    groups:
+      actions: { patterns: ['*'] }

@@ -19,9 +19,8 @@ cannot decide. See [human tasks](human-tasks.md) and the [handoff](handoffs/clau
 A question that nobody answers in time goes to the next person on the escalation path, if the approved step says so
 ([WP-109 handoff](handoffs/claude/WP-109-escalation-timers.md)). Nobody is notified: people see a task in their list.
 
-All deliverables of WP-106 are implemented and T02 is automated. The package stays partial until the product owner confirms the rules
-(decision D-10 in the [plan](plan/README.md)): who may take, read and withdraw a task, the scope names, and that a rejection stops the
-workflow by default.
+All deliverables of WP-106 are implemented and T02 is automated. The owner confirmed the rules on
+2027-01-02 (decision D-10 in the [plan](plan/README.md)), so the package is complete.
 
 **Not active in the shipped configuration:** no human step is approved, so nobody is asked until a deployment names one. The example
 `research-and-approve` still waits for its own approval event.

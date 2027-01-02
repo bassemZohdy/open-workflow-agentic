@@ -290,7 +290,7 @@ Neither carries a person, task, tenant or text.
 
 **Not built:** telling people that they got a task; a retention rule; a user directory; an approver inbox (WP-603).
 
-**For the product owner.** The code uses the first choice in each row until these are confirmed:
+**Confirmed by the owner on 2027-01-02** (D-10):
 
 | Question | Now |
 |---|---|

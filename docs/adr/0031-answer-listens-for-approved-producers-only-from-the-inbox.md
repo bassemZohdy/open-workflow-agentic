@@ -1,6 +1,6 @@
 # ADR-0031: Answer listens for approved producers only from the inbox
 
-**Status:** Proposed; implemented for listens to one, any and all of several events
+**Status:** Accepted by the owner on 2027-01-02; implemented for listens to one, any and all of several events
 
 **Date:** 2026-12-25
 

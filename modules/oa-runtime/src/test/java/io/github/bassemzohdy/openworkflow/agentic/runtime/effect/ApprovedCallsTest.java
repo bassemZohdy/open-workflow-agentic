@@ -87,6 +87,18 @@ class ApprovedCallsTest {
     }
 
     @Test
+    void onlyTheStepsThatNobodyHasDecidedAboutAreLeft() {
+        String two = CHARGE + ", " + CHARGE.replace("\"charge\"", "\"remind\"");
+        List<String> unapproved = approved().check(List.of(order(two)));
+        assertEquals(List.of("test/order:1.0.0 do/0/charge", "test/order:1.0.0 do/1/remind"), unapproved);
+        assertEquals(unapproved, ApprovedCalls.undecided(unapproved, List.of()));
+        assertEquals(List.of("test/order:1.0.0 do/0/charge"), ApprovedCalls.undecided(unapproved,
+                List.of(" test/order:1.0.0 do/1/remind ", "test/gone:1.0.0 do/0/step")), "an entry without a definition is ignored");
+        assertEquals(unapproved, ApprovedCalls.undecided(unapproved,
+                List.of("test/order:1.0.1 do/1/remind", "test/order:1.0.0 do/0/remind")), "version and position have to fit");
+    }
+
+    @Test
     void anApprovalThatFitsNoStepIsRefused() {
         assertTrue(refusal(Entry.at("do/1/charge"), CHARGE).contains("call-0: there is no step \"call: http\" at do/1/charge"));
         assertTrue(refusal(Entry.at("do/0"), CHARGE).contains("there is no step"));

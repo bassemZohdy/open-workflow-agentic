@@ -121,7 +121,8 @@ def settings():
     yield from {'agentic.identity.issuer': SERVICE, 'agentic.identity.jwks-uri': SERVICE + '/jwks',
                 'agentic.identity.audience': 'oa-api', 'agentic.reconciler.multi-replica': 'true',
                 'agentic.reconciler.interval': 'PT2S', 'agentic.reconciler.start-stale-after': 'PT5S',
-                'agentic.reconciler.start-backoff': 'PT1S', 'quarkus.datasource.username': os.environ['PGUSER'],
+                'agentic.reconciler.start-backoff': 'PT1S', 'agentic.effects.refuse-unapproved': 'false',
+                'quarkus.datasource.username': os.environ['PGUSER'],
                 'quarkus.datasource.password': os.environ['PGPASSWORD'], 'quarkus.datasource.jdbc.url':
                     'jdbc:postgresql://{PGHOST}:{PGPORT}/{PGDATABASE}'.format(**os.environ)}.items()
     for name, position in (('charge', 'do/0/order/try/0/charge'), ('ship', 'do/0/order/try/1/ship'), ('gift', 'do/1/gifts/do/0/gift')):
