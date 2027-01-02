@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.1.0
 
 - The project has a licence: [Apache-2.0](LICENSE).
